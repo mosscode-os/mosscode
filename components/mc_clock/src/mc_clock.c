@@ -1,0 +1,84 @@
+#include <stdlib.h>
+#include <sys/time.h>
+#include <time.h>
+
+#include "mc_clock.h"
+
+#ifdef ESP_PLATFORM
+#include "esp_timer.h"
+#endif
+
+/* Before this year the clock counts as not set (fresh device). */
+#define MC_CLOCK_MIN_YEAR 2025
+
+static int64_t s_boot_ms; /* monotonic time at mc_clock_init() */
+
+static int64_t monotonic_ms(void)
+{
+#ifdef ESP_PLATFORM
+    return esp_timer_get_time() / 1000;
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+
+void mc_clock_init(void)
+{
+    s_boot_ms = monotonic_ms();
+#ifdef ESP_PLATFORM
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+#endif
+}
+
+int64_t mc_clock_uptime_ms(void)
+{
+    /* The device timer starts at boot anyway; the host's counts since the PC started. */
+    return monotonic_ms() - s_boot_ms;
+}
+
+mc_err_t mc_clock_now(mc_datetime_t *out)
+{
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    time_t now = time(NULL);
+    struct tm tm;
+    if (!localtime_r(&now, &tm) || tm.tm_year + 1900 < MC_CLOCK_MIN_YEAR) {
+        return MC_ERR_NOT_FOUND;
+    }
+    out->year = (int16_t)(tm.tm_year + 1900);
+    out->month = (int8_t)(tm.tm_mon + 1);
+    out->day = (int8_t)tm.tm_mday;
+    out->hour = (int8_t)tm.tm_hour;
+    out->minute = (int8_t)tm.tm_min;
+    out->second = (int8_t)tm.tm_sec;
+    out->weekday = (int8_t)((tm.tm_wday + 6) % 7);
+    return MC_OK;
+}
+
+mc_err_t mc_clock_set(const mc_datetime_t *dt)
+{
+    if (!dt || dt->month < 1 || dt->month > 12 || dt->day < 1 || dt->day > 31 || dt->hour < 0 || dt->hour > 23 ||
+        dt->minute < 0 || dt->minute > 59 || dt->second < 0 || dt->second > 59 || dt->year < MC_CLOCK_MIN_YEAR) {
+        return MC_ERR_INVALID_ARG;
+    }
+#ifdef ESP_PLATFORM
+    struct tm tm = {
+        .tm_year = dt->year - 1900, .tm_mon = dt->month - 1, .tm_mday = dt->day,
+        .tm_hour = dt->hour, .tm_min = dt->minute, .tm_sec = dt->second, .tm_isdst = -1,
+    };
+    struct timeval tv = {.tv_sec = mktime(&tm), .tv_usec = 0};
+    return settimeofday(&tv, NULL) == 0 ? MC_OK : MC_ERR_IO;
+#else
+    return MC_ERR_NOT_SUPPORTED; /* the host follows the PC clock */
+#endif
+}
+
+const char *mc_clock_weekday_name(int weekday)
+{
+    static const char *const names[7] = {"Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"};
+    return weekday >= 0 && weekday < 7 ? names[weekday] : "?";
+}

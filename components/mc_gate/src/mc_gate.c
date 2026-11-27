@@ -28,6 +28,10 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_UI_GET_VALUE] = {"ui_get_value", 0},
     [MC_OP_UI_REMOVE] = {"ui_remove", 0},
     [MC_OP_UI_NEXT_EVENT] = {"ui_next_event", 0},
+    [MC_OP_TIME_LOCAL] = {"time_local", 0},
+    [MC_OP_FRONTLIGHT_SET] = {"frontlight_set", MC_CAP_FRONTLIGHT},
+    [MC_OP_FRONTLIGHT_GET] = {"frontlight_get", MC_CAP_FRONTLIGHT},
+    [MC_OP_SYSINFO] = {"sysinfo", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -211,6 +215,39 @@ mc_err_t mc_gate_display_full_refresh(mc_app_t *app)
         return MC_ERR_NOT_SUPPORTED;
     }
     return s_ops.display_full_refresh();
+}
+
+mc_err_t mc_gate_time_local(mc_app_t *app, mc_datetime_t *out)
+{
+    ENTER(app, MC_OP_TIME_LOCAL);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.time_local ? s_ops.time_local(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_frontlight_set(mc_app_t *app, bool on, int level)
+{
+    ENTER(app, MC_OP_FRONTLIGHT_SET);
+    return s_ops.frontlight_set ? s_ops.frontlight_set(on, level) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_frontlight_get(mc_app_t *app, bool *on, int *level)
+{
+    ENTER(app, MC_OP_FRONTLIGHT_GET);
+    if (!on || !level) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.frontlight_get ? s_ops.frontlight_get(on, level) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_sysinfo(mc_app_t *app, mc_sysinfo_t *out)
+{
+    ENTER(app, MC_OP_SYSINFO);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.sysinfo ? s_ops.sysinfo(out) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_ui_add(mc_app_t *app, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id)

@@ -1,0 +1,123 @@
+/* Settings: frontlight, display, system information. */
+#include <stdio.h>
+
+#include "app_settings.h"
+
+const mc_app_manifest_t app_settings_manifest = {
+    .id = "os.mosscode.settings",
+    .name = "Einstellungen",
+    .version = "0.1.0",
+    .caps = MC_CAP_FRONTLIGHT | MC_CAP_EPD_REFRESH | MC_CAP_SYSTEM,
+    .psram_kib = 4,
+    .stack_kib = 4,
+    .icon = MC_ICON_SETTINGS,
+};
+
+enum { INFO_INTERVAL_MS = 30000 };
+
+typedef struct {
+    mc_app_t *app;
+    mc_ui_id_t light_on, level_text, level, refresh, version, uptime, apps, notes;
+    bool on;
+    int brightness;
+} page_t;
+
+static void show_level(page_t *p)
+{
+    char t[40];
+    snprintf(t, sizeof(t), "Helligkeit: %d %%", p->brightness);
+    mc_gate_ui_set_text(p->app, p->level_text, t);
+}
+
+static void show_info(page_t *p)
+{
+    mc_sysinfo_t si;
+    if (mc_gate_sysinfo(p->app, &si) != MC_OK) {
+        mc_gate_ui_set_text(p->app, p->version, "Keine Systeminfo");
+        return;
+    }
+    char t[64];
+    snprintf(t, sizeof(t), "Mosscode %s, Gate-ABI %u.%u", si.os_version, si.abi_major, si.abi_minor);
+    mc_gate_ui_set_text(p->app, p->version, t);
+    snprintf(t, sizeof(t), "Laufzeit: %u h %u min", (unsigned)(si.uptime_s / 3600), (unsigned)(si.uptime_s / 60 % 60));
+    mc_gate_ui_set_text(p->app, p->uptime, t);
+    snprintf(t, sizeof(t), "Apps: %u installiert, %u aktiv", (unsigned)si.apps_registered, (unsigned)si.apps_running);
+    mc_gate_ui_set_text(p->app, p->apps, t);
+    snprintf(t, sizeof(t), "Mitteilungen: %u", (unsigned)si.notifications);
+    mc_gate_ui_set_text(p->app, p->notes, t);
+}
+
+static mc_err_t build(page_t *p)
+{
+    mc_app_t *a = p->app;
+    mc_err_t err;
+#define ADD(kind, text, out)                                              \
+    do {                                                                  \
+        if ((err = mc_gate_ui_add(a, MC_UI_ROOT, kind, text, out)) != MC_OK) \
+            return err;                                                   \
+    } while (0)
+    ADD(MC_UI_HEADING, "Frontlicht", NULL);
+    ADD(MC_UI_SWITCH, "Licht an", &p->light_on);
+    ADD(MC_UI_TEXT, "", &p->level_text);
+    ADD(MC_UI_SLIDER, NULL, &p->level);
+    ADD(MC_UI_HEADING, "Anzeige", NULL);
+    ADD(MC_UI_TEXT, "Das E-Paper baut sich nach 10 Teil-Refreshs selbst neu auf. Bei Schlieren hilft:", NULL);
+    ADD(MC_UI_BUTTON, "Bildschirm neu aufbauen", &p->refresh);
+    ADD(MC_UI_HEADING, "System", NULL);
+    ADD(MC_UI_TEXT, "", &p->version);
+    ADD(MC_UI_TEXT, "", &p->uptime);
+    ADD(MC_UI_TEXT, "", &p->apps);
+    ADD(MC_UI_TEXT, "", &p->notes);
+#undef ADD
+    return MC_OK;
+}
+
+mc_err_t app_settings_main(mc_app_t *app)
+{
+    page_t p = {.app = app, .brightness = 50};
+    mc_gate_frontlight_get(app, &p.on, &p.brightness);
+
+    mc_err_t err = build(&p);
+    if (err != MC_OK) {
+        return err == MC_ERR_NOT_SUPPORTED ? MC_OK : err; /* nothing to do without a display */
+    }
+    mc_gate_ui_set_value(app, p.light_on, p.on);
+    mc_gate_ui_set_value(app, p.level, p.brightness);
+    show_level(&p);
+    show_info(&p);
+
+    for (;;) {
+        mc_ui_event_t ev;
+        err = mc_gate_ui_next_event(app, &ev, INFO_INTERVAL_MS);
+        if (err == MC_ERR_TIMEOUT) {
+            show_info(&p);
+            continue;
+        }
+        if (err != MC_OK) {
+            return err;
+        }
+        switch (ev.kind) {
+        case MC_UI_EV_QUIT:
+            return MC_OK;
+        case MC_UI_EV_FOREGROUND:
+            show_info(&p);
+            break;
+        case MC_UI_EV_CHANGE:
+            if (ev.id == p.light_on) {
+                p.on = ev.value != 0;
+            } else if (ev.id == p.level) {
+                p.brightness = ev.value < 1 ? 1 : ev.value;
+                show_level(&p);
+            }
+            mc_gate_frontlight_set(app, p.on, p.brightness);
+            break;
+        case MC_UI_EV_CLICK:
+            if (ev.id == p.refresh) {
+                mc_gate_display_full_refresh(app);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+}

@@ -239,6 +239,17 @@ mc_err_t mc_shell_stop(const char *app_id)
     return MC_OK;
 }
 
+size_t mc_shell_running_count(void)
+{
+    size_t n = 0;
+    mc_lock(&s_lock);
+    for (size_t i = 0; i < MC_SHELL_MAX_APPS; i++) {
+        n += s_apps[i].used && s_apps[i].running;
+    }
+    mc_unlock(&s_lock);
+    return n;
+}
+
 bool mc_shell_running(const char *app_id)
 {
     mc_lock(&s_lock);

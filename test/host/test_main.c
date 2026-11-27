@@ -10,6 +10,8 @@ int main(void)
     RUN(test_mem);
     RUN(test_mem_realloc);
     RUN(test_settings);
+    RUN(test_clock);
+    RUN(test_frontlight);
     RUN(test_tasks);
     RUN(test_display);
     RUN(test_display_lvgl);

@@ -104,6 +104,15 @@ static mc_err_t ui_main(mc_app_t *app)
     UI_CHECK(mc_gate_ui_set_value(app, bar, 150) == MC_OK);
     UI_CHECK(mc_gate_ui_get_value(app, bar, &v) == MC_OK && v == 100);
     UI_CHECK(mc_gate_ui_set_value(app, text, 1) == MC_ERR_INVALID_ARG);
+    mc_ui_id_t slider, big;
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_SLIDER, NULL, &slider) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_value(app, slider, -5) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, slider, &v) == MC_OK && v == 0);
+    UI_CHECK(mc_gate_ui_set_value(app, slider, 64) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, slider, &v) == MC_OK && v == 64);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BIG, "12:00", &big) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_text(app, big, "12:01") == MC_OK);
+    UI_CHECK(mc_gate_ui_set_value(app, big, 1) == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_set_text(app, item, "y") == MC_OK);
     UI_CHECK(mc_gate_ui_set_text(app, bar, "y") == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_remove(app, list) == MC_OK);

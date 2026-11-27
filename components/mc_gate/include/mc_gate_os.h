@@ -19,6 +19,10 @@ typedef struct {
     int64_t (*time_now_ms)(void);
     mc_err_t (*notify_post)(const char *app_id, const char *text);
     mc_err_t (*display_full_refresh)(void);
+    mc_err_t (*time_local)(mc_datetime_t *out);
+    mc_err_t (*frontlight_set)(bool on, int level);
+    mc_err_t (*frontlight_get)(bool *on, int *level);
+    mc_err_t (*sysinfo)(mc_sysinfo_t *out);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -47,6 +51,10 @@ typedef enum {
     MC_OP_UI_GET_VALUE,
     MC_OP_UI_REMOVE,
     MC_OP_UI_NEXT_EVENT,
+    MC_OP_TIME_LOCAL,
+    MC_OP_FRONTLIGHT_SET,
+    MC_OP_FRONTLIGHT_GET,
+    MC_OP_SYSINFO,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

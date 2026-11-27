@@ -5,7 +5,7 @@
  *   - LV_USE_STDLIB_MALLOC custom (mc_display -> mc_mem)
  *   - LV_COLOR_FORMAT_DEFAULT L8
  *   - LV_USE_LOG on (routed to MC_LOG by mc_display)
- *   - fonts Montserrat 14/20/28, default 20
+ *   - fonts Montserrat 14/20/28/48, default 20
  *   - examples and demos off
  */
 /**
@@ -1071,7 +1071,7 @@
 #define LV_FONT_MONTSERRAT_46 0
 
 /** Montserrat 48 */
-#define LV_FONT_MONTSERRAT_48 0
+#define LV_FONT_MONTSERRAT_48 1
 
 /** Montserrat 28 (compressed) */
 #define LV_FONT_MONTSERRAT_28_COMPRESSED 0

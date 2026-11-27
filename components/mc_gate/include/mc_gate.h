@@ -16,6 +16,20 @@ extern "C" {
 #define MC_GATE_ABI_MAJOR 0
 #define MC_GATE_ABI_MINOR 1
 
+/* Launcher icons (symbols of the built-in font). */
+#define MC_ICON_SETTINGS  "\xEF\x80\x93"
+#define MC_ICON_HOME      "\xEF\x80\x95"
+#define MC_ICON_LIST      "\xEF\x80\x8B"
+#define MC_ICON_IMAGE     "\xEF\x80\xBE"
+#define MC_ICON_ENVELOPE  "\xEF\x83\xA0"
+#define MC_ICON_BELL      "\xEF\x83\xB3"
+#define MC_ICON_EDIT      "\xEF\x8C\x84"
+#define MC_ICON_WIFI      "\xEF\x87\xAB"
+#define MC_ICON_GPS       "\xEF\x84\xA4"
+#define MC_ICON_CALL      "\xEF\x82\x95"
+#define MC_ICON_DIRECTORY "\xEF\x81\xBB"
+#define MC_ICON_REFRESH   "\xEF\x80\xA1"
+
 typedef struct {
     const char *id;       /**< reverse DNS, e.g. "de.example.weather" */
     const char *name;     /**< display name */
@@ -24,6 +38,7 @@ typedef struct {
     uint32_t psram_kib;   /**< PSRAM quota */
     uint32_t internal_kib;/**< internal SRAM quota, keep small */
     uint32_t stack_kib;   /**< stack of the app task */
+    const char *icon;     /**< MC_ICON_* for the launcher, NULL = first letter of the name */
 } mc_app_manifest_t;
 
 /** Opaque app context, created by the OS when it starts the app. */
@@ -40,6 +55,26 @@ mc_err_t mc_gate_kv_set(mc_app_t *app, const char *key, const void *buf, size_t 
 
 /* Milliseconds since boot. */
 mc_err_t mc_gate_time_now_ms(mc_app_t *app, int64_t *out);
+
+/* Local date and time. MC_ERR_NOT_FOUND while the clock is not set. */
+mc_err_t mc_gate_time_local(mc_app_t *app, mc_datetime_t *out);
+
+/* Frontlight: on/off and brightness 1..100 %. Needs FRONTLIGHT. */
+mc_err_t mc_gate_frontlight_set(mc_app_t *app, bool on, int level);
+mc_err_t mc_gate_frontlight_get(mc_app_t *app, bool *on, int *level);
+
+typedef struct {
+    char os_version[16];
+    uint16_t abi_major;
+    uint16_t abi_minor;
+    uint32_t uptime_s;
+    uint32_t apps_registered;
+    uint32_t apps_running;
+    uint32_t notifications;
+} mc_sysinfo_t;
+
+/* System information. Needs SYSTEM. */
+mc_err_t mc_gate_sysinfo(mc_app_t *app, mc_sysinfo_t *out);
 
 /* Notification in the status bar. Needs NOTIFY. */
 mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text);
@@ -68,6 +103,8 @@ typedef enum {
     MC_UI_LIST,       /* container for MC_UI_LIST_ITEM */
     MC_UI_LIST_ITEM,  /* only inside a list, sends MC_UI_EV_CLICK */
     MC_UI_PROGRESS,   /* bar, value 0..100 */
+    MC_UI_SLIDER,     /* slider, value 0..100, sends MC_UI_EV_CHANGE when released */
+    MC_UI_BIG,        /* very large text, e.g. a clock */
 } mc_ui_kind_t;
 
 typedef enum {
@@ -87,7 +124,7 @@ typedef struct {
 /* Adds a widget at the end of @p parent (MC_UI_ROOT or a list for list items). */
 mc_err_t mc_gate_ui_add(mc_app_t *app, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
 mc_err_t mc_gate_ui_set_text(mc_app_t *app, mc_ui_id_t id, const char *text);
-/* Value of a switch (0/1) or progress bar (0..100). */
+/* Value of a switch (0/1), progress bar or slider (0..100). */
 mc_err_t mc_gate_ui_set_value(mc_app_t *app, mc_ui_id_t id, int32_t value);
 mc_err_t mc_gate_ui_get_value(mc_app_t *app, mc_ui_id_t id, int32_t *out);
 /* Removes a widget and its children. */

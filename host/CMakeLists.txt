@@ -9,6 +9,8 @@ add_compile_options(-Wall -Wextra -Werror)
 
 get_filename_component(MC_ROOT ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 file(STRINGS ${MC_ROOT}/version.txt MC_OS_VERSION LIMIT_COUNT 1)
+# Re-run CMake when the version changes.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MC_ROOT}/version.txt)
 
 # LVGL (submodule third_party/lvgl, config third_party/lv_conf.h). Third-party
 # code: built without our warning flags.
@@ -18,15 +20,17 @@ target_include_directories(lvgl SYSTEM PUBLIC ${MC_ROOT}/third_party/lvgl ${MC_R
 target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
 target_compile_options(lvgl PRIVATE -w)
 
-foreach(c mc_base mc_mem mc_tasks mc_settings mc_display mc_notify mc_gate mc_shell)
+foreach(c mc_base mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
-add_subdirectory(${MC_ROOT}/apps/app_hello app_hello)
+foreach(a app_hello app_settings app_clock)
+  add_subdirectory(${MC_ROOT}/apps/${a} ${a})
+endforeach()
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
 target_compile_definitions(mc_host_boot PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
-target_link_libraries(mc_host_boot PRIVATE mc_shell mc_gate mc_notify mc_display mc_settings mc_tasks mc_mem mc_base app_hello)
+target_link_libraries(mc_host_boot PRIVATE mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock)
 
 enable_testing()
 add_executable(mc_tests
@@ -39,9 +43,10 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_display.c
   ${MC_ROOT}/test/host/test_notify.c
   ${MC_ROOT}/test/host/test_shell.c
+  ${MC_ROOT}/test/host/test_services.c
   ${MC_ROOT}/test/host/test_gate.c)
 target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host)
-target_link_libraries(mc_tests PRIVATE mc_shell mc_gate mc_notify mc_display mc_settings mc_tasks mc_mem mc_base app_hello)
+target_link_libraries(mc_tests PRIVATE mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock)
 add_test(NAME unit COMMAND mc_tests)
 add_test(NAME host_boot COMMAND mc_host_boot)
 
@@ -52,6 +57,6 @@ if(MC_BUILD_SIM)
   add_executable(mc_sim ${MC_ROOT}/sim/sim_main.c ${MC_ROOT}/sim/sdl_panel.c ${MC_ROOT}/main/boot.c)
   target_include_directories(mc_sim PRIVATE ${MC_ROOT}/main ${MC_ROOT}/sim)
   target_compile_definitions(mc_sim PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
-  target_link_libraries(mc_sim PRIVATE mc_shell mc_gate mc_notify mc_display mc_settings mc_tasks mc_mem mc_base app_hello SDL2::SDL2)
+  target_link_libraries(mc_sim PRIVATE mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock SDL2::SDL2)
   add_test(NAME sim_demo COMMAND mc_sim --demo --headless)
 endif()

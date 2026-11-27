@@ -10,6 +10,7 @@ const mc_app_manifest_t app_hello_manifest = {
     .psram_kib = 4,
     .internal_kib = 0,
     .stack_kib = 4,
+    .icon = MC_ICON_ENVELOPE,
 };
 
 enum { MSG_LEN = 64 };

@@ -60,6 +60,8 @@ static void widget_event(lv_event_t *ev)
         }
         if (lv_event_get_code(ev) == LV_EVENT_VALUE_CHANGED && w->kind == MC_UI_SWITCH) {
             mc_shell_push_event(e, MC_UI_EV_CHANGE, id, lv_obj_has_state(w->input, LV_STATE_CHECKED));
+        } else if (lv_event_get_code(ev) == LV_EVENT_RELEASED && w->kind == MC_UI_SLIDER) {
+            mc_shell_push_event(e, MC_UI_EV_CHANGE, id, lv_slider_get_value(w->input));
         } else if (lv_event_get_code(ev) == LV_EVENT_CLICKED) {
             mc_shell_push_event(e, MC_UI_EV_CLICK, id, 0);
         }
@@ -153,6 +155,22 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         lv_bar_set_range(w->obj, 0, 100);
         w->input = w->obj;
         break;
+    case MC_UI_SLIDER:
+        w->obj = lv_slider_create(parent);
+        /* margins only take pixels; they keep the knob inside the page */
+        lv_obj_set_width(w->obj, LV_PCT(100));
+        lv_obj_set_height(w->obj, 14);
+        lv_obj_set_style_margin_hor(w->obj, 14, 0);
+        lv_obj_set_style_margin_ver(w->obj, 16, 0);
+        lv_slider_set_range(w->obj, 0, 100);
+        lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_RELEASED, e);
+        w->input = w->obj;
+        break;
+    case MC_UI_BIG:
+        w->obj = wrapped_label(parent, t);
+        lv_obj_set_style_text_font(w->obj, &lv_font_montserrat_48, 0);
+        lv_obj_set_style_text_align(w->obj, LV_TEXT_ALIGN_CENTER, 0);
+        break;
     default:
         return MC_ERR_INVALID_ARG;
     }
@@ -169,7 +187,7 @@ static mc_err_t ui_add(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind,
     if (!mc_display_ready() || !mc_shell_app_area()) {
         return MC_ERR_NOT_SUPPORTED;
     }
-    if (kind < MC_UI_TEXT || kind > MC_UI_PROGRESS) {
+    if (kind < MC_UI_TEXT || kind > MC_UI_BIG) {
         return MC_ERR_INVALID_ARG;
     }
 
@@ -230,6 +248,7 @@ static mc_err_t ui_set_text(const char *app_id, mc_ui_id_t id, const char *text)
         switch (w->kind) {
         case MC_UI_TEXT:
         case MC_UI_HEADING:
+        case MC_UI_BIG:
             lv_label_set_text(w->obj, text);
             break;
         case MC_UI_BUTTON:
@@ -260,6 +279,8 @@ static mc_err_t ui_set_value(const char *app_id, mc_ui_id_t id, int32_t value)
         lv_obj_set_state(w->input, LV_STATE_CHECKED, value != 0);
     } else if (w->kind == MC_UI_PROGRESS) {
         lv_bar_set_value(w->input, value < 0 ? 0 : value > 100 ? 100 : value, LV_ANIM_OFF);
+    } else if (w->kind == MC_UI_SLIDER) {
+        lv_slider_set_value(w->input, value < 0 ? 0 : value > 100 ? 100 : value, LV_ANIM_OFF);
     } else {
         err = MC_ERR_INVALID_ARG;
     }
@@ -282,6 +303,8 @@ static mc_err_t ui_get_value(const char *app_id, mc_ui_id_t id, int32_t *out)
         *out = lv_obj_has_state(w->input, LV_STATE_CHECKED) ? 1 : 0;
     } else if (w->kind == MC_UI_PROGRESS) {
         *out = lv_bar_get_value(w->input);
+    } else if (w->kind == MC_UI_SLIDER) {
+        *out = lv_slider_get_value(w->input);
     } else {
         err = MC_ERR_INVALID_ARG;
     }

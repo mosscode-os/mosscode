@@ -78,15 +78,35 @@ static void show(sim_panel_t *p, const uint32_t *px)
     SDL_RenderPresent(p->ren);
 }
 
-static uint32_t *with_overlay(sim_panel_t *p)
+/* Frontlight: lights up the paper in a warm tone; dark ink stays dark. */
+static uint32_t lit(uint32_t argb, int level)
+{
+    if (level <= 0) {
+        return argb;
+    }
+    static const int warm[3] = {255, 226, 170};
+    int ch[3] = {(int)(argb >> 16) & 255, (int)(argb >> 8) & 255, (int)argb & 255};
+    int strength = 20 + level * 60 / 100; /* percent of the way to the warm tone */
+    for (int i = 0; i < 3; i++) {
+        int k = strength * ch[i] / 255;  /* bright pixels take more light */
+        ch[i] += (warm[i] - ch[i]) * k / 100;
+    }
+    return 0xFF000000u | (uint32_t)ch[0] << 16 | (uint32_t)ch[1] << 8 | (uint32_t)ch[2];
+}
+
+/* Copy of the panel as seen: frontlight, optionally the refresh frame. */
+static uint32_t *compose(sim_panel_t *p, bool overlay)
 {
     size_t n = (size_t)MC_DISPLAY_W * MC_DISPLAY_H;
     uint32_t *copy = malloc(n * sizeof(uint32_t));
     if (!copy) {
         return NULL;
     }
-    memcpy(copy, p->pixels, n * sizeof(uint32_t));
-    if (p->last_mode != MC_REFRESH_NONE) {
+    int level = atomic_load(&p->light);
+    for (size_t i = 0; i < n; i++) {
+        copy[i] = lit(p->pixels[i], level);
+    }
+    if (overlay && p->last_mode != MC_REFRESH_NONE) {
         mc_rect_t a = p->last_area;
         if (p->last_mode == MC_REFRESH_FULL) {
             a = (mc_rect_t){3, 3, MC_DISPLAY_W - 6, MC_DISPLAY_H - 6};
@@ -94,6 +114,20 @@ static uint32_t *with_overlay(sim_panel_t *p)
         draw_frame(copy, a, mode_color(p->last_mode));
     }
     return copy;
+}
+
+void sim_panel_frontlight(void *ctx, int level)
+{
+    sim_panel_t *p = ctx;
+    atomic_store(&p->light, level);
+    atomic_store(&p->light_dirty, true);
+}
+
+void sim_panel_poll(sim_panel_t *p)
+{
+    if (atomic_exchange(&p->light_dirty, false)) {
+        sim_panel_present(p);
+    }
 }
 
 mc_err_t sim_panel_refresh(void *ctx, mc_refresh_t mode, mc_rect_t a, const uint8_t *fb)
@@ -138,7 +172,7 @@ void sim_panel_present(sim_panel_t *p)
     if (p->headless) {
         return;
     }
-    uint32_t *px = with_overlay(p);
+    uint32_t *px = compose(p, true);
     show(p, px ? px : p->pixels);
     free(px);
 }
@@ -152,7 +186,7 @@ void sim_panel_set_title(sim_panel_t *p, const char *title)
 
 mc_err_t sim_panel_save_bmp(sim_panel_t *p, const char *path, bool overlay)
 {
-    uint32_t *px = overlay ? with_overlay(p) : p->pixels;
+    uint32_t *px = compose(p, overlay);
     if (!px) {
         return MC_ERR_NO_MEM;
     }
@@ -161,6 +195,6 @@ mc_err_t sim_panel_save_bmp(sim_panel_t *p, const char *path, bool overlay)
                                                         SDL_PIXELFORMAT_ARGB8888);
     int rc = s ? SDL_SaveBMP(s, path) : -1;
     if (s) SDL_FreeSurface(s);
-    if (overlay) free(px);
+    free(px);
     return rc == 0 ? MC_OK : MC_ERR_IO;
 }

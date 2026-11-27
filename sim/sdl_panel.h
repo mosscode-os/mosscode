@@ -2,6 +2,7 @@
 #pragma once
 
 #include <SDL.h>
+#include <stdatomic.h>
 
 #include "mc_display.h"
 
@@ -15,6 +16,8 @@ typedef struct {
     int flash_ms;       /* duration of the flash of a full refresh */
     mc_refresh_t last_mode;
     mc_rect_t last_area;
+    atomic_int light;       /* frontlight 0..100, set from any thread */
+    atomic_bool light_dirty;
 } sim_panel_t;
 
 mc_err_t sim_panel_open(sim_panel_t *p, int scale, bool headless);
@@ -23,9 +26,15 @@ void sim_panel_close(sim_panel_t *p);
 /* mc_display_panel_t callback; ctx is the sim_panel_t. */
 mc_err_t sim_panel_refresh(void *ctx, mc_refresh_t mode, mc_rect_t area, const uint8_t *fb);
 
+/* mc_frontlight_backend_t callback; only stores the level (any thread). */
+void sim_panel_frontlight(void *ctx, int level);
+
+/* Shows the panel again if the frontlight changed. Call from the main thread. */
+void sim_panel_poll(sim_panel_t *p);
+
 /* Shows the panel with a colored frame around the last refreshed area. */
 void sim_panel_present(sim_panel_t *p);
 void sim_panel_set_title(sim_panel_t *p, const char *title);
 
-/* Saves the panel as BMP, with the refresh frame if @p overlay is set. */
+/* Saves the panel as BMP (with frontlight), with the refresh frame if @p overlay is set. */
 mc_err_t sim_panel_save_bmp(sim_panel_t *p, const char *path, bool overlay);

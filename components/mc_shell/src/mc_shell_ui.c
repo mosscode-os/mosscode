@@ -4,17 +4,20 @@
 #include <stdio.h>
 
 #include "lvgl.h"
+#include "mc_clock.h"
 #include "mc_display.h"
 #include "mc_log.h"
 #include "mc_notify.h"
 #include "mc_shell_internal.h"
 
-enum { BAR_H = 48, NOTIFY_SHOWN = 5 };
+enum { BAR_H = 48, NOTIFY_SHOWN = 4, TILE_W = 212, TILE_H = 140 };
 
 static bool s_started;
 static atomic_bool s_notify_dirty;
 static lv_obj_t *s_title;
 static lv_obj_t *s_badge;
+static lv_obj_t *s_clock;
+static int s_clock_minute = -1;
 static lv_obj_t *s_home;
 static lv_obj_t *s_app_area;
 static lv_obj_t *s_notify_box;
@@ -97,9 +100,27 @@ static void update_notifications(void)
     }
 }
 
+/* Status bar clock; the text changes once a minute, so the panel too. */
+static void update_clock(void)
+{
+    mc_datetime_t now;
+    if (mc_clock_now(&now) != MC_OK) {
+        if (s_clock_minute != -2) {
+            lv_label_set_text(s_clock, "--:--");
+            s_clock_minute = -2;
+        }
+        return;
+    }
+    if (now.minute != s_clock_minute) {
+        s_clock_minute = now.minute;
+        lv_label_set_text_fmt(s_clock, "%02d:%02d", now.hour, now.minute);
+    }
+}
+
 static void ui_timer(lv_timer_t *t)
 {
     (void)t;
+    update_clock();
     if (atomic_exchange(&s_notify_dirty, false)) {
         update_notifications();
     }
@@ -148,6 +169,11 @@ static void build_status_bar(lv_obj_t *scr)
     lv_obj_set_ext_click_area(s_title, 16);
     lv_obj_add_event_cb(s_title, title_clicked, LV_EVENT_CLICKED, NULL);
 
+    s_clock = lv_label_create(bar);
+    lv_obj_set_style_text_color(s_clock, lv_color_white(), 0);
+    lv_obj_align(s_clock, LV_ALIGN_CENTER, 0, 0);
+    update_clock();
+
     s_badge = lv_label_create(bar);
     lv_label_set_text(s_badge, "");
     lv_obj_set_style_text_color(s_badge, lv_color_white(), 0);
@@ -176,25 +202,57 @@ static lv_obj_t *content_area(lv_obj_t *scr)
     return area;
 }
 
+/* App tile: big icon (or first letter) above the name. */
+static void add_tile(lv_obj_t *parent, mc_shell_entry_t *e)
+{
+    const mc_app_manifest_t *m = e->app.manifest;
+    const char *name = m->name ? m->name : m->id;
+
+    lv_obj_t *tile = lv_button_create(parent);
+    lv_obj_set_size(tile, TILE_W, TILE_H);
+    lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(tile, 10, 0);
+    lv_obj_set_style_radius(tile, 12, 0);
+    lv_obj_set_style_border_width(tile, 3, 0);
+    lv_obj_add_event_cb(tile, app_clicked, LV_EVENT_CLICKED, e);
+
+    lv_obj_t *icon = lv_label_create(tile);
+    lv_obj_set_style_text_font(icon, &lv_font_montserrat_48, 0);
+    if (m->icon) {
+        lv_label_set_text(icon, m->icon);
+    } else {
+        lv_label_set_text_fmt(icon, "%c", name[0]);
+    }
+    lv_label_set_text(lv_label_create(tile), name);
+}
+
 static void build_home(lv_obj_t *scr)
 {
     s_home = content_area(scr);
     lv_obj_set_style_pad_all(s_home, 16, 0);
-    lv_obj_set_style_pad_row(s_home, 12, 0);
+    lv_obj_set_style_pad_row(s_home, 16, 0);
     lv_obj_set_flex_flow(s_home, LV_FLEX_FLOW_COLUMN);
 
-    heading(s_home, "Apps");
+    lv_obj_t *grid = lv_obj_create(s_home);
+    lv_obj_remove_style_all(grid);
+    lv_obj_set_size(grid, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_column(grid, 16, 0);
+    lv_obj_set_style_pad_row(grid, 16, 0);
     for (size_t i = 0;; i++) {
         mc_shell_entry_t *e = mc_shell_entry(i);
         if (!e) {
             break;
         }
-        lv_obj_t *btn = lv_button_create(s_home);
-        lv_obj_set_width(btn, LV_PCT(100));
-        lv_obj_add_event_cb(btn, app_clicked, LV_EVENT_CLICKED, e);
-        lv_obj_t *label = lv_label_create(btn);
-        lv_label_set_text(label, e->app.manifest->name ? e->app.manifest->name : e->app.manifest->id);
+        add_tile(grid, e);
     }
+
+    lv_obj_t *line = lv_obj_create(s_home);
+    lv_obj_remove_style_all(line);
+    lv_obj_set_size(line, LV_PCT(100), 2);
+    lv_obj_set_style_bg_color(line, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
 
     heading(s_home, "Mitteilungen");
     s_notify_box = lv_obj_create(s_home);
@@ -224,7 +282,7 @@ mc_err_t mc_shell_ui_start(void)
     build_status_bar(scr);
     build_home(scr);
     update_notifications();
-    lv_timer_create(ui_timer, 250, NULL);
+    lv_timer_create(ui_timer, 250, NULL); /* cheap: only changed texts cause a refresh */
     s_started = true;
     mc_display_ui_unlock();
 

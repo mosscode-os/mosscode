@@ -29,6 +29,17 @@ typedef enum {
     MC_ERR_TIMEOUT = -11,
 } mc_err_t;
 
+/** Local date and time. */
+typedef struct {
+    int16_t year;   /* e.g. 2026 */
+    int8_t month;   /* 1..12 */
+    int8_t day;     /* 1..31 */
+    int8_t hour;    /* 0..23 */
+    int8_t minute;  /* 0..59 */
+    int8_t second;  /* 0..59 */
+    int8_t weekday; /* 0 = Monday .. 6 = Sunday */
+} mc_datetime_t;
+
 /** Name of an error code, e.g. "MC_ERR_DENIED". */
 const char *mc_err_name(mc_err_t err);
 

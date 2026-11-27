@@ -39,6 +39,7 @@ mc_err_t mc_shell_open(const char *app_id);
 mc_err_t mc_shell_stop(const char *app_id);
 
 bool mc_shell_running(const char *app_id);
+size_t mc_shell_running_count(void);
 
 /** Id of the foreground app, or NULL when the home screen is shown. */
 const char *mc_shell_foreground(void);

@@ -116,9 +116,17 @@ void test_gate(void)
     CHECK_EQ(mc_gate_ui_next_event(app, NULL, 0), MC_ERR_INVALID_ARG);
     mc_gate_app_close(app);
 
-    /* full refresh without EPD_REFRESH */
+    /* full refresh, frontlight and system info without their capabilities */
     CHECK_EQ(mc_gate_app_open(&s_quiet, &app), MC_OK);
     CHECK_EQ(mc_gate_display_full_refresh(app), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_frontlight_set(app, true, 50), MC_ERR_DENIED);
+    bool on;
+    int level;
+    CHECK_EQ(mc_gate_frontlight_get(app, &on, &level), MC_ERR_DENIED);
+    mc_sysinfo_t si;
+    CHECK_EQ(mc_gate_sysinfo(app, &si), MC_ERR_DENIED);
+    mc_datetime_t dt;
+    CHECK_EQ(mc_gate_time_local(app, &dt), MC_ERR_NOT_SUPPORTED); /* no cap needed, but no op in the test table */
     mc_gate_app_close(app);
 }
 

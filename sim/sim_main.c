@@ -4,7 +4,7 @@
  * the planner chose: green = fast partial, blue = gray partial, red = full.
  *
  * Mouse: tap apps, the bell (marks notifications read) and the arrow in the
- * status bar (back home). Keys: 1 = open the greeting app, f = full refresh,
+ * status bar (back home). Keys: 1 = open the clock, f = full refresh,
  * q/Esc = quit.
  *
  * Options: --scale N (window size in half steps, default 2 = 480x800)
@@ -12,11 +12,13 @@
  *          --headless no window (with --demo)
  *          --screenshot FILE.bmp  save the panel at the end
  *          --shots DIR  save numbered pictures at the steps of the demo
+ *          --clean    pictures without the colored refresh frames
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "app_clock.h"
 #include "app_hello.h"
 #include "mc_boot.h"
 #include "mc_display.h"
@@ -53,6 +55,7 @@ static void pump(int ms)
 }
 
 static const char *s_shots;
+static bool s_clean; /* pictures without refresh frames */
 static int s_shot_no;
 
 static void shot(void)
@@ -62,7 +65,7 @@ static void shot(void)
     }
     char path[512];
     snprintf(path, sizeof(path), "%s/shot%02d.bmp", s_shots, ++s_shot_no);
-    if (sim_panel_save_bmp(&s_panel, path, true) != MC_OK) {
+    if (sim_panel_save_bmp(&s_panel, path, !s_clean) != MC_OK) {
         fprintf(stderr, "cannot save %s\n", path);
     }
 }
@@ -77,29 +80,45 @@ static void tap(int x, int y)
 }
 
 /* Layout positions of the demo (480 x 800 panel). */
-enum { HOME_FIRST_APP_Y = 122, BACK_X = 60, BACK_Y = 24, HELLO_SWITCH_Y = 154, HELLO_SEND_Y = 196 };
+enum {
+    BACK_X = 60, BACK_Y = 24,
+    TILE1_X = 122, TILE2_X = 350, TILE_ROW1_Y = 134, TILE_ROW2_Y = 290, /* Uhr, Hallo / Einstellungen */
+    CLOCK_SECONDS_Y = 216,
+    SET_LIGHT_Y = 112, SET_SLIDER_Y = 204,
+    HELLO_SWITCH_Y = 154, HELLO_SEND_Y = 196,
+};
 
 static void run_demo(bool headless)
 {
+    (void)headless;
     pump(400);
-    shot(); /* home */
-    tap(240, HOME_FIRST_APP_Y); /* open "Hallo" */
-    shot();
+    shot(); /* 1 home */
+
+    tap(TILE1_X, TILE_ROW1_Y); /* Uhr */
+    shot(); /* 2 clock */
+    tap(420, CLOCK_SECONDS_Y); /* seconds on */
+    pump(2200);
+    shot(); /* 3 clock with seconds */
+    tap(BACK_X, BACK_Y);
+
+    tap(TILE2_X, TILE_ROW1_Y); /* Hallo */
     for (int i = 0; i < 3; i++) {
-        if (!headless) {
-            SDL_Delay(400);
-        }
         tap(240, HELLO_SEND_Y);
     }
-    tap(420, HELLO_SWITCH_Y); /* switch off the start number */
-    tap(240, HELLO_SEND_Y);
-    shot(); /* app page after 4 notifications */
-    tap(BACK_X, BACK_Y);      /* back home: the app gets QUIT and ends */
+    shot(); /* 4 hello */
+    tap(BACK_X, BACK_Y);
+
+    tap(TILE1_X, TILE_ROW2_Y); /* Einstellungen */
+    tap(420, SET_LIGHT_Y);     /* light on */
+    tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
+    sim_panel_poll(&s_panel);
+    shot(); /* 5 settings with frontlight */
+    tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* home with notifications */
-    printf("foreground: %s, hello running: %d\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
-           mc_shell_running(app_hello_manifest.id));
+    shot(); /* 6 home with notifications and frontlight */
+    printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
+           (unsigned)mc_shell_running_count());
 }
 
 static void run_interactive(void)
@@ -126,7 +145,7 @@ static void run_interactive(void)
                     return;
                 }
                 if (ev.key.keysym.sym == SDLK_1) {
-                    mc_shell_open(app_hello_manifest.id);
+                    mc_shell_open(app_clock_manifest.id);
                 } else if (ev.key.keysym.sym == SDLK_f) {
                     mc_display_ui_lock();
                     mc_display_flush(true, NULL);
@@ -138,6 +157,7 @@ static void run_interactive(void)
             }
         }
         wait = mc_display_ui_step();
+        sim_panel_poll(&s_panel);
         update_title();
     }
 }
@@ -154,12 +174,14 @@ int main(int argc, char **argv)
             demo = true;
         } else if (strcmp(argv[i], "--headless") == 0) {
             headless = true;
+        } else if (strcmp(argv[i], "--clean") == 0) {
+            s_clean = true;
         } else if (strcmp(argv[i], "--shots") == 0 && i + 1 < argc) {
             s_shots = argv[++i];
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             shot = argv[++i];
         } else {
-            fprintf(stderr, "usage: %s [--scale N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--scale N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean]\n", argv[0]);
             return 2;
         }
     }
@@ -178,7 +200,9 @@ int main(int argc, char **argv)
     }
 
     const mc_display_panel_t panel = {.ctx = &s_panel, .refresh = sim_panel_refresh};
-    mc_boot(&panel);
+    const mc_frontlight_backend_t light = {.ctx = &s_panel, .apply = sim_panel_frontlight};
+    const mc_board_t board = {.panel = &panel, .frontlight = &light};
+    mc_boot(&board);
     if (!mc_display_ready()) {
         fprintf(stderr, "display did not start\n");
         return 1;
@@ -191,7 +215,7 @@ int main(int argc, char **argv)
     }
 
     int rc = 0;
-    if (shot && sim_panel_save_bmp(&s_panel, shot, true) != MC_OK) {
+    if (shot && sim_panel_save_bmp(&s_panel, shot, !s_clean) != MC_OK) {
         fprintf(stderr, "cannot save %s\n", shot);
         rc = 1;
     }
