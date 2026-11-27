@@ -147,3 +147,16 @@ void test_display_lvgl(void)
     CHECK_EQ(s_calls, calls);
     CHECK(mc_display_ui_step() > 0);
 }
+
+void test_display_gray(void)
+{
+    CHECK_EQ(mc_display_gray_from_l8(0), MC_GRAY_BLACK);
+    CHECK_EQ(mc_display_gray_from_l8(42), MC_GRAY_BLACK);
+    CHECK_EQ(mc_display_gray_from_l8(43), MC_GRAY_DARK);
+    CHECK_EQ(mc_display_gray_from_l8(85), MC_GRAY_DARK);
+    CHECK_EQ(mc_display_gray_from_l8(127), MC_GRAY_DARK);
+    CHECK_EQ(mc_display_gray_from_l8(128), MC_GRAY_LIGHT);
+    CHECK_EQ(mc_display_gray_from_l8(170), MC_GRAY_LIGHT);
+    CHECK_EQ(mc_display_gray_from_l8(213), MC_GRAY_WHITE);
+    CHECK_EQ(mc_display_gray_from_l8(255), MC_GRAY_WHITE);
+}

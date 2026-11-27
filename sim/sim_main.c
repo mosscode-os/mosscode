@@ -7,7 +7,10 @@
  * status bar (back home). Keys: 1 = open the clock, f = full refresh,
  * q/Esc = quit.
  *
- * Options: --scale N (window size in half steps, default 2 = 480x800)
+ * Options: --scale P  window size in percent of 480x800 (default 100)
+ *          --real-size  show the panel at its physical size (3.97", 235 ppi)
+ *          --monitor-ppi N  pixel density of the monitor for --real-size
+ *                     (default: asked from SDL, else 96)
  *          --demo     run a scripted sequence
  *          --headless no window (with --demo)
  *          --screenshot FILE.bmp  save the panel at the end
@@ -27,6 +30,9 @@
 #include "sdl_panel.h"
 
 static sim_panel_t s_panel;
+
+/* PaperMono: 3.97" diagonal at 480 x 800 -> about 235 pixels per inch. */
+enum { PANEL_PPI = 235 };
 
 static void update_title(void)
 {
@@ -164,12 +170,16 @@ static void run_interactive(void)
 
 int main(int argc, char **argv)
 {
-    int scale = 2;
-    bool demo = false, headless = false;
+    int scale = 100, monitor_ppi = 0;
+    bool demo = false, headless = false, real_size = false;
     const char *shot = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
             scale = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--real-size") == 0) {
+            real_size = true;
+        } else if (strcmp(argv[i], "--monitor-ppi") == 0 && i + 1 < argc) {
+            monitor_ppi = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--demo") == 0) {
             demo = true;
         } else if (strcmp(argv[i], "--headless") == 0) {
@@ -181,7 +191,7 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             shot = argv[++i];
         } else {
-            fprintf(stderr, "usage: %s [--scale N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean]\n", argv[0]);
             return 2;
         }
     }
@@ -194,7 +204,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
-    if (sim_panel_open(&s_panel, scale, headless) != MC_OK) {
+    int win_w = MC_DISPLAY_W * (scale > 0 ? scale : 100) / 100;
+    if (real_size && !headless) {
+        if (monitor_ppi <= 0) {
+            float hdpi = 0;
+            monitor_ppi = SDL_GetDisplayDPI(0, NULL, &hdpi, NULL) == 0 && hdpi > 0 ? (int)hdpi : 96;
+        }
+        win_w = MC_DISPLAY_W * monitor_ppi / PANEL_PPI;
+        printf("real size: window %d px wide (monitor %d ppi, panel %d ppi)\n", win_w, monitor_ppi, PANEL_PPI);
+    }
+    if (sim_panel_open(&s_panel, win_w, headless) != MC_OK) {
         fprintf(stderr, "cannot open panel: %s\n", SDL_GetError());
         return 1;
     }

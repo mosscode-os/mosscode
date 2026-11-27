@@ -13,6 +13,7 @@ int main(void)
     RUN(test_clock);
     RUN(test_frontlight);
     RUN(test_tasks);
+    RUN(test_display_gray);
     RUN(test_display);
     RUN(test_display_lvgl);
     RUN(test_gate);

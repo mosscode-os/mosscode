@@ -11,7 +11,7 @@ typedef struct {
     SDL_Renderer *ren;
     SDL_Texture *tex;
     uint32_t *pixels;   /* MC_DISPLAY_W x MC_DISPLAY_H, ARGB8888, what the panel shows */
-    int scale;
+    int win_w;          /* window width in screen points; the height follows */
     bool headless;
     int flash_ms;       /* duration of the flash of a full refresh */
     mc_refresh_t last_mode;
@@ -20,7 +20,8 @@ typedef struct {
     atomic_bool light_dirty;
 } sim_panel_t;
 
-mc_err_t sim_panel_open(sim_panel_t *p, int scale, bool headless);
+/* Opens the panel; @p win_w = window width in screen points (480 = 1:1). */
+mc_err_t sim_panel_open(sim_panel_t *p, int win_w, bool headless);
 void sim_panel_close(sim_panel_t *p);
 
 /* mc_display_panel_t callback; ctx is the sim_panel_t. */

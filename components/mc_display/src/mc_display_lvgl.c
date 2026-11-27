@@ -119,7 +119,7 @@ static void log_cb(lv_log_level_t level, const char *buf)
     }
 }
 
-/* LVGL rendered an area in 8-bit gray: reduce to 4 levels and, after the last
+/* LVGL rendered an area in 8-bit gray: round to 4 levels and, after the last
  * area of a frame, let the planner refresh the panel. */
 static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
@@ -128,7 +128,7 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
     for (int32_t y = area->y1; y <= area->y2; y++) {
         const uint8_t *row = px_map + (size_t)(y - area->y1) * stride;
         for (int32_t x = area->x1; x <= area->x2; x++) {
-            mc_display_set_pixel((int)x, (int)y, (mc_gray_t)(row[x - area->x1] >> 6));
+            mc_display_set_pixel((int)x, (int)y, mc_display_gray_from_l8(row[x - area->x1]));
         }
     }
     if (lv_display_flush_is_last(disp)) {

@@ -96,6 +96,9 @@ void mc_display_fill_rect(mc_rect_t r, mc_gray_t gray);
 mc_err_t mc_display_flush(bool force_full, mc_refresh_t *done);
 
 void mc_display_get_stats(mc_display_stats_t *out);
+
+/** Nearest of the 4 panel levels for an 8-bit gray value (0 = black). */
+mc_gray_t mc_display_gray_from_l8(uint8_t v);
 const char *mc_refresh_name(mc_refresh_t mode);
 
 #ifdef __cplusplus

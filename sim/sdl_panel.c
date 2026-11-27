@@ -17,10 +17,10 @@ static uint32_t mode_color(mc_refresh_t mode)
     }
 }
 
-mc_err_t sim_panel_open(sim_panel_t *p, int scale, bool headless)
+mc_err_t sim_panel_open(sim_panel_t *p, int win_w, bool headless)
 {
     memset(p, 0, sizeof(*p));
-    p->scale = scale < 1 ? 1 : scale;
+    p->win_w = win_w < 120 ? 120 : win_w;
     p->headless = headless;
     p->flash_ms = 150;
     p->pixels = malloc(sizeof(uint32_t) * MC_DISPLAY_W * MC_DISPLAY_H);
@@ -33,8 +33,11 @@ mc_err_t sim_panel_open(sim_panel_t *p, int scale, bool headless)
     if (headless) {
         return MC_OK;
     }
-    p->win = SDL_CreateWindow("Mosscode Sim", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                              MC_DISPLAY_W * p->scale / 2, MC_DISPLAY_H * p->scale / 2, SDL_WINDOW_RESIZABLE);
+    /* Smooth scaling (no blocky pixels when the window is not 1:1) and full
+     * resolution on HiDPI screens. */
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    p->win = SDL_CreateWindow("Mosscode Sim", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, p->win_w,
+                              p->win_w * MC_DISPLAY_H / MC_DISPLAY_W, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!p->win) {
         return MC_ERR_IO;
     }

@@ -67,8 +67,12 @@ tools/fonts/gen_fonts.sh
 ```sh
 ./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Uhr, f Voll-Refresh, q Ende
 ./build-host/mc_sim --demo     # vorgegebener Ablauf mit simulierten Taps
+./build-host/mc_sim --real-size                  # echte Größe (3,97", 235 ppi)
+./build-host/mc_sim --real-size --monitor-ppi 90 # falls SDL die Pixeldichte des Monitors falsch meldet
 ./build-host/mc_sim --demo --headless --shots DIR   # ohne Fenster, Bilder der Schritte
 ```
+
+Das Panel hat etwa 235 ppi, ein üblicher Monitor 90–110: In 1:1 wirkt das Bild deshalb gut doppelt so groß und gröber als auf dem Gerät. `--scale P` setzt die Fenstergröße in Prozent; skaliert wird geglättet.
 
 Braucht SDL2 (`pacman -S sdl2-compat` bzw. `apt install libsdl2-dev`). Ohne SDL2: `cmake -S host -B build-host -DMC_BUILD_SIM=OFF`.
 

@@ -193,6 +193,13 @@ mc_err_t mc_display_flush(bool force_full, mc_refresh_t *done)
     return MC_OK;
 }
 
+mc_gray_t mc_display_gray_from_l8(uint8_t v)
+{
+    /* Round to the nearest level (0, 85, 170, 255) instead of cutting off the
+     * low bits; keeps more of the anti-aliasing of text. */
+    return (mc_gray_t)(((unsigned)v * 3u + 127u) / 255u);
+}
+
 void mc_display_get_stats(mc_display_stats_t *out)
 {
     if (out) {
