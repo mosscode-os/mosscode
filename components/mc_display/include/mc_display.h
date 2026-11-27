@@ -1,0 +1,84 @@
+/*
+ * Display service (L3): framebuffer of the 480 x 800 E-paper panel with
+ * 4 gray levels, and the refresh planner.
+ *
+ * The planner picks the refresh for each flush:
+ *   - FULL  on the first flush, when asked for, after MC_DISPLAY_PARTIAL_LIMIT
+ *           partial refreshes, or when the changed area covers at least
+ *           MC_DISPLAY_FULL_AREA_PCT of the screen
+ *   - GRAY  partial refresh if the changed area contains gray pixels
+ *   - FAST  partial 1-bit refresh if it is only black and white
+ *
+ * Only the UI task may call these functions; they are not thread-safe.
+ */
+#pragma once
+
+#include "mc_base.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MC_DISPLAY_W 480
+#define MC_DISPLAY_H 800
+#define MC_DISPLAY_FB_BYTES (MC_DISPLAY_W * MC_DISPLAY_H / 4) /* 2 bit per pixel */
+#define MC_DISPLAY_PARTIAL_LIMIT 10
+#define MC_DISPLAY_FULL_AREA_PCT 60
+
+typedef enum {
+    MC_GRAY_BLACK = 0,
+    MC_GRAY_DARK = 1,
+    MC_GRAY_LIGHT = 2,
+    MC_GRAY_WHITE = 3,
+} mc_gray_t;
+
+typedef enum {
+    MC_REFRESH_NONE = 0,
+    MC_REFRESH_FAST, /**< partial, black and white only */
+    MC_REFRESH_GRAY, /**< partial with gray levels */
+    MC_REFRESH_FULL, /**< whole screen with flashing, clears ghosting */
+} mc_refresh_t;
+
+typedef struct {
+    int x, y, w, h;
+} mc_rect_t;
+
+/**
+ * The panel behind the service: the E-paper driver on the device, the SDL
+ * window in the simulator. @p fb is packed 2 bit per pixel, 4 pixels per
+ * byte, leftmost pixel in the high bits, rows of MC_DISPLAY_W pixels.
+ */
+typedef struct {
+    void *ctx;
+    mc_err_t (*refresh)(void *ctx, mc_refresh_t mode, mc_rect_t area, const uint8_t *fb);
+} mc_display_panel_t;
+
+typedef struct {
+    uint32_t fast;
+    uint32_t gray;
+    uint32_t full;
+    uint32_t partial_since_full;
+} mc_display_stats_t;
+
+/** Allocates the framebuffer (white) and plugs in the panel. Only once. */
+mc_err_t mc_display_init(const mc_display_panel_t *panel);
+bool mc_display_ready(void);
+
+void mc_display_clear(mc_gray_t gray);
+void mc_display_set_pixel(int x, int y, mc_gray_t gray);
+mc_gray_t mc_display_get_pixel(int x, int y);
+/** Fills a rectangle; parts outside the screen are clipped. */
+void mc_display_fill_rect(mc_rect_t r, mc_gray_t gray);
+
+/**
+ * Sends the changes to the panel. @p force_full asks for a full refresh.
+ * @p done (may be NULL) receives the refresh that was used.
+ */
+mc_err_t mc_display_flush(bool force_full, mc_refresh_t *done);
+
+void mc_display_get_stats(mc_display_stats_t *out);
+const char *mc_refresh_name(mc_refresh_t mode);
+
+#ifdef __cplusplus
+}
+#endif

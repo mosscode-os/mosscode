@@ -1,0 +1,22 @@
+#include "mc_test.h"
+
+int mc_test_failures;
+
+int main(void)
+{
+    RUN(test_base);
+    RUN(test_caps);
+    RUN(test_mem);
+    RUN(test_settings);
+    RUN(test_tasks);
+    RUN(test_display);
+    RUN(test_gate);
+    RUN(test_app_hello);
+
+    if (mc_test_failures) {
+        printf("%d check(s) failed\n", mc_test_failures);
+        return 1;
+    }
+    printf("all tests passed\n");
+    return 0;
+}

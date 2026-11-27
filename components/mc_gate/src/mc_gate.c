@@ -1,0 +1,211 @@
+#include <string.h>
+
+#include "mc_gate_os.h"
+#include "mc_lock.h"
+#include "mc_log.h"
+#include "mc_mem.h"
+
+struct mc_app {
+    bool used;
+    const mc_app_manifest_t *manifest;
+    mc_mem_quota_t quota;
+    uint32_t denied;
+};
+
+static const char *TAG = "mc_gate";
+
+static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
+    [MC_OP_KV_GET] = {"kv_get", 0},
+    [MC_OP_KV_SET] = {"kv_set", 0},
+    [MC_OP_TIME_NOW] = {"time_now_ms", 0},
+    [MC_OP_NOTIFY_POST] = {"notify_post", MC_CAP_NOTIFY},
+    [MC_OP_MEM_ALLOC] = {"mem_alloc", 0},
+    [MC_OP_MEM_FREE] = {"mem_free", 0},
+};
+
+static mc_lock_t s_lock = MC_LOCK_INIT;
+static bool s_sealed;
+static mc_gate_ops_t s_ops;
+static mc_app_t s_apps[MC_GATE_MAX_APPS];
+
+const mc_gate_op_info_t *mc_gate_op_info(mc_gate_op_t op)
+{
+    return (unsigned)op < MC_OP_COUNT_ ? &s_ops_info[op] : NULL;
+}
+
+mc_err_t mc_gate_init(const mc_gate_ops_t *ops)
+{
+    if (!ops) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_lock(&s_lock);
+    bool was_sealed = s_sealed;
+    if (!was_sealed) {
+        s_ops = *ops;
+        s_sealed = true;
+    }
+    mc_unlock(&s_lock);
+    if (was_sealed) {
+        MC_LOGE(TAG, "gate is already sealed");
+        return MC_ERR_INVALID_STATE;
+    }
+    MC_LOGI(TAG, "gate sealed, ABI %d.%d", MC_GATE_ABI_MAJOR, MC_GATE_ABI_MINOR);
+    return MC_OK;
+}
+
+mc_err_t mc_gate_app_open(const mc_app_manifest_t *m, mc_app_t **out)
+{
+    if (!m || !out || !mc_app_id_valid(m->id) || (m->caps & ~MC_CAP_ALL)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_app_t *app = NULL;
+    bool duplicate = false;
+    mc_lock(&s_lock);
+    for (size_t i = 0; i < MC_GATE_MAX_APPS; i++) {
+        if (s_apps[i].used && strcmp(s_apps[i].manifest->id, m->id) == 0) {
+            duplicate = true;
+            break;
+        }
+    }
+    for (size_t i = 0; !duplicate && i < MC_GATE_MAX_APPS; i++) {
+        if (!s_apps[i].used) {
+            app = &s_apps[i];
+            app->used = true;
+            break;
+        }
+    }
+    mc_unlock(&s_lock);
+
+    if (duplicate) {
+        return MC_ERR_INVALID_STATE;
+    }
+    if (!app) {
+        return MC_ERR_FULL;
+    }
+    app->manifest = m;
+    app->denied = 0;
+    mc_mem_quota_init(&app->quota, m->id, (size_t)m->internal_kib * 1024u, (size_t)m->psram_kib * 1024u);
+    *out = app;
+    return MC_OK;
+}
+
+void mc_gate_app_close(mc_app_t *app)
+{
+    if (!app || !app->used) {
+        return;
+    }
+    size_t leaked = mc_mem_release_all(&app->quota);
+    if (leaked) {
+        MC_LOGW(TAG, "%s: released %u blocks the app did not free", app->manifest->id, (unsigned)leaked);
+    }
+    mc_lock(&s_lock);
+    app->used = false;
+    app->manifest = NULL;
+    mc_unlock(&s_lock);
+}
+
+const char *mc_gate_app_id(const mc_app_t *app)
+{
+    return app && app->used ? app->manifest->id : NULL;
+}
+
+uint32_t mc_gate_app_denied(const mc_app_t *app)
+{
+    return app ? __atomic_load_n(&app->denied, __ATOMIC_RELAXED) : 0;
+}
+
+size_t mc_gate_app_mem_used(const mc_app_t *app, mc_gate_mem_t kind)
+{
+    if (!app || !app->used) {
+        return 0;
+    }
+    return app->quota.used[kind == MC_GATE_MEM_PSRAM ? MC_MEM_PSRAM : MC_MEM_INTERNAL];
+}
+
+/* Common entry check of every app call. */
+static mc_err_t enter(mc_app_t *app, mc_gate_op_t op)
+{
+    if (!s_sealed) {
+        return MC_ERR_INVALID_STATE;
+    }
+    if (!app || !app->used) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_caps_t need = s_ops_info[op].required;
+    mc_caps_t missing = need & ~app->manifest->caps;
+    if (missing) {
+        __atomic_add_fetch(&app->denied, 1, __ATOMIC_RELAXED);
+        char names[96];
+        mc_caps_format(missing, names, sizeof(names));
+        MC_LOGW(TAG, "%s: %s denied, missing %s", app->manifest->id, s_ops_info[op].name, names);
+        return MC_ERR_DENIED;
+    }
+    return MC_OK;
+}
+
+#define ENTER(app, op)                   \
+    do {                                 \
+        mc_err_t e_ = enter((app), (op)); \
+        if (e_ != MC_OK) {               \
+            return e_;                   \
+        }                                \
+    } while (0)
+
+mc_err_t mc_gate_kv_get(mc_app_t *app, const char *key, void *buf, size_t *len)
+{
+    ENTER(app, MC_OP_KV_GET);
+    if (!s_ops.kv_get) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    return s_ops.kv_get(app->manifest->id, key, buf, len);
+}
+
+mc_err_t mc_gate_kv_set(mc_app_t *app, const char *key, const void *buf, size_t len)
+{
+    ENTER(app, MC_OP_KV_SET);
+    if (!s_ops.kv_set) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    return s_ops.kv_set(app->manifest->id, key, buf, len);
+}
+
+mc_err_t mc_gate_time_now_ms(mc_app_t *app, int64_t *out)
+{
+    ENTER(app, MC_OP_TIME_NOW);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!s_ops.time_now_ms) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    *out = s_ops.time_now_ms();
+    return MC_OK;
+}
+
+mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text)
+{
+    ENTER(app, MC_OP_NOTIFY_POST);
+    if (!text) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!s_ops.notify_post) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    return s_ops.notify_post(app->manifest->id, text);
+}
+
+void *mc_gate_mem_alloc(mc_app_t *app, mc_gate_mem_t kind, size_t size)
+{
+    if (enter(app, MC_OP_MEM_ALLOC) != MC_OK) {
+        return NULL;
+    }
+    return mc_mem_alloc(&app->quota, kind == MC_GATE_MEM_PSRAM ? MC_MEM_PSRAM : MC_MEM_INTERNAL, size);
+}
+
+void mc_gate_mem_free(mc_app_t *app, void *ptr)
+{
+    if (enter(app, MC_OP_MEM_FREE) != MC_OK) {
+        return;
+    }
+    mc_mem_free(&app->quota, ptr);
+}

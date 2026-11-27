@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the local CI before every push. Skip only in emergencies: git push --no-verify
+exec "$(git rev-parse --show-toplevel)/tools/ci.sh"

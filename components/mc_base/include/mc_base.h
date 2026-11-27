@@ -1,0 +1,45 @@
+/*
+ * Mosscode base types (L0). Usable by every layer, including apps.
+ */
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** Maximum length of an app id including the terminating NUL. */
+#define MC_APP_ID_MAX 64
+
+typedef enum {
+    MC_OK = 0,
+    MC_ERR_INVALID_ARG = -1,
+    MC_ERR_INVALID_STATE = -2,
+    MC_ERR_NO_MEM = -3,
+    MC_ERR_DENIED = -4,        /**< capability missing */
+    MC_ERR_QUOTA = -5,         /**< quota exceeded */
+    MC_ERR_NOT_FOUND = -6,
+    MC_ERR_NOT_SUPPORTED = -7, /**< operation not provided by this build */
+    MC_ERR_BUF_TOO_SMALL = -8,
+    MC_ERR_FULL = -9,
+    MC_ERR_IO = -10,
+} mc_err_t;
+
+/** Name of an error code, e.g. "MC_ERR_DENIED". */
+const char *mc_err_name(mc_err_t err);
+
+/** 32-bit FNV-1a hash of a NUL-terminated string. */
+uint32_t mc_hash_fnv1a(const char *s);
+
+/**
+ * Checks an app id: 1..63 characters from [a-z0-9._-], starting with a
+ * letter, no empty segments ("a..b", trailing dot). Example: "de.example.weather".
+ */
+bool mc_app_id_valid(const char *id);
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,2 @@
+# Known layer violations. This list may only shrink: new violations fail the
+# check, and fixed ones must be removed here.

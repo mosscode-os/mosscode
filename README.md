@@ -1,0 +1,66 @@
+# Mosscode
+
+Betriebssystem für das M5Stack PaperMono (ESP32-S3, E-Paper, LoRa): fester OS-Kern mit Diensten, MeshCore als eingebaute App, später WASM-Apps aus dem Store „Spores“. Architektur nach Vorbild von Lichen OS.
+
+## Aufbau
+
+Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede Ressource hat genau einen Owner-Dienst.
+
+| Schicht | Komponenten | Inhalt |
+| --- | --- | --- |
+| L6 Apps | `apps/app_hello` | Beispiel-App, nutzt nur `mc_gate.h` |
+| L5 Shell | – | ab Welle 2 |
+| L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle |
+| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer und E-Paper-Refresh |
+| L1/L2 | – | Board und Treiber ab Welle 1 |
+| L0 | `mc_base`, ESP-IDF | Typen, Log, Locks |
+
+`main/` ist der Boot: startet die Dienste, füllt und versiegelt das Gate und startet die eingebauten Apps.
+
+Die Regeln stehen in [layers.conf](layers.conf). [tools/check_layers.py](tools/check_layers.py) prüft Includes, CMake-Abhängigkeiten und per `nm` den Symbolbesitz. Bekannte Verstöße stehen in [layers.baseline](layers.baseline); die Liste darf nur schrumpfen.
+
+## Bauen
+
+Host (Tests und Boot-Ablauf am PC):
+
+```sh
+cmake -S host -B build-host
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure
+./build-host/mc_host_boot
+```
+
+Gerät (ESP-IDF 5.5):
+
+```sh
+. $IDF_PATH/export.sh
+idf.py build
+python3 tools/check_layers.py --libs build/esp-idf --nm xtensa-esp32s3-elf-nm
+```
+
+Nur die Quellen prüfen: `python3 tools/check_layers.py`.
+
+## Simulator
+
+`mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern).
+
+```sh
+./build-host/mc_sim            # Tasten: 1 Checkbox, 2 Graubild, f Voll-Refresh, c leeren, q Ende
+./build-host/mc_sim --demo     # vorgegebener Ablauf
+```
+
+Braucht SDL2 (`pacman -S sdl2-compat` bzw. `apt install libsdl2-dev`). Ohne SDL2: `cmake -S host -B build-host -DMC_BUILD_SIM=OFF`.
+
+## CI (lokal)
+
+Die CI läuft vorerst nur lokal: [tools/ci.sh](tools/ci.sh) prüft die Schichten, baut und testet auf dem Host (auch mit ASan/UBSan und TSan) und baut die Firmware samt Symbolprüfung. Ein Git-Hook startet sie vor jedem Push. Einmal pro Klon aktivieren:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+Ohne Firmware-Build: `MC_CI_SKIP_ESP=1 tools/ci.sh`. ESP-IDF wird unter `$IDF_PATH` oder `~/esp/esp-idf` gesucht.
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE).

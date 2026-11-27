@@ -1,0 +1,166 @@
+#include <stdlib.h>
+#include <string.h>
+
+#include "sdl_panel.h"
+
+/* Paper-like colors for the 4 gray levels. */
+static const uint32_t GRAY_ARGB[4] = {0xFF202020u, 0xFF6B6B6Bu, 0xFFB5B5B5u, 0xFFF2F0E8u};
+
+/* Frame colors per refresh kind: fast green, gray blue, full red. */
+static uint32_t mode_color(mc_refresh_t mode)
+{
+    switch (mode) {
+    case MC_REFRESH_FAST: return 0xFF2EA043u;
+    case MC_REFRESH_GRAY: return 0xFF2F81F7u;
+    case MC_REFRESH_FULL: return 0xFFD1242Fu;
+    default: return 0;
+    }
+}
+
+mc_err_t sim_panel_open(sim_panel_t *p, int scale, bool headless)
+{
+    memset(p, 0, sizeof(*p));
+    p->scale = scale < 1 ? 1 : scale;
+    p->headless = headless;
+    p->flash_ms = 150;
+    p->pixels = malloc(sizeof(uint32_t) * MC_DISPLAY_W * MC_DISPLAY_H);
+    if (!p->pixels) {
+        return MC_ERR_NO_MEM;
+    }
+    for (size_t i = 0; i < (size_t)MC_DISPLAY_W * MC_DISPLAY_H; i++) {
+        p->pixels[i] = GRAY_ARGB[MC_GRAY_WHITE];
+    }
+    if (headless) {
+        return MC_OK;
+    }
+    p->win = SDL_CreateWindow("Mosscode Sim", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+                              MC_DISPLAY_W * p->scale / 2, MC_DISPLAY_H * p->scale / 2, SDL_WINDOW_RESIZABLE);
+    if (!p->win) {
+        return MC_ERR_IO;
+    }
+    p->ren = SDL_CreateRenderer(p->win, -1, 0);
+    if (!p->ren) {
+        return MC_ERR_IO;
+    }
+    SDL_RenderSetLogicalSize(p->ren, MC_DISPLAY_W, MC_DISPLAY_H);
+    p->tex = SDL_CreateTexture(p->ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, MC_DISPLAY_W,
+                               MC_DISPLAY_H);
+    return p->tex ? MC_OK : MC_ERR_IO;
+}
+
+void sim_panel_close(sim_panel_t *p)
+{
+    if (p->tex) SDL_DestroyTexture(p->tex);
+    if (p->ren) SDL_DestroyRenderer(p->ren);
+    if (p->win) SDL_DestroyWindow(p->win);
+    free(p->pixels);
+    memset(p, 0, sizeof(*p));
+}
+
+static void draw_frame(uint32_t *px, mc_rect_t a, uint32_t color)
+{
+    const int t = 3;
+    for (int y = a.y - t; y < a.y + a.h + t; y++) {
+        for (int x = a.x - t; x < a.x + a.w + t; x++) {
+            bool inside = x >= a.x && x < a.x + a.w && y >= a.y && y < a.y + a.h;
+            if (!inside && x >= 0 && y >= 0 && x < MC_DISPLAY_W && y < MC_DISPLAY_H) {
+                px[(size_t)y * MC_DISPLAY_W + x] = color;
+            }
+        }
+    }
+}
+
+static void show(sim_panel_t *p, const uint32_t *px)
+{
+    SDL_UpdateTexture(p->tex, NULL, px, MC_DISPLAY_W * (int)sizeof(uint32_t));
+    SDL_RenderClear(p->ren);
+    SDL_RenderCopy(p->ren, p->tex, NULL, NULL);
+    SDL_RenderPresent(p->ren);
+}
+
+static uint32_t *with_overlay(sim_panel_t *p)
+{
+    size_t n = (size_t)MC_DISPLAY_W * MC_DISPLAY_H;
+    uint32_t *copy = malloc(n * sizeof(uint32_t));
+    if (!copy) {
+        return NULL;
+    }
+    memcpy(copy, p->pixels, n * sizeof(uint32_t));
+    if (p->last_mode != MC_REFRESH_NONE) {
+        mc_rect_t a = p->last_area;
+        if (p->last_mode == MC_REFRESH_FULL) {
+            a = (mc_rect_t){3, 3, MC_DISPLAY_W - 6, MC_DISPLAY_H - 6};
+        }
+        draw_frame(copy, a, mode_color(p->last_mode));
+    }
+    return copy;
+}
+
+mc_err_t sim_panel_refresh(void *ctx, mc_refresh_t mode, mc_rect_t a, const uint8_t *fb)
+{
+    sim_panel_t *p = ctx;
+
+    /* A full refresh flashes: show the inverted picture briefly. */
+    if (mode == MC_REFRESH_FULL && !p->headless) {
+        size_t n = (size_t)MC_DISPLAY_W * MC_DISPLAY_H;
+        uint32_t *inv = malloc(n * sizeof(uint32_t));
+        if (inv) {
+            for (size_t i = 0; i < n; i++) {
+                inv[i] = 0xFF000000u | (~p->pixels[i] & 0x00FFFFFFu);
+            }
+            show(p, inv);
+            SDL_Delay((Uint32)p->flash_ms);
+            free(inv);
+        }
+    }
+
+    /* A fast refresh drives pixels only to black or white. */
+    for (int y = a.y; y < a.y + a.h; y++) {
+        for (int x = a.x; x < a.x + a.w; x++) {
+            size_t i = (size_t)y * MC_DISPLAY_W + x;
+            unsigned g = (fb[i >> 2] >> ((3u - (i & 3u)) * 2u)) & 3u;
+            if (mode == MC_REFRESH_FAST) {
+                g = g >= 2 ? MC_GRAY_WHITE : MC_GRAY_BLACK;
+            }
+            p->pixels[i] = GRAY_ARGB[g];
+        }
+    }
+    p->last_mode = mode;
+    p->last_area = a;
+    if (!p->headless) {
+        sim_panel_present(p);
+    }
+    return MC_OK;
+}
+
+void sim_panel_present(sim_panel_t *p)
+{
+    if (p->headless) {
+        return;
+    }
+    uint32_t *px = with_overlay(p);
+    show(p, px ? px : p->pixels);
+    free(px);
+}
+
+void sim_panel_set_title(sim_panel_t *p, const char *title)
+{
+    if (p->win) {
+        SDL_SetWindowTitle(p->win, title);
+    }
+}
+
+mc_err_t sim_panel_save_bmp(sim_panel_t *p, const char *path, bool overlay)
+{
+    uint32_t *px = overlay ? with_overlay(p) : p->pixels;
+    if (!px) {
+        return MC_ERR_NO_MEM;
+    }
+    SDL_Surface *s = SDL_CreateRGBSurfaceWithFormatFrom(px, MC_DISPLAY_W, MC_DISPLAY_H, 32,
+                                                        MC_DISPLAY_W * (int)sizeof(uint32_t),
+                                                        SDL_PIXELFORMAT_ARGB8888);
+    int rc = s ? SDL_SaveBMP(s, path) : -1;
+    if (s) SDL_FreeSurface(s);
+    if (overlay) free(px);
+    return rc == 0 ? MC_OK : MC_ERR_IO;
+}

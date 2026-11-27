@@ -1,0 +1,6 @@
+# Boot: composition root. Starts the services, fills and seals the gate,
+# starts the built-in apps.
+idf_component_register(SRCS "main.c" "boot.c"
+                       INCLUDE_DIRS "."
+                       REQUIRES mc_base mc_mem mc_tasks mc_settings mc_display mc_gate app_hello
+                       PRIV_REQUIRES esp_timer esp_app_format)

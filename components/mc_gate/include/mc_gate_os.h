@@ -1,0 +1,64 @@
+/*
+ * Gate OS side (L4): filled once at boot with the service implementations,
+ * then sealed. Not for apps.
+ */
+#pragma once
+
+#include "mc_gate.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MC_GATE_MAX_APPS 16
+
+/** Service implementations behind the gate. NULL entries make the op unsupported. */
+typedef struct {
+    mc_err_t (*kv_get)(const char *owner, const char *key, void *buf, size_t *len);
+    mc_err_t (*kv_set)(const char *owner, const char *key, const void *buf, size_t len);
+    int64_t (*time_now_ms)(void);
+    mc_err_t (*notify_post)(const char *app_id, const char *text);
+} mc_gate_ops_t;
+
+/** All operations apps can call; also the list of future WASM imports. */
+typedef enum {
+    MC_OP_KV_GET,
+    MC_OP_KV_SET,
+    MC_OP_TIME_NOW,
+    MC_OP_NOTIFY_POST,
+    MC_OP_MEM_ALLOC,
+    MC_OP_MEM_FREE,
+    MC_OP_COUNT_,
+} mc_gate_op_t;
+
+typedef struct {
+    const char *name;
+    mc_caps_t required;
+} mc_gate_op_info_t;
+
+/** Name and required capabilities of an op, NULL for an invalid op. */
+const mc_gate_op_info_t *mc_gate_op_info(mc_gate_op_t op);
+
+/** Copies the ops table and seals the gate. A second call fails. */
+mc_err_t mc_gate_init(const mc_gate_ops_t *ops);
+
+/**
+ * Creates the context for an app. The manifest must stay valid until
+ * mc_gate_app_close(). An app id can be open only once.
+ */
+mc_err_t mc_gate_app_open(const mc_app_manifest_t *manifest, mc_app_t **out);
+
+/** Releases the app context and all memory the app still holds. */
+void mc_gate_app_close(mc_app_t *app);
+
+const char *mc_gate_app_id(const mc_app_t *app);
+
+/** Number of calls refused because of a missing capability. */
+uint32_t mc_gate_app_denied(const mc_app_t *app);
+
+/** Bytes the app currently holds, per memory kind. */
+size_t mc_gate_app_mem_used(const mc_app_t *app, mc_gate_mem_t kind);
+
+#ifdef __cplusplus
+}
+#endif
