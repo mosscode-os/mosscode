@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "lvgl.h"
+#include "mc_fonts.h"
 #include "mc_clock.h"
 #include "mc_display.h"
 #include "mc_log.h"
@@ -187,7 +188,7 @@ static lv_obj_t *heading(lv_obj_t *parent, const char *text)
 {
     lv_obj_t *l = lv_label_create(parent);
     lv_label_set_text(l, text);
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_font(l, &mc_font_28, 0);
     return l;
 }
 
@@ -218,7 +219,7 @@ static void add_tile(lv_obj_t *parent, mc_shell_entry_t *e)
     lv_obj_add_event_cb(tile, app_clicked, LV_EVENT_CLICKED, e);
 
     lv_obj_t *icon = lv_label_create(tile);
-    lv_obj_set_style_text_font(icon, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_font(icon, &mc_font_48, 0);
     if (m->icon) {
         lv_label_set_text(icon, m->icon);
     } else {

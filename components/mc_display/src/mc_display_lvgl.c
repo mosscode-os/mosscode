@@ -2,6 +2,7 @@
 #include <string.h>
 
 #include "lvgl.h"
+#include "mc_fonts.h"
 #include "mc_display_lvgl.h"
 #include "mc_lock.h"
 #include "mc_log.h"
@@ -171,10 +172,13 @@ mc_err_t mc_display_lvgl_init(mc_mem_quota_t *quota)
     lv_display_set_buffers(s_disp, buf, NULL, MC_DISPLAY_LVGL_BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(s_disp, flush_cb);
 
-    lv_theme_t *theme = lv_theme_mono_init(s_disp, false, LV_FONT_DEFAULT);
+    lv_theme_t *theme = lv_theme_mono_init(s_disp, false, &mc_font_20);
     if (theme) {
         lv_display_set_theme(s_disp, theme);
     }
+    /* Text font for everything: inherited from the screen, because the mono
+     * theme does not apply its font to every widget. */
+    lv_obj_set_style_text_font(lv_display_get_screen_active(s_disp), &mc_font_20, 0);
 
     lv_indev_t *pointer = lv_indev_create();
     if (pointer) {

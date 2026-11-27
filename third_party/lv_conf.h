@@ -5,7 +5,8 @@
  *   - LV_USE_STDLIB_MALLOC custom (mc_display -> mc_mem)
  *   - LV_COLOR_FORMAT_DEFAULT L8
  *   - LV_USE_LOG on (routed to MC_LOG by mc_display)
- *   - fonts Montserrat 14/20/28/48, default 20
+ *   - only Montserrat 14 built in (LVGL fallback); the UI uses the mc_fonts
+ *     component (Montserrat with umlauts, 20/28/48 px)
  *   - examples and demos off
  */
 /**
@@ -1029,7 +1030,7 @@
 #define LV_FONT_MONTSERRAT_18 0
 
 /** Montserrat 20 */
-#define LV_FONT_MONTSERRAT_20 1
+#define LV_FONT_MONTSERRAT_20 0
 
 /** Montserrat 22 */
 #define LV_FONT_MONTSERRAT_22 0
@@ -1041,7 +1042,7 @@
 #define LV_FONT_MONTSERRAT_26 0
 
 /** Montserrat 28 */
-#define LV_FONT_MONTSERRAT_28 1
+#define LV_FONT_MONTSERRAT_28 0
 
 /** Montserrat 30 */
 #define LV_FONT_MONTSERRAT_30 0
@@ -1071,7 +1072,7 @@
 #define LV_FONT_MONTSERRAT_46 0
 
 /** Montserrat 48 */
-#define LV_FONT_MONTSERRAT_48 1
+#define LV_FONT_MONTSERRAT_48 0
 
 /** Montserrat 28 (compressed) */
 #define LV_FONT_MONTSERRAT_28_COMPRESSED 0
@@ -1154,7 +1155,7 @@
  *  - LV_FONT_DEFAULT_UNSCII_8 (enable: LV_FONT_UNSCII_8)
  *  - LV_FONT_DEFAULT_UNSCII_16 (enable: LV_FONT_UNSCII_16)
  */
-#define LV_FONT_DEFAULT LV_FONT_DEFAULT_MONTSERRAT_20
+#define LV_FONT_DEFAULT LV_FONT_DEFAULT_MONTSERRAT_14
 
 #endif /*!LV_USE_CUSTOM_FONT_DEFAULT*/
 

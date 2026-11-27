@@ -83,7 +83,7 @@ static void tap(int x, int y)
 enum {
     BACK_X = 60, BACK_Y = 24,
     TILE1_X = 122, TILE2_X = 350, TILE_ROW1_Y = 134, TILE_ROW2_Y = 290, /* Uhr, Hallo / Einstellungen */
-    CLOCK_SECONDS_Y = 216,
+    CLOCK_SECONDS_Y = 233,
     SET_LIGHT_Y = 112, SET_SLIDER_Y = 204,
     HELLO_SWITCH_Y = 154, HELLO_SEND_Y = 196,
 };

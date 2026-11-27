@@ -20,7 +20,7 @@ target_include_directories(lvgl SYSTEM PUBLIC ${MC_ROOT}/third_party/lvgl ${MC_R
 target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
 target_compile_options(lvgl PRIVATE -w)
 
-foreach(c mc_base mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell)
+foreach(c mc_base mc_fonts mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
 foreach(a app_hello app_settings app_clock)

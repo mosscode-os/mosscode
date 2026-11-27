@@ -13,7 +13,7 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
 | L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht |
 | L1/L2 | – | Board und Treiber ab Welle 1 |
-| L0 | `mc_base`, ESP-IDF, LVGL | Typen, Log, Locks; LVGL 9.6 als Submodul in `third_party/lvgl` |
+| L0 | `mc_base`, `mc_fonts`, ESP-IDF, LVGL | Typen, Log, Locks; Schriften mit Umlauten; LVGL 9.6 als Submodul in `third_party/lvgl` |
 
 `main/` ist der Boot: startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
 
@@ -51,6 +51,14 @@ python3 tools/check_layers.py --libs build/esp-idf --nm xtensa-esp32s3-elf-nm
 ```
 
 Nur die Quellen prüfen: `python3 tools/check_layers.py`.
+
+## Schriften
+
+Die Schriften in `components/mc_fonts` (Montserrat mit Umlauten und LVGL-Symbolen, 20/28/48 px) sind generiert und eingecheckt. Neu erzeugen, wenn Größen oder Zeichen sich ändern (braucht Node.js):
+
+```sh
+tools/fonts/gen_fonts.sh
+```
 
 ## Simulator
 

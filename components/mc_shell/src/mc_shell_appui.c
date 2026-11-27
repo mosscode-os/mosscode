@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "lvgl.h"
+#include "mc_fonts.h"
 #include "mc_display.h"
 #include "mc_log.h"
 #include "mc_mem.h"
@@ -117,7 +118,7 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         break;
     case MC_UI_HEADING:
         w->obj = wrapped_label(parent, t);
-        lv_obj_set_style_text_font(w->obj, &lv_font_montserrat_28, 0);
+        lv_obj_set_style_text_font(w->obj, &mc_font_28, 0);
         break;
     case MC_UI_BUTTON:
         w->obj = lv_button_create(parent);
@@ -168,7 +169,7 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         break;
     case MC_UI_BIG:
         w->obj = wrapped_label(parent, t);
-        lv_obj_set_style_text_font(w->obj, &lv_font_montserrat_48, 0);
+        lv_obj_set_style_text_font(w->obj, &mc_font_48, 0);
         lv_obj_set_style_text_align(w->obj, LV_TEXT_ALIGN_CENTER, 0);
         break;
     default:

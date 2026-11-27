@@ -37,7 +37,7 @@ static void show_info(page_t *p)
         return;
     }
     char t[64];
-    snprintf(t, sizeof(t), "Mosscode %s, Gate-ABI %u.%u", si.os_version, si.abi_major, si.abi_minor);
+    snprintf(t, sizeof(t), "Mosscode %s · Gate-ABI %u.%u", si.os_version, si.abi_major, si.abi_minor);
     mc_gate_ui_set_text(p->app, p->version, t);
     snprintf(t, sizeof(t), "Laufzeit: %u h %u min", (unsigned)(si.uptime_s / 3600), (unsigned)(si.uptime_s / 60 % 60));
     mc_gate_ui_set_text(p->app, p->uptime, t);
@@ -61,9 +61,9 @@ static mc_err_t build(page_t *p)
     ADD(MC_UI_TEXT, "", &p->level_text);
     ADD(MC_UI_SLIDER, NULL, &p->level);
     ADD(MC_UI_HEADING, "Anzeige", NULL);
-    ADD(MC_UI_TEXT, "Das E-Paper baut sich nach 10 Teil-Refreshs selbst neu auf. Bei Schlieren hilft:", NULL);
+    ADD(MC_UI_TEXT, "Das E-Paper baut sich nach 10 Teilaktualisierungen selbst neu auf. Bei Schlieren hilft:", NULL);
     ADD(MC_UI_BUTTON, "Bildschirm neu aufbauen", &p->refresh);
-    ADD(MC_UI_HEADING, "System", NULL);
+    ADD(MC_UI_HEADING, "Über dieses Gerät", NULL);
     ADD(MC_UI_TEXT, "", &p->version);
     ADD(MC_UI_TEXT, "", &p->uptime);
     ADD(MC_UI_TEXT, "", &p->apps);

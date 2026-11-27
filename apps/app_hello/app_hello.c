@@ -62,12 +62,12 @@ static mc_err_t run_page(mc_app_t *app, uint32_t starts, char *msg)
             mc_gate_ui_get_value(app, number, &with_number);
             sent++;
             if (with_number) {
-                snprintf(msg, MSG_LEN, "Gruss Nr. %d aus Start %u", sent, (unsigned)starts);
+                snprintf(msg, MSG_LEN, "Gruß Nr. %d aus Start %u", sent, (unsigned)starts);
             } else {
-                snprintf(msg, MSG_LEN, "Gruss Nr. %d", sent);
+                snprintf(msg, MSG_LEN, "Gruß Nr. %d", sent);
             }
             mc_gate_notify_post(app, msg);
-            snprintf(msg, MSG_LEN, "%d Mitteilung(en) gesendet.", sent);
+            snprintf(msg, MSG_LEN, "%d Mitteilung(en) gesendet – weiter so!", sent);
             mc_gate_ui_set_text(app, info, msg);
             mc_gate_ui_set_value(app, bar, sent * 10 > 100 ? 100 : sent * 10);
         }
