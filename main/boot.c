@@ -71,13 +71,14 @@ void mc_boot(const mc_display_panel_t *panel)
         MC_LOGI(TAG, "no display panel yet");
     }
 
-    static const mc_gate_ops_t ops = {
+    mc_gate_ops_t ops = {
         .kv_get = mc_settings_get,
         .kv_set = mc_settings_set,
         .time_now_ms = time_now_ms,
         .notify_post = mc_notify_post,
         .display_full_refresh = display_full_refresh,
     };
+    mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {
         abort();
     }
@@ -92,7 +93,4 @@ void mc_boot(const mc_display_panel_t *panel)
         mc_shell_ui_start();
         mc_display_ui_render_now();
     }
-
-    /* Greeting app runs once at every start. */
-    mc_shell_launch(app_hello_manifest.id);
 }

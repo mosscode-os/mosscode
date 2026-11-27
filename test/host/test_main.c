@@ -5,6 +5,7 @@ int mc_test_failures;
 int main(void)
 {
     RUN(test_base);
+    RUN(test_sem);
     RUN(test_caps);
     RUN(test_mem);
     RUN(test_mem_realloc);
@@ -16,6 +17,7 @@ int main(void)
     RUN(test_app_hello);
     RUN(test_notify);
     RUN(test_shell);
+    RUN(test_shell_app_ui);
 
     if (mc_test_failures) {
         printf("%d check(s) failed\n", mc_test_failures);

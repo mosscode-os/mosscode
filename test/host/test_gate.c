@@ -3,6 +3,7 @@
 #include "app_hello.h"
 #include "mc_gate_os.h"
 #include "mc_settings.h"
+#include "mc_shell.h"
 #include "mc_test.h"
 
 static char s_last_app[MC_APP_ID_MAX];
@@ -17,8 +18,9 @@ static mc_err_t fake_notify(const char *app_id, const char *text)
     return MC_OK;
 }
 
-/* time_now_ms is left NULL on purpose: the op is "not supported". */
-static const mc_gate_ops_t s_ops = {
+/* time_now_ms is left NULL on purpose: the op is "not supported".
+ * The UI ops of the shell are added in test_gate(). */
+static mc_gate_ops_t s_ops = {
     .kv_get = mc_settings_get,
     .kv_set = mc_settings_set,
     .notify_post = fake_notify,
@@ -39,6 +41,7 @@ void test_gate(void)
     /* calls before the gate is sealed */
     CHECK_EQ(mc_gate_notify_post(NULL, "x"), MC_ERR_INVALID_STATE);
 
+    mc_shell_fill_gate_ops(&s_ops);
     CHECK_EQ(mc_gate_init(&s_ops), MC_OK);
     CHECK_EQ(mc_gate_init(&s_ops), MC_ERR_INVALID_STATE); /* sealed */
 
@@ -103,6 +106,14 @@ void test_gate(void)
     CHECK_EQ(mc_gate_app_denied(app), 0);
     /* has EPD_REFRESH, but the test ops provide no display */
     CHECK_EQ(mc_gate_display_full_refresh(app), MC_ERR_NOT_SUPPORTED);
+    mc_gate_app_close(app);
+
+    /* a context opened directly at the gate has no page */
+    CHECK_EQ(mc_gate_app_open(&s_loud, &app), MC_OK);
+    CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, "x", NULL), MC_ERR_NOT_SUPPORTED);
+    mc_ui_event_t ev;
+    CHECK_EQ(mc_gate_ui_next_event(app, &ev, 0), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(mc_gate_ui_next_event(app, NULL, 0), MC_ERR_INVALID_ARG);
     mc_gate_app_close(app);
 
     /* full refresh without EPD_REFRESH */

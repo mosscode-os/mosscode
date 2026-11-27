@@ -28,3 +28,22 @@ void test_base(void)
 
     CHECK_STR(mc_err_name(MC_ERR_DENIED), "MC_ERR_DENIED");
 }
+
+#include "mc_sem.h"
+
+void test_sem(void)
+{
+    mc_sem_t sem;
+    mc_sem_init(&sem);
+    CHECK(!mc_sem_take(&sem, 0));
+    CHECK(!mc_sem_take(&sem, 20));
+    mc_sem_give(&sem);
+    mc_sem_give(&sem);
+    CHECK(mc_sem_take(&sem, 0));
+    CHECK(mc_sem_take(&sem, MC_SEM_FOREVER));
+    CHECK(!mc_sem_take(&sem, 0));
+    mc_sem_give(&sem);
+    mc_sem_reset(&sem);
+    CHECK(!mc_sem_take(&sem, 0));
+    CHECK_STR(mc_err_name(MC_ERR_TIMEOUT), "MC_ERR_TIMEOUT");
+}

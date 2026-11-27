@@ -1,5 +1,5 @@
-/* Status bar and home screen. All LVGL calls run under the UI lock; the
- * notify listener only sets a flag that a UI timer picks up. */
+/* Status bar, home screen and foreground switching. All LVGL calls run under
+ * the UI lock; the notify listener only sets a flag that a UI timer picks up. */
 #include <stdatomic.h>
 #include <stdio.h>
 
@@ -13,8 +13,57 @@ enum { BAR_H = 48, NOTIFY_SHOWN = 5 };
 
 static bool s_started;
 static atomic_bool s_notify_dirty;
+static lv_obj_t *s_title;
 static lv_obj_t *s_badge;
+static lv_obj_t *s_home;
+static lv_obj_t *s_app_area;
 static lv_obj_t *s_notify_box;
+static mc_shell_entry_t *s_fg;
+static _Atomic(const char *) s_fg_id;
+
+void *mc_shell_app_area(void)
+{
+    return s_app_area;
+}
+
+mc_shell_entry_t *mc_shell_foreground_locked(void)
+{
+    return s_fg;
+}
+
+const char *mc_shell_foreground(void)
+{
+    return atomic_load(&s_fg_id);
+}
+
+static void set_hidden(lv_obj_t *obj, bool hidden)
+{
+    if (obj) {
+        lv_obj_set_hidden(obj, hidden);
+    }
+}
+
+void mc_shell_show_locked(mc_shell_entry_t *e)
+{
+    if (!s_started) {
+        return;
+    }
+    if (s_fg && s_fg != e) {
+        set_hidden(mc_shell_appui_page(s_fg), true);
+    }
+    s_fg = e;
+    atomic_store(&s_fg_id, e ? e->app.manifest->id : NULL);
+    set_hidden(s_home, e != NULL);
+    set_hidden(s_app_area, e == NULL);
+    if (e) {
+        set_hidden(mc_shell_appui_page(e), false);
+        lv_label_set_text_fmt(s_title, LV_SYMBOL_LEFT " %s", e->app.manifest->name ? e->app.manifest->name
+                                                                                   : e->app.manifest->id);
+    } else {
+        lv_label_set_text(s_title, "Mosscode");
+    }
+    lv_obj_set_clickable(s_title, e != NULL);
+}
 
 static void on_notify_change(void *ctx)
 {
@@ -62,12 +111,25 @@ static void badge_clicked(lv_event_t *e)
     mc_notify_mark_all_read(); /* the listener schedules the update */
 }
 
-static void app_clicked(lv_event_t *e)
+/* Back to the home screen. Apps without BACKGROUND are asked to quit. */
+static void title_clicked(lv_event_t *ev)
 {
-    const mc_shell_entry_t *entry = lv_event_get_user_data(e);
-    mc_err_t err = mc_shell_launch(entry->app.manifest->id);
-    if (err != MC_OK && err != MC_ERR_INVALID_STATE) {
-        MC_LOGW("mc_shell", "launch of %s failed: %s", entry->app.manifest->id, mc_err_name(err));
+    (void)ev;
+    mc_shell_entry_t *e = s_fg;
+    if (!e) {
+        return;
+    }
+    mc_shell_show_locked(NULL);
+    bool may_background = (e->app.manifest->caps & MC_CAP_BACKGROUND) != 0;
+    mc_shell_push_event(e, may_background ? MC_UI_EV_BACKGROUND : MC_UI_EV_QUIT, MC_UI_ROOT, 0);
+}
+
+static void app_clicked(lv_event_t *ev)
+{
+    mc_shell_entry_t *e = lv_event_get_user_data(ev);
+    mc_err_t err = mc_shell_open_locked(e);
+    if (err != MC_OK) {
+        MC_LOGW("mc_shell", "cannot open %s: %s", e->app.manifest->id, mc_err_name(err));
     }
 }
 
@@ -79,10 +141,12 @@ static void build_status_bar(lv_obj_t *scr)
     lv_obj_set_style_bg_color(bar, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
 
-    lv_obj_t *title = lv_label_create(bar);
-    lv_label_set_text(title, "Mosscode");
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_align(title, LV_ALIGN_LEFT_MID, 16, 0);
+    s_title = lv_label_create(bar);
+    lv_label_set_text(s_title, "Mosscode");
+    lv_obj_set_style_text_color(s_title, lv_color_white(), 0);
+    lv_obj_align(s_title, LV_ALIGN_LEFT_MID, 16, 0);
+    lv_obj_set_ext_click_area(s_title, 16);
+    lv_obj_add_event_cb(s_title, title_clicked, LV_EVENT_CLICKED, NULL);
 
     s_badge = lv_label_create(bar);
     lv_label_set_text(s_badge, "");
@@ -101,37 +165,48 @@ static lv_obj_t *heading(lv_obj_t *parent, const char *text)
     return l;
 }
 
+static lv_obj_t *content_area(lv_obj_t *scr)
+{
+    lv_obj_t *area = lv_obj_create(scr);
+    lv_obj_set_size(area, MC_DISPLAY_W, MC_DISPLAY_H - BAR_H);
+    lv_obj_set_pos(area, 0, BAR_H);
+    lv_obj_set_style_border_width(area, 0, 0);
+    lv_obj_set_style_radius(area, 0, 0);
+    lv_obj_set_style_pad_all(area, 0, 0);
+    return area;
+}
+
 static void build_home(lv_obj_t *scr)
 {
-    lv_obj_t *home = lv_obj_create(scr);
-    lv_obj_set_size(home, MC_DISPLAY_W, MC_DISPLAY_H - BAR_H);
-    lv_obj_set_pos(home, 0, BAR_H);
-    lv_obj_set_style_border_width(home, 0, 0);
-    lv_obj_set_style_radius(home, 0, 0);
-    lv_obj_set_style_pad_all(home, 16, 0);
-    lv_obj_set_style_pad_row(home, 12, 0);
-    lv_obj_set_flex_flow(home, LV_FLEX_FLOW_COLUMN);
+    s_home = content_area(scr);
+    lv_obj_set_style_pad_all(s_home, 16, 0);
+    lv_obj_set_style_pad_row(s_home, 12, 0);
+    lv_obj_set_flex_flow(s_home, LV_FLEX_FLOW_COLUMN);
 
-    heading(home, "Apps");
+    heading(s_home, "Apps");
     for (size_t i = 0;; i++) {
-        const mc_shell_entry_t *e = mc_shell_entry(i);
+        mc_shell_entry_t *e = mc_shell_entry(i);
         if (!e) {
             break;
         }
-        lv_obj_t *btn = lv_button_create(home);
+        lv_obj_t *btn = lv_button_create(s_home);
         lv_obj_set_width(btn, LV_PCT(100));
-        lv_obj_add_event_cb(btn, app_clicked, LV_EVENT_CLICKED, (void *)e);
+        lv_obj_add_event_cb(btn, app_clicked, LV_EVENT_CLICKED, e);
         lv_obj_t *label = lv_label_create(btn);
         lv_label_set_text(label, e->app.manifest->name ? e->app.manifest->name : e->app.manifest->id);
     }
 
-    heading(home, "Mitteilungen");
-    s_notify_box = lv_obj_create(home);
+    heading(s_home, "Mitteilungen");
+    s_notify_box = lv_obj_create(s_home);
     lv_obj_remove_style_all(s_notify_box);
     lv_obj_set_width(s_notify_box, LV_PCT(100));
     lv_obj_set_height(s_notify_box, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(s_notify_box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(s_notify_box, 8, 0);
+
+    /* App pages live here; only the foreground page is visible. */
+    s_app_area = content_area(scr);
+    lv_obj_set_hidden(s_app_area, true);
 }
 
 mc_err_t mc_shell_ui_start(void)
@@ -142,7 +217,6 @@ mc_err_t mc_shell_ui_start(void)
     if (s_started) {
         return MC_ERR_INVALID_STATE;
     }
-    s_started = true;
 
     mc_display_ui_lock();
     lv_obj_t *scr = lv_screen_active();
@@ -151,6 +225,7 @@ mc_err_t mc_shell_ui_start(void)
     build_home(scr);
     update_notifications();
     lv_timer_create(ui_timer, 250, NULL);
+    s_started = true;
     mc_display_ui_unlock();
 
     mc_notify_set_listener(on_notify_change, NULL);

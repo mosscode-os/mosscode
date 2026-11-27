@@ -22,6 +22,12 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_MEM_ALLOC] = {"mem_alloc", 0},
     [MC_OP_MEM_FREE] = {"mem_free", 0},
     [MC_OP_DISPLAY_FULL_REFRESH] = {"display_full_refresh", MC_CAP_EPD_REFRESH},
+    [MC_OP_UI_ADD] = {"ui_add", 0},
+    [MC_OP_UI_SET_TEXT] = {"ui_set_text", 0},
+    [MC_OP_UI_SET_VALUE] = {"ui_set_value", 0},
+    [MC_OP_UI_GET_VALUE] = {"ui_get_value", 0},
+    [MC_OP_UI_REMOVE] = {"ui_remove", 0},
+    [MC_OP_UI_NEXT_EVENT] = {"ui_next_event", 0},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -94,6 +100,9 @@ void mc_gate_app_close(mc_app_t *app)
 {
     if (!app || !app->used) {
         return;
+    }
+    if (s_ops.app_closed) {
+        s_ops.app_closed(app->manifest->id);
     }
     size_t leaked = mc_mem_release_all(&app->quota);
     if (leaked) {
@@ -202,6 +211,59 @@ mc_err_t mc_gate_display_full_refresh(mc_app_t *app)
         return MC_ERR_NOT_SUPPORTED;
     }
     return s_ops.display_full_refresh();
+}
+
+mc_err_t mc_gate_ui_add(mc_app_t *app, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id)
+{
+    ENTER(app, MC_OP_UI_ADD);
+    if (!s_ops.ui_add) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_ui_id_t id = 0;
+    mc_err_t err = s_ops.ui_add(app->manifest->id, parent, kind, text, &id);
+    if (err == MC_OK && out_id) {
+        *out_id = id;
+    }
+    return err;
+}
+
+mc_err_t mc_gate_ui_set_text(mc_app_t *app, mc_ui_id_t id, const char *text)
+{
+    ENTER(app, MC_OP_UI_SET_TEXT);
+    if (!text) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.ui_set_text ? s_ops.ui_set_text(app->manifest->id, id, text) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ui_set_value(mc_app_t *app, mc_ui_id_t id, int32_t value)
+{
+    ENTER(app, MC_OP_UI_SET_VALUE);
+    return s_ops.ui_set_value ? s_ops.ui_set_value(app->manifest->id, id, value) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ui_get_value(mc_app_t *app, mc_ui_id_t id, int32_t *out)
+{
+    ENTER(app, MC_OP_UI_GET_VALUE);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.ui_get_value ? s_ops.ui_get_value(app->manifest->id, id, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ui_remove(mc_app_t *app, mc_ui_id_t id)
+{
+    ENTER(app, MC_OP_UI_REMOVE);
+    return s_ops.ui_remove ? s_ops.ui_remove(app->manifest->id, id) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ui_next_event(mc_app_t *app, mc_ui_event_t *ev, uint32_t timeout_ms)
+{
+    ENTER(app, MC_OP_UI_NEXT_EVENT);
+    if (!ev) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.ui_next_event ? s_ops.ui_next_event(app->manifest->id, ev, timeout_ms) : MC_ERR_NOT_SUPPORTED;
 }
 
 void *mc_gate_mem_alloc(mc_app_t *app, mc_gate_mem_t kind, size_t size)

@@ -1,21 +1,24 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.3.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell) host-only vorgezogen.
+- Version 0.4.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI) host-only vorgezogen.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
 - Schichtregeln in `layers.conf`, Prüfskript `tools/check_layers.py` mit Tests; Repo ist ohne Verstöße.
 - Gate-Skelett: Capabilities, App-Kontext, Ops-Tabelle, Quoten, Ablehnung mit Logzeile; Voll-Refresh nur mit `EPD_REFRESH`.
 - Dienste: `mc_mem` (Quoten, Freigabe beim App-Ende), `mc_tasks` (Task-Buch mit Owner), `mc_settings` (NVS bzw. In-Memory).
 - Beispiel-App `app_hello`, Host-Tests grün (auch mit ASan/UBSan/TSan).
 - Notify-Dienst `mc_notify` (letzte 16 Mitteilungen, ungelesen-Zähler, ein Listener).
-- Shell `mc_shell`: eingebaute Apps anmelden und starten (Gate-Kontext + eigener Task), Statusleiste mit Glocke, Startbildschirm mit App-Liste und letzten Mitteilungen.
+- Shell `mc_shell`: eingebaute Apps anmelden, starten, in den Vordergrund holen und beenden (`MC_UI_EV_QUIT`), Statusleiste mit Zurück-Pfeil und Glocke, Startbildschirm mit App-Liste und letzten Mitteilungen.
+- App-UI im Gate: Widget-Baum über IDs (Text, Überschrift, Button, Schalter, Liste, Listeneintrag, Fortschritt), Ereignisse per Warteschlange (`mc_gate_ui_next_event`). Nur die Vordergrund-App ist sichtbar.
+- `app_hello` mit eigener Seite; die Simulator-Demo bedient sie per simulierten Taps.
 - Display-Dienst `mc_display` mit Refresh-Planer (fast/gray/full, Voll-Refresh nach 10 Teil-Refreshs oder ab 60 % Fläche).
 - LVGL 9.6.0 (Submodul) im Display-Dienst: L8-Rendering, Reduktion auf 4 Graustufen, Mono-Theme, Montserrat 20, Heap über `mc_mem` (Quote, PSRAM), UI-Lock.
 - SDL2-Simulator `mc_sim` mit LVGL-Oberfläche und Maus als Touch, zeigt die Refresh-Arten farbig an.
 - CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`).
 
 ## Offene Aufgaben
-- App-UI-API im Gate (Widget-Baum, nur Vordergrund-App zeichnet), App-Wechsel in der Shell.
+- Restliche Widgets aus dem Widget-Satz v1: Eingabefeld mit OS-Tastatur, Bild, Tab-Leiste.
+- Frist beim Beenden durchsetzen (App reagiert nicht auf QUIT), Pausieren ohne BACKGROUND (Welle 4).
 - Uhr in der Statusleiste (braucht RTC bzw. Zeitdienst).
 - Einstellungs-App, WLAN-Setup, OTA (Welle 2).
 - Refresh-Profil `text`: geglättete Schrift erzeugt Graustufen, daher wählt der Planer bei LVGL-Text fast immer den Teil-Refresh mit Graustufen. Mit echtem Panel abstimmen (1-Bit-Ausgabe für `text`, Dithering).
@@ -36,6 +39,10 @@
 - LVGL-Setup, Timer und Rendering gehören `mc_display` (Besitzregeln in `layers.conf`); Widgets dürfen andere unter dem UI-Lock anlegen.
 - CI vorerst nur lokal per Pre-Push-Hook, kein GitHub-Workflow.
 - App-Liste (Registry der eingebauten Apps) liegt in der Shell (L5), nicht wie im Plan in L3: sie braucht Manifest und App-Kontext aus dem Gate (L4). Für Store-Apps später ggf. ein L3-Dienst für installierte Pakete.
+- App-UI: Widgets über IDs statt LVGL-Zeigern (passt für WASM), Ereignisse holt die App aus einer Warteschlange statt per Callback (einfacher für eigene Tasks und WASM). Die Shell stellt die UI-Ops als Callbacks im Gate bereit (nach oben nur über registrierte Callbacks).
+- Kontexte, die nicht über die Shell gestartet wurden, haben keine Seite: UI-Ops liefern `MC_ERR_NOT_SUPPORTED` wie ohne Display.
+- Zurück-Pfeil: Apps ohne `BACKGROUND` bekommen `MC_UI_EV_QUIT`, mit `BACKGROUND` nur `MC_UI_EV_BACKGROUND`.
+- Listen als Flex-Spalte aus Buttons, weil `lv_list` in LVGL 9.6 veraltet ist.
 - Shell aktualisiert die Oberfläche nur im UI-Thread: Listener setzen ein Flag, ein LVGL-Timer (250 ms) übernimmt. So gibt es keinen Deadlock auf der UI-Sperre.
 
 ## Bekannte Probleme

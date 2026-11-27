@@ -70,3 +70,94 @@ void test_shell(void)
     CHECK(after.fast + after.gray + after.full > before.fast + before.gray + before.full);
     mc_notify_clear();
 }
+
+/* ---- app UI through the gate ------------------------------------------- */
+
+static atomic_int s_ui_result; /* 0 pending, 1 ok, -n failed at check n */
+static atomic_int s_fg_seen;
+
+#define UI_CHECK(cond)                          \
+    do {                                        \
+        step++;                                 \
+        if (!(cond)) {                          \
+            atomic_store(&s_ui_result, -step);  \
+            return MC_ERR_IO;                   \
+        }                                       \
+    } while (0)
+
+static mc_err_t ui_main(mc_app_t *app)
+{
+    int step = 0;
+    mc_ui_id_t text, list, item, sw, bar;
+    int32_t v = -1;
+    mc_ui_event_t ev;
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, "a", &text) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_LIST, NULL, &list) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, list, MC_UI_LIST_ITEM, "x", &item) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_LIST_ITEM, "x", NULL) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_add(app, text, MC_UI_TEXT, "x", NULL) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, (mc_ui_kind_t)99, "x", NULL) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_SWITCH, "s", &sw) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_value(app, sw, 1) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, sw, &v) == MC_OK && v == 1);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_PROGRESS, NULL, &bar) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_value(app, bar, 150) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, bar, &v) == MC_OK && v == 100);
+    UI_CHECK(mc_gate_ui_set_value(app, text, 1) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_set_text(app, item, "y") == MC_OK);
+    UI_CHECK(mc_gate_ui_set_text(app, bar, "y") == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_remove(app, list) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_text(app, item, "z") == MC_ERR_NOT_FOUND); /* went with the list */
+    UI_CHECK(mc_gate_ui_remove(app, 999) == MC_ERR_NOT_FOUND);
+    UI_CHECK(mc_gate_ui_next_event(app, &ev, 10) == MC_ERR_TIMEOUT);
+    atomic_store(&s_ui_result, 1);
+
+    for (;;) {
+        if (mc_gate_ui_next_event(app, &ev, MC_UI_WAIT_FOREVER) != MC_OK) {
+            return MC_ERR_IO;
+        }
+        if (ev.kind == MC_UI_EV_FOREGROUND) {
+            atomic_store(&s_fg_seen, 1);
+        } else if (ev.kind == MC_UI_EV_QUIT) {
+            return MC_OK;
+        }
+    }
+}
+
+static const mc_app_manifest_t s_ui_manifest = {
+    .id = "test.ui", .name = "UI-Test", .version = "1.0.0", .stack_kib = 4,
+};
+
+static bool wait_for(atomic_int *flag, int ms)
+{
+    for (int t = 0; t < ms && !atomic_load(flag); t += 10) {
+        sleep_ms(10);
+    }
+    return atomic_load(flag) != 0;
+}
+
+/* Runs after test_shell: shell UI is up. */
+void test_shell_app_ui(void)
+{
+    mc_shell_app_t app = {.manifest = &s_ui_manifest, .main = ui_main};
+    CHECK_EQ(mc_shell_register(&app), MC_OK);
+    CHECK_EQ(mc_shell_stop("test.ui"), MC_ERR_INVALID_STATE);
+    CHECK(mc_shell_foreground() == NULL);
+
+    CHECK_EQ(mc_shell_open("test.ui"), MC_OK);
+    CHECK_STR(mc_shell_foreground(), "test.ui");
+    CHECK(wait_for(&s_ui_result, 2000));
+    CHECK_EQ(atomic_load(&s_ui_result), 1);
+    mc_display_ui_render_now();
+
+    /* opening a running app brings it to the front and tells it so */
+    CHECK_EQ(mc_shell_open("test.ui"), MC_OK);
+    CHECK(wait_for(&s_fg_seen, 2000));
+
+    /* stop: the app ends, its page goes and the home screen comes back */
+    CHECK_EQ(mc_shell_stop("test.ui"), MC_OK);
+    CHECK(mc_tasks_wait_idle(2000));
+    CHECK(!mc_shell_running("test.ui"));
+    CHECK(mc_shell_foreground() == NULL);
+    mc_display_ui_render_now();
+}

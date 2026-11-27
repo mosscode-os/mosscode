@@ -26,6 +26,7 @@ typedef enum {
     MC_ERR_BUF_TOO_SMALL = -8,
     MC_ERR_FULL = -9,
     MC_ERR_IO = -10,
+    MC_ERR_TIMEOUT = -11,
 } mc_err_t;
 
 /** Name of an error code, e.g. "MC_ERR_DENIED". */

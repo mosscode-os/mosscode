@@ -19,6 +19,17 @@ typedef struct {
     int64_t (*time_now_ms)(void);
     mc_err_t (*notify_post)(const char *app_id, const char *text);
     mc_err_t (*display_full_refresh)(void);
+
+    /* User interface, provided by the shell (a callback the higher layer registers). */
+    mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
+    mc_err_t (*ui_set_text)(const char *app_id, mc_ui_id_t id, const char *text);
+    mc_err_t (*ui_set_value)(const char *app_id, mc_ui_id_t id, int32_t value);
+    mc_err_t (*ui_get_value)(const char *app_id, mc_ui_id_t id, int32_t *out);
+    mc_err_t (*ui_remove)(const char *app_id, mc_ui_id_t id);
+    mc_err_t (*ui_next_event)(const char *app_id, mc_ui_event_t *ev, uint32_t timeout_ms);
+
+    /* Called by mc_gate_app_close() before the context is released. */
+    void (*app_closed)(const char *app_id);
 } mc_gate_ops_t;
 
 /** All operations apps can call; also the list of future WASM imports. */
@@ -30,6 +41,12 @@ typedef enum {
     MC_OP_MEM_ALLOC,
     MC_OP_MEM_FREE,
     MC_OP_DISPLAY_FULL_REFRESH,
+    MC_OP_UI_ADD,
+    MC_OP_UI_SET_TEXT,
+    MC_OP_UI_SET_VALUE,
+    MC_OP_UI_GET_VALUE,
+    MC_OP_UI_REMOVE,
+    MC_OP_UI_NEXT_EVENT,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

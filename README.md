@@ -8,9 +8,9 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
-| L6 Apps | `apps/app_hello` | Beispiel-App, nutzt nur `mc_gate.h` |
-| L5 Shell | `mc_shell` | eingebaute Apps starten, Statusleiste, Startbildschirm mit Mitteilungen |
-| L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, Voll-Refresh nur mit `EPD_REFRESH` |
+| L6 Apps | `apps/app_hello` | Beispiel-App mit eigener Seite, nutzt nur `mc_gate.h` |
+| L5 Shell | `mc_shell` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates) |
+| L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
 | L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen |
 | L1/L2 | – | Board und Treiber ab Welle 1 |
 | L0 | `mc_base`, ESP-IDF, LVGL | Typen, Log, Locks; LVGL 9.6 als Submodul in `third_party/lvgl` |
@@ -57,8 +57,9 @@ Nur die Quellen prüfen: `python3 tools/check_layers.py`.
 `mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper und der Maus als Touch. Die Oberfläche zeichnet LVGL. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern).
 
 ```sh
-./build-host/mc_sim            # Maus tippt Apps und Glocke; Tasten: 1 Hallo-App, f Voll-Refresh, q Ende
-./build-host/mc_sim --demo     # vorgegebener Ablauf
+./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Hallo-App, f Voll-Refresh, q Ende
+./build-host/mc_sim --demo     # vorgegebener Ablauf mit simulierten Taps
+./build-host/mc_sim --demo --headless --shots DIR   # ohne Fenster, Bilder der Schritte
 ```
 
 Braucht SDL2 (`pacman -S sdl2-compat` bzw. `apt install libsdl2-dev`). Ohne SDL2: `cmake -S host -B build-host -DMC_BUILD_SIM=OFF`.

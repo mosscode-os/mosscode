@@ -14,6 +14,7 @@ const char *mc_err_name(mc_err_t err)
     case MC_ERR_BUF_TOO_SMALL: return "MC_ERR_BUF_TOO_SMALL";
     case MC_ERR_FULL: return "MC_ERR_FULL";
     case MC_ERR_IO: return "MC_ERR_IO";
+    case MC_ERR_TIMEOUT: return "MC_ERR_TIMEOUT";
     }
     return "MC_ERR_UNKNOWN";
 }

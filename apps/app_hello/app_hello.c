@@ -5,36 +5,96 @@
 const mc_app_manifest_t app_hello_manifest = {
     .id = "os.mosscode.hello",
     .name = "Hallo",
-    .version = "0.1.0",
+    .version = "0.2.0",
     .caps = MC_CAP_NOTIFY,
     .psram_kib = 4,
     .internal_kib = 0,
     .stack_kib = 4,
 };
 
+enum { MSG_LEN = 64 };
+
+/* Counts the starts in the app's own store. */
+static mc_err_t count_start(mc_app_t *app, uint32_t *starts)
+{
+    size_t len = sizeof(*starts);
+    mc_err_t err = mc_gate_kv_get(app, "starts", starts, &len);
+    if (err == MC_ERR_NOT_FOUND) {
+        *starts = 0;
+    } else if (err != MC_OK || len != sizeof(*starts)) {
+        return err != MC_OK ? err : MC_ERR_IO;
+    }
+    (*starts)++;
+    return mc_gate_kv_set(app, "starts", starts, sizeof(*starts));
+}
+
+/* Page: heading, start counter, a button that sends a notification, a switch
+ * that adds the start number, a progress bar of greetings. */
+static mc_err_t run_page(mc_app_t *app, uint32_t starts, char *msg)
+{
+    mc_ui_id_t info, send, number, bar;
+    mc_err_t err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, "Hallo", NULL);
+    if (err != MC_OK) {
+        return err;
+    }
+    snprintf(msg, MSG_LEN, "Das ist Start Nr. %u.", (unsigned)starts);
+    if ((err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, msg, &info)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_SWITCH, "Mit Startnummer", &number)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BUTTON, "Mitteilung senden", &send)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_PROGRESS, NULL, &bar)) != MC_OK) {
+        return err;
+    }
+    mc_gate_ui_set_value(app, number, 1);
+
+    int sent = 0;
+    for (;;) {
+        mc_ui_event_t ev;
+        err = mc_gate_ui_next_event(app, &ev, MC_UI_WAIT_FOREVER);
+        if (err != MC_OK) {
+            return err;
+        }
+        if (ev.kind == MC_UI_EV_QUIT) {
+            return MC_OK;
+        }
+        if (ev.kind == MC_UI_EV_CLICK && ev.id == send) {
+            int32_t with_number = 0;
+            mc_gate_ui_get_value(app, number, &with_number);
+            sent++;
+            if (with_number) {
+                snprintf(msg, MSG_LEN, "Gruss Nr. %d aus Start %u", sent, (unsigned)starts);
+            } else {
+                snprintf(msg, MSG_LEN, "Gruss Nr. %d", sent);
+            }
+            mc_gate_notify_post(app, msg);
+            snprintf(msg, MSG_LEN, "%d Mitteilung(en) gesendet.", sent);
+            mc_gate_ui_set_text(app, info, msg);
+            mc_gate_ui_set_value(app, bar, sent * 10 > 100 ? 100 : sent * 10);
+        }
+    }
+}
+
 mc_err_t app_hello_main(mc_app_t *app)
 {
     uint32_t starts = 0;
-    size_t len = sizeof(starts);
-    mc_err_t err = mc_gate_kv_get(app, "starts", &starts, &len);
-    if (err == MC_ERR_NOT_FOUND) {
-        starts = 0;
-    } else if (err != MC_OK || len != sizeof(starts)) {
-        return err != MC_OK ? err : MC_ERR_IO;
-    }
-    starts++;
-    err = mc_gate_kv_set(app, "starts", &starts, sizeof(starts));
+    mc_err_t err = count_start(app, &starts);
     if (err != MC_OK) {
         return err;
     }
 
-    enum { MSG_LEN = 64 };
     char *msg = mc_gate_mem_alloc(app, MC_GATE_MEM_PSRAM, MSG_LEN);
     if (!msg) {
         return MC_ERR_NO_MEM;
     }
     snprintf(msg, MSG_LEN, "Hallo von Mosscode, Start Nr. %u", (unsigned)starts);
     err = mc_gate_notify_post(app, msg);
+
+    /* Without a display the greeting is all the app does. */
+    if (err == MC_OK) {
+        err = run_page(app, starts, msg);
+        if (err == MC_ERR_NOT_SUPPORTED) {
+            err = MC_OK;
+        }
+    }
     mc_gate_mem_free(app, msg);
     return err;
 }
