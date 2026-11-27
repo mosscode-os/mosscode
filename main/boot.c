@@ -2,6 +2,7 @@
 
 #include "app_hello.h"
 #include "mc_boot.h"
+#include "lvgl.h"
 #include "mc_display.h"
 #include "mc_gate_os.h"
 #include "mc_log.h"
@@ -76,16 +77,25 @@ static void start_builtin(const mc_app_manifest_t *m, void (*fn)(void *))
     }
 }
 
-/* Boot screen until the shell exists (wave 2): white page, black status bar. */
+/* Boot screen until the shell exists (wave 2): black status bar with the OS
+ * name and version on a white page. */
 static void show_boot_screen(void)
 {
-    mc_display_clear(MC_GRAY_WHITE);
-    mc_display_fill_rect((mc_rect_t){0, 0, MC_DISPLAY_W, 48}, MC_GRAY_BLACK);
-    mc_refresh_t done;
-    mc_err_t err = mc_display_flush(true, &done);
-    if (err != MC_OK) {
-        MC_LOGE(TAG, "boot screen: %s", mc_err_name(err));
-    }
+    mc_display_ui_lock();
+    lv_obj_t *bar = lv_obj_create(lv_screen_active());
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_size(bar, MC_DISPLAY_W, 48);
+    lv_obj_set_pos(bar, 0, 0);
+    lv_obj_set_style_bg_color(bar, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+
+    lv_obj_t *title = lv_label_create(bar);
+    lv_label_set_text_fmt(title, "Mosscode %s", os_version());
+    lv_obj_set_style_text_color(title, lv_color_white(), 0);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, 16, 0);
+    mc_display_ui_unlock();
+
+    mc_display_ui_render_now();
 }
 
 void mc_boot(const mc_display_panel_t *panel)

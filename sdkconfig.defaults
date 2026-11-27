@@ -16,3 +16,6 @@ CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 
 # OTA mit A/B-Slots und Rollback
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# LVGL: use third_party/lv_conf.h (shared with the host build) instead of Kconfig
+CONFIG_LV_CONF_SKIP=n

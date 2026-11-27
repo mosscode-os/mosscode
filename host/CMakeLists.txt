@@ -10,6 +10,14 @@ add_compile_options(-Wall -Wextra -Werror)
 get_filename_component(MC_ROOT ${CMAKE_CURRENT_LIST_DIR}/.. ABSOLUTE)
 file(STRINGS ${MC_ROOT}/version.txt MC_OS_VERSION LIMIT_COUNT 1)
 
+# LVGL (submodule third_party/lvgl, config third_party/lv_conf.h). Third-party
+# code: built without our warning flags.
+file(GLOB_RECURSE LVGL_SRCS ${MC_ROOT}/third_party/lvgl/src/*.c)
+add_library(lvgl STATIC ${LVGL_SRCS})
+target_include_directories(lvgl SYSTEM PUBLIC ${MC_ROOT}/third_party/lvgl ${MC_ROOT}/third_party)
+target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
+target_compile_options(lvgl PRIVATE -w)
+
 foreach(c mc_base mc_mem mc_tasks mc_settings mc_display mc_gate)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()

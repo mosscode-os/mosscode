@@ -9,7 +9,10 @@
  *   - GRAY  partial refresh if the changed area contains gray pixels
  *   - FAST  partial 1-bit refresh if it is only black and white
  *
- * Only the UI task may call these functions; they are not thread-safe.
+ * The service also owns LVGL: it initializes it, renders into the framebuffer
+ * (8-bit gray reduced to 4 levels) and runs its timers. Code that calls lv_*
+ * functions must hold the UI lock (mc_display_ui_lock/unlock). The pixel
+ * functions below are not thread-safe either; call them under the UI lock.
  */
 #pragma once
 
@@ -60,9 +63,25 @@ typedef struct {
     uint32_t partial_since_full;
 } mc_display_stats_t;
 
-/** Allocates the framebuffer (white) and plugs in the panel. Only once. */
+/** Allocates the framebuffer (white), plugs in the panel and starts LVGL. Only once. */
 mc_err_t mc_display_init(const mc_display_panel_t *panel);
 bool mc_display_ready(void);
+
+/** UI lock: hold it around every use of lv_* functions. */
+void mc_display_ui_lock(void);
+void mc_display_ui_unlock(void);
+
+/**
+ * Runs LVGL timers and rendering once (takes the UI lock itself).
+ * Returns the milliseconds until it wants to run again.
+ */
+uint32_t mc_display_ui_step(void);
+
+/** Renders all pending LVGL changes right away (takes the UI lock itself). */
+void mc_display_ui_render_now(void);
+
+/** Pointer input (touch, or the mouse in the simulator), in screen pixels. */
+void mc_display_pointer(int x, int y, bool pressed);
 
 void mc_display_clear(mc_gray_t gray);
 void mc_display_set_pixel(int x, int y, mc_gray_t gray);

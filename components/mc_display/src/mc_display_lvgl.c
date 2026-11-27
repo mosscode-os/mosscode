@@ -1,0 +1,231 @@
+/* LVGL integration of the display service. */
+#include <string.h>
+
+#include "lvgl.h"
+#include "mc_display_lvgl.h"
+#include "mc_lock.h"
+#include "mc_log.h"
+#include "mc_mutex.h"
+
+#ifdef ESP_PLATFORM
+#include "esp_timer.h"
+#else
+#include <time.h>
+#endif
+
+static const char *TAG = "mc_display";
+
+static mc_mutex_t s_ui_lock;
+static bool s_lvgl_ready;
+static lv_display_t *s_disp;
+static mc_lock_t s_pointer_lock = MC_LOCK_INIT;
+static struct {
+    int x, y;
+    bool pressed;
+} s_pointer;
+
+/* ---- LVGL heap (LV_STDLIB_CUSTOM) on top of mc_mem ---------------------- */
+
+static mc_mem_quota_t s_lv_heap;
+
+void lv_mem_init(void)
+{
+    mc_mem_quota_init(&s_lv_heap, "os.lvgl", MC_DISPLAY_LVGL_HEAP_INTERNAL, MC_DISPLAY_LVGL_HEAP_PSRAM);
+}
+
+void lv_mem_deinit(void)
+{
+    mc_mem_release_all(&s_lv_heap);
+}
+
+lv_mem_pool_t lv_mem_add_pool(void *mem, size_t bytes)
+{
+    (void)mem;
+    (void)bytes;
+    return NULL;
+}
+
+void lv_mem_remove_pool(lv_mem_pool_t pool)
+{
+    (void)pool;
+}
+
+void *lv_malloc_core(size_t size)
+{
+    void *p = mc_mem_alloc(&s_lv_heap, MC_MEM_PSRAM, size);
+    return p ? p : mc_mem_alloc(&s_lv_heap, MC_MEM_INTERNAL, size);
+}
+
+void *lv_realloc_core(void *p, size_t new_size)
+{
+    void *r = mc_mem_realloc(&s_lv_heap, MC_MEM_PSRAM, p, new_size);
+    if (!r && !p && new_size) {
+        r = mc_mem_alloc(&s_lv_heap, MC_MEM_INTERNAL, new_size);
+    }
+    return r;
+}
+
+void lv_free_core(void *p)
+{
+    mc_mem_free(&s_lv_heap, p);
+}
+
+void lv_mem_monitor_core(lv_mem_monitor_t *mon)
+{
+    memset(mon, 0, sizeof(*mon));
+    size_t total = s_lv_heap.limit[MC_MEM_PSRAM] + s_lv_heap.limit[MC_MEM_INTERNAL];
+    size_t used = s_lv_heap.used[MC_MEM_PSRAM] + s_lv_heap.used[MC_MEM_INTERNAL];
+    mon->total_size = total;
+    mon->free_size = total - used;
+    mon->max_used = s_lv_heap.peak[MC_MEM_PSRAM] + s_lv_heap.peak[MC_MEM_INTERNAL];
+    mon->used_pct = total ? (uint8_t)(used * 100u / total) : 0;
+}
+
+lv_result_t lv_mem_test_core(void)
+{
+    return LV_RESULT_OK;
+}
+
+/* ---- callbacks --------------------------------------------------------- */
+
+static uint32_t tick_ms(void)
+{
+#ifdef ESP_PLATFORM
+    return (uint32_t)(esp_timer_get_time() / 1000);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);
+#endif
+}
+
+static void log_cb(lv_log_level_t level, const char *buf)
+{
+    char line[160];
+    size_t n = strlen(buf);
+    while (n && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) {
+        n--;
+    }
+    if (n >= sizeof(line)) {
+        n = sizeof(line) - 1;
+    }
+    memcpy(line, buf, n);
+    line[n] = '\0';
+    if (level >= LV_LOG_LEVEL_ERROR) {
+        MC_LOGE("lvgl", "%s", line);
+    } else {
+        MC_LOGW("lvgl", "%s", line);
+    }
+}
+
+/* LVGL rendered an area in 8-bit gray: reduce to 4 levels and, after the last
+ * area of a frame, let the planner refresh the panel. */
+static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
+{
+    int32_t w = lv_area_get_width(area);
+    uint32_t stride = lv_draw_buf_width_to_stride((uint32_t)w, LV_COLOR_FORMAT_L8);
+    for (int32_t y = area->y1; y <= area->y2; y++) {
+        const uint8_t *row = px_map + (size_t)(y - area->y1) * stride;
+        for (int32_t x = area->x1; x <= area->x2; x++) {
+            mc_display_set_pixel((int)x, (int)y, (mc_gray_t)(row[x - area->x1] >> 6));
+        }
+    }
+    if (lv_display_flush_is_last(disp)) {
+        mc_display_flush(false, NULL);
+    }
+    lv_display_flush_ready(disp);
+}
+
+static void pointer_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
+{
+    (void)indev;
+    mc_lock(&s_pointer_lock);
+    data->point.x = s_pointer.x;
+    data->point.y = s_pointer.y;
+    data->state = s_pointer.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    mc_unlock(&s_pointer_lock);
+}
+
+/* ---- service API ------------------------------------------------------- */
+
+mc_err_t mc_display_lvgl_init(mc_mem_quota_t *quota)
+{
+    mc_mutex_init(&s_ui_lock);
+    lv_init();
+    lv_tick_set_cb(tick_ms);
+    lv_log_register_print_cb(log_cb);
+
+    s_disp = lv_display_create(MC_DISPLAY_W, MC_DISPLAY_H);
+    if (!s_disp) {
+        return MC_ERR_NO_MEM;
+    }
+    void *buf = mc_mem_alloc(quota, MC_MEM_PSRAM, MC_DISPLAY_LVGL_BUF_BYTES);
+    if (!buf) {
+        buf = mc_mem_alloc(quota, MC_MEM_INTERNAL, MC_DISPLAY_LVGL_BUF_BYTES);
+    }
+    if (!buf) {
+        MC_LOGE(TAG, "no memory for the LVGL draw buffer");
+        return MC_ERR_NO_MEM;
+    }
+    lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_L8);
+    lv_display_set_buffers(s_disp, buf, NULL, MC_DISPLAY_LVGL_BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(s_disp, flush_cb);
+
+    lv_theme_t *theme = lv_theme_mono_init(s_disp, false, LV_FONT_DEFAULT);
+    if (theme) {
+        lv_display_set_theme(s_disp, theme);
+    }
+
+    lv_indev_t *pointer = lv_indev_create();
+    if (pointer) {
+        lv_indev_set_type(pointer, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_read_cb(pointer, pointer_read_cb);
+        lv_indev_set_display(pointer, s_disp);
+    }
+    s_lvgl_ready = true;
+    return MC_OK;
+}
+
+void mc_display_ui_lock(void)
+{
+    if (s_lvgl_ready) {
+        mc_mutex_lock(&s_ui_lock);
+    }
+}
+
+void mc_display_ui_unlock(void)
+{
+    if (s_lvgl_ready) {
+        mc_mutex_unlock(&s_ui_lock);
+    }
+}
+
+uint32_t mc_display_ui_step(void)
+{
+    if (!s_lvgl_ready) {
+        return 1000;
+    }
+    mc_mutex_lock(&s_ui_lock);
+    uint32_t next = lv_timer_handler();
+    mc_mutex_unlock(&s_ui_lock);
+    return next;
+}
+
+void mc_display_ui_render_now(void)
+{
+    if (!s_lvgl_ready) {
+        return;
+    }
+    mc_mutex_lock(&s_ui_lock);
+    lv_refr_now(s_disp);
+    mc_mutex_unlock(&s_ui_lock);
+}
+
+void mc_display_pointer(int x, int y, bool pressed)
+{
+    mc_lock(&s_pointer_lock);
+    s_pointer.x = x;
+    s_pointer.y = y;
+    s_pointer.pressed = pressed;
+    mc_unlock(&s_pointer_lock);
+}

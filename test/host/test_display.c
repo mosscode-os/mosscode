@@ -101,3 +101,49 @@ void test_display(void)
     CHECK_EQ(flush(false), MC_REFRESH_FAST);
     CHECK_EQ(s_area.x, 300);
 }
+
+/* Runs after test_display: LVGL renders into the framebuffer and the planner
+ * refreshes only what changed. */
+#include "lvgl.h"
+
+void test_display_lvgl(void)
+{
+    mc_display_ui_lock();
+    lv_obj_t *label = lv_label_create(lv_screen_active());
+    lv_label_set_text(label, "Mosscode");
+    lv_obj_set_pos(label, 100, 300);
+    mc_display_ui_unlock();
+
+    int calls = s_calls;
+    mc_display_ui_render_now();
+    CHECK(s_calls > calls);
+    CHECK_EQ(mc_display_get_pixel(5, 5), MC_GRAY_WHITE); /* LVGL painted the page white */
+
+    /* some text pixels are dark */
+    int dark = 0;
+    for (int y = 300; y < 330; y++) {
+        for (int x = 100; x < 220; x++) {
+            dark += mc_display_get_pixel(x, y) == MC_GRAY_BLACK;
+        }
+    }
+    CHECK(dark > 50);
+
+    /* changing the text refreshes only around the label */
+    mc_display_ui_lock();
+    lv_label_set_text(label, "Moos");
+    mc_display_ui_unlock();
+    calls = s_calls;
+    mc_display_ui_render_now();
+    CHECK(s_calls > calls);
+    CHECK(s_mode == MC_REFRESH_FAST || s_mode == MC_REFRESH_GRAY);
+    CHECK(s_area.x >= 100);
+    CHECK(s_area.y >= 300);
+    CHECK(s_area.w < 200);
+    CHECK(s_area.h < 60);
+
+    /* nothing changed: no refresh */
+    calls = s_calls;
+    mc_display_ui_render_now();
+    CHECK_EQ(s_calls, calls);
+    CHECK(mc_display_ui_step() > 0);
+}

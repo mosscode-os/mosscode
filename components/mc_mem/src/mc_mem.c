@@ -120,6 +120,41 @@ void mc_mem_free(mc_mem_quota_t *q, void *ptr)
     mc_mem_port_free(b);
 }
 
+size_t mc_mem_size(const void *ptr)
+{
+    if (!ptr) {
+        return 0;
+    }
+    const mc_mem_block_t *b = (const mc_mem_block_t *)((const uint8_t *)ptr - HDR_SIZE);
+    return b->magic == MEM_MAGIC ? b->size : 0;
+}
+
+void *mc_mem_realloc(mc_mem_quota_t *q, mc_mem_kind_t kind, void *ptr, size_t size)
+{
+    if (!ptr) {
+        return mc_mem_alloc(q, kind, size);
+    }
+    if (size == 0) {
+        mc_mem_free(q, ptr);
+        return NULL;
+    }
+    mc_mem_block_t *old = (mc_mem_block_t *)((uint8_t *)ptr - HDR_SIZE);
+    if (old->magic != MEM_MAGIC) {
+        MC_LOGE(TAG, "%s: realloc of unknown block %p", q ? q->owner : "?", ptr);
+        return NULL;
+    }
+    if (size <= old->size) {
+        return ptr; /* shrinking keeps the block; the quota stays charged */
+    }
+    void *p = mc_mem_alloc(q, (mc_mem_kind_t)old->kind, size);
+    if (!p) {
+        return NULL;
+    }
+    memcpy(p, ptr, old->size);
+    mc_mem_free(q, ptr);
+    return p;
+}
+
 size_t mc_mem_release_all(mc_mem_quota_t *q)
 {
     size_t count = 0;

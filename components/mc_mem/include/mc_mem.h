@@ -33,6 +33,16 @@ void mc_mem_quota_init(mc_mem_quota_t *q, const char *owner, size_t internal_lim
 /** Allocates @p size bytes, or returns NULL if the quota or the heap is exhausted. */
 void *mc_mem_alloc(mc_mem_quota_t *q, mc_mem_kind_t kind, size_t size);
 
+/**
+ * Resizes a block like realloc(). With @p ptr NULL it allocates @p size bytes
+ * of @p kind; an existing block keeps its kind. Returns NULL (old block
+ * untouched) if the quota or the heap is exhausted. Size 0 frees the block.
+ */
+void *mc_mem_realloc(mc_mem_quota_t *q, mc_mem_kind_t kind, void *ptr, size_t size);
+
+/** Size of a block from mc_mem_alloc(), 0 for NULL. */
+size_t mc_mem_size(const void *ptr);
+
 /** Frees a block from mc_mem_alloc() of the same quota. NULL is ignored. */
 void mc_mem_free(mc_mem_quota_t *q, void *ptr);
 

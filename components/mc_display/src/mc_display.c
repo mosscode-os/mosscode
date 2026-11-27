@@ -3,6 +3,7 @@
 #include "mc_display.h"
 #include "mc_log.h"
 #include "mc_mem.h"
+#include "mc_display_lvgl.h"
 
 static const char *TAG = "mc_display";
 
@@ -42,7 +43,8 @@ mc_err_t mc_display_init(const mc_display_panel_t *panel)
     if (s_fb) {
         return MC_ERR_INVALID_STATE;
     }
-    mc_mem_quota_init(&s_quota, "os.display", MC_DISPLAY_FB_BYTES, MC_DISPLAY_FB_BYTES);
+    mc_mem_quota_init(&s_quota, "os.display", MC_DISPLAY_FB_BYTES + MC_DISPLAY_LVGL_BUF_BYTES,
+                      MC_DISPLAY_FB_BYTES + MC_DISPLAY_LVGL_BUF_BYTES);
     s_fb = mc_mem_alloc(&s_quota, MC_MEM_PSRAM, MC_DISPLAY_FB_BYTES);
     if (!s_fb) {
         MC_LOGW(TAG, "no PSRAM for the framebuffer, using internal RAM");
@@ -56,7 +58,11 @@ mc_err_t mc_display_init(const mc_display_panel_t *panel)
     memset(&s_stats, 0, sizeof(s_stats));
     s_first = true;
     mark_dirty(0, 0, MC_DISPLAY_W - 1, MC_DISPLAY_H - 1);
-    return MC_OK;
+    mc_err_t err = mc_display_lvgl_init(&s_quota);
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "LVGL init failed: %s", mc_err_name(err));
+    }
+    return err;
 }
 
 static inline void locate(int x, int y, size_t *byte, unsigned *shift)

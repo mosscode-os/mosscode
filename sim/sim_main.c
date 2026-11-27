@@ -1,10 +1,10 @@
 /*
  * Mosscode simulator: runs the OS boot on the PC with an SDL window as the
- * E-paper panel. Colored frames show which refresh the planner chose:
- * green = fast partial, blue = gray partial, red = full.
+ * E-paper panel and the mouse as touch. Colored frames show which refresh
+ * the planner chose: green = fast partial, blue = gray partial, red = full.
  *
- * Keys: 1 = toggle a checkbox (fast), 2 = gray picture (gray), f = full
- * refresh, c = clear page, q/Esc = quit.
+ * Mouse: tap checkboxes and the button. Keys: 1 = toggle a random checkbox,
+ * f = full refresh, q/Esc = quit.
  *
  * Options: --scale N (window size in half steps, default 2 = 480x800)
  *          --demo     run a scripted sequence
@@ -15,44 +15,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "lvgl.h"
 #include "mc_boot.h"
 #include "mc_display.h"
 #include "mc_tasks.h"
 #include "sdl_panel.h"
 
-enum { BAR_H = 48, ROW_H = 80, ROWS = 8, BOX = 36 };
+enum { BAR_H = 48, ITEMS = 8 };
 
 static sim_panel_t s_panel;
-static bool s_checked[ROWS];
-static int s_picture;
-
-static void draw_list(void)
-{
-    for (int r = 0; r < ROWS; r++) {
-        int y = BAR_H + r * ROW_H;
-        mc_display_fill_rect((mc_rect_t){24, y + ROW_H - 2, MC_DISPLAY_W - 48, 2}, MC_GRAY_DARK);
-        mc_display_fill_rect((mc_rect_t){32, y + (ROW_H - BOX) / 2, BOX, BOX}, MC_GRAY_BLACK);
-        mc_display_fill_rect((mc_rect_t){36, y + (ROW_H - BOX) / 2 + 4, BOX - 8, BOX - 8}, MC_GRAY_WHITE);
-        mc_display_fill_rect((mc_rect_t){96, y + 30, 200 + 20 * r, 20}, MC_GRAY_BLACK);
-    }
-}
-
-static void toggle(int r)
-{
-    s_checked[r] = !s_checked[r];
-    int y = BAR_H + r * ROW_H + (ROW_H - BOX) / 2;
-    mc_display_fill_rect((mc_rect_t){42, y + 10, BOX - 20, BOX - 20}, s_checked[r] ? MC_GRAY_BLACK : MC_GRAY_WHITE);
-}
-
-static void picture(void)
-{
-    /* gradient with all four levels below the list */
-    int y0 = BAR_H + ROWS * ROW_H + 16;
-    int shift = s_picture++ % 4;
-    for (int i = 0; i < 4; i++) {
-        mc_display_fill_rect((mc_rect_t){24 + i * 108, y0, 108, 60}, (mc_gray_t)((i + shift) % 4));
-    }
-}
+static lv_obj_t *s_boxes[ITEMS];
+static lv_obj_t *s_status;
+static int s_counter;
 
 static void update_title(void)
 {
@@ -64,30 +38,119 @@ static void update_title(void)
     sim_panel_set_title(&s_panel, title);
 }
 
-static void flush(bool force)
+static void count_clicked(lv_event_t *e)
 {
-    mc_refresh_t done;
-    if (mc_display_flush(force, &done) == MC_OK && done != MC_REFRESH_NONE) {
-        printf("refresh: %s\n", mc_refresh_name(done));
+    (void)e;
+    lv_label_set_text_fmt(s_status, "Tipp Nr. %d", ++s_counter);
+}
+
+/* Demo page below the boot status bar: a list of checkboxes and a button.
+ * Caller holds the UI lock. */
+static void build_page(void)
+{
+    lv_obj_t *page = lv_obj_create(lv_screen_active());
+    lv_obj_set_size(page, MC_DISPLAY_W, MC_DISPLAY_H - BAR_H);
+    lv_obj_set_pos(page, 0, BAR_H);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(page, 18, 0);
+    lv_obj_set_style_border_width(page, 0, 0);
+    lv_obj_set_style_radius(page, 0, 0);
+
+    for (int i = 0; i < ITEMS; i++) {
+        s_boxes[i] = lv_checkbox_create(page);
+        char text[32];
+        snprintf(text, sizeof(text), "Eintrag %d", i + 1);
+        lv_checkbox_set_text(s_boxes[i], text);
     }
+
+    lv_obj_t *btn = lv_button_create(page);
+    lv_obj_add_event_cb(btn, count_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *label = lv_label_create(btn);
+    lv_label_set_text(label, "Tippen");
+
+    s_status = lv_label_create(page);
+    lv_label_set_text(s_status, "Noch nicht getippt");
+}
+
+static void toggle(int i)
+{
+    mc_display_ui_lock();
+    if (lv_obj_has_state(s_boxes[i], LV_STATE_CHECKED)) {
+        lv_obj_remove_state(s_boxes[i], LV_STATE_CHECKED);
+    } else {
+        lv_obj_add_state(s_boxes[i], LV_STATE_CHECKED);
+    }
+    mc_display_ui_unlock();
+}
+
+static void render(void)
+{
+    mc_display_stats_t before, after;
+    mc_display_get_stats(&before);
+    mc_display_ui_render_now();
+    mc_display_get_stats(&after);
+    if (after.full != before.full) printf("refresh: full\n");
+    if (after.gray != before.gray) printf("refresh: gray\n");
+    if (after.fast != before.fast) printf("refresh: fast\n");
     update_title();
 }
 
 static void run_demo(bool headless)
 {
-    draw_list();
-    flush(false);
-    for (int step = 0; step < 14; step++) {
+    render();
+    for (int step = 0; step < 13; step++) {
         if (!headless) {
             SDL_Delay(500);
             SDL_PumpEvents();
         }
-        if (step == 4 || step == 9) {
-            picture();
+        if (step == 5) {
+            mc_display_ui_lock();
+            count_clicked(NULL);
+            mc_display_ui_unlock();
         } else {
-            toggle(step % ROWS);
+            toggle(step % ITEMS);
         }
-        flush(false);
+        render();
+    }
+}
+
+static void run_interactive(void)
+{
+    uint32_t wait = 0;
+    for (;;) {
+        SDL_Event ev;
+        if (SDL_WaitEventTimeout(&ev, (int)(wait < 50 ? wait : 50))) {
+            switch (ev.type) {
+            case SDL_QUIT:
+                return;
+            case SDL_WINDOWEVENT:
+                sim_panel_present(&s_panel);
+                break;
+            case SDL_MOUSEBUTTONDOWN:
+            case SDL_MOUSEBUTTONUP:
+                mc_display_pointer(ev.button.x, ev.button.y, ev.type == SDL_MOUSEBUTTONDOWN);
+                break;
+            case SDL_MOUSEMOTION:
+                mc_display_pointer(ev.motion.x, ev.motion.y, (ev.motion.state & SDL_BUTTON_LMASK) != 0);
+                break;
+            case SDL_KEYDOWN:
+                if (ev.key.keysym.sym == SDLK_q || ev.key.keysym.sym == SDLK_ESCAPE) {
+                    return;
+                }
+                if (ev.key.keysym.sym == SDLK_1) {
+                    toggle(rand() % ITEMS);
+                } else if (ev.key.keysym.sym == SDLK_f) {
+                    mc_display_ui_lock();
+                    mc_display_flush(true, NULL);
+                    mc_display_ui_unlock();
+                }
+                break;
+            default:
+                break;
+            }
+        }
+        wait = mc_display_ui_step();
+        update_title();
     }
 }
 
@@ -126,39 +189,19 @@ int main(int argc, char **argv)
 
     const mc_display_panel_t panel = {.ctx = &s_panel, .refresh = sim_panel_refresh};
     mc_boot(&panel);
-    update_title();
+    if (!mc_display_ready()) {
+        fprintf(stderr, "display did not start\n");
+        return 1;
+    }
+
+    mc_display_ui_lock();
+    build_page();
+    mc_display_ui_unlock();
 
     if (demo) {
         run_demo(headless);
     } else {
-        draw_list();
-        flush(false);
-        bool quit = false;
-        while (!quit) {
-            SDL_Event ev;
-            if (!SDL_WaitEvent(&ev)) {
-                break;
-            }
-            if (ev.type == SDL_QUIT) {
-                quit = true;
-            } else if (ev.type == SDL_WINDOWEVENT) {
-                sim_panel_present(&s_panel);
-            } else if (ev.type == SDL_KEYDOWN) {
-                switch (ev.key.keysym.sym) {
-                case SDLK_1: toggle(rand() % ROWS); flush(false); break;
-                case SDLK_2: picture(); flush(false); break;
-                case SDLK_f: flush(true); break;
-                case SDLK_c:
-                    mc_display_fill_rect((mc_rect_t){0, BAR_H, MC_DISPLAY_W, MC_DISPLAY_H - BAR_H}, MC_GRAY_WHITE);
-                    memset(s_checked, 0, sizeof(s_checked));
-                    flush(false);
-                    break;
-                case SDLK_q:
-                case SDLK_ESCAPE: quit = true; break;
-                default: break;
-                }
-            }
-        }
+        run_interactive();
     }
 
     int rc = 0;

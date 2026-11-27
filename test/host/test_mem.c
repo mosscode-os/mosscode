@@ -38,3 +38,27 @@ void test_mem(void)
     CHECK(mc_mem_alloc(&q, MC_MEM_PSRAM, 0) == NULL);
     CHECK(mc_mem_alloc(NULL, MC_MEM_PSRAM, 1) == NULL);
 }
+
+void test_mem_realloc(void)
+{
+    mc_mem_quota_t q;
+    mc_mem_quota_init(&q, "test.realloc", 0, 100);
+
+    char *p = mc_mem_realloc(&q, MC_MEM_PSRAM, NULL, 10);
+    CHECK(p != NULL);
+    CHECK_EQ(mc_mem_size(p), 10);
+    memcpy(p, "abcdefghij", 10);
+
+    char *r = mc_mem_realloc(&q, MC_MEM_INTERNAL, p, 40); /* keeps PSRAM */
+    CHECK(r != NULL);
+    CHECK_EQ(memcmp(r, "abcdefghij", 10), 0);
+    CHECK_EQ(q.used[MC_MEM_PSRAM], 40);
+
+    CHECK(mc_mem_realloc(&q, MC_MEM_PSRAM, r, 80) == NULL); /* 40 + 80 > 100 during the move */
+    CHECK_EQ(mc_mem_size(r), 40);
+    CHECK(mc_mem_realloc(&q, MC_MEM_PSRAM, r, 20) == r);
+
+    CHECK(mc_mem_realloc(&q, MC_MEM_PSRAM, r, 0) == NULL);
+    CHECK_EQ(q.used[MC_MEM_PSRAM], 0);
+    CHECK_EQ(mc_mem_size(NULL), 0);
+}
