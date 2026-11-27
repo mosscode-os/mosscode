@@ -18,6 +18,7 @@ typedef struct {
     mc_err_t (*kv_set)(const char *owner, const char *key, const void *buf, size_t len);
     int64_t (*time_now_ms)(void);
     mc_err_t (*notify_post)(const char *app_id, const char *text);
+    mc_err_t (*display_full_refresh)(void);
 } mc_gate_ops_t;
 
 /** All operations apps can call; also the list of future WASM imports. */
@@ -28,6 +29,7 @@ typedef enum {
     MC_OP_NOTIFY_POST,
     MC_OP_MEM_ALLOC,
     MC_OP_MEM_FREE,
+    MC_OP_DISPLAY_FULL_REFRESH,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

@@ -21,6 +21,7 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_NOTIFY_POST] = {"notify_post", MC_CAP_NOTIFY},
     [MC_OP_MEM_ALLOC] = {"mem_alloc", 0},
     [MC_OP_MEM_FREE] = {"mem_free", 0},
+    [MC_OP_DISPLAY_FULL_REFRESH] = {"display_full_refresh", MC_CAP_EPD_REFRESH},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -192,6 +193,15 @@ mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text)
         return MC_ERR_NOT_SUPPORTED;
     }
     return s_ops.notify_post(app->manifest->id, text);
+}
+
+mc_err_t mc_gate_display_full_refresh(mc_app_t *app)
+{
+    ENTER(app, MC_OP_DISPLAY_FULL_REFRESH);
+    if (!s_ops.display_full_refresh) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    return s_ops.display_full_refresh();
 }
 
 void *mc_gate_mem_alloc(mc_app_t *app, mc_gate_mem_t kind, size_t size)

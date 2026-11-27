@@ -14,6 +14,8 @@ int main(void)
     RUN(test_display_lvgl);
     RUN(test_gate);
     RUN(test_app_hello);
+    RUN(test_notify);
+    RUN(test_shell);
 
     if (mc_test_failures) {
         printf("%d check(s) failed\n", mc_test_failures);

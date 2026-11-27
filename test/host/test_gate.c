@@ -29,7 +29,7 @@ static const mc_app_manifest_t s_quiet = {
 };
 
 static const mc_app_manifest_t s_loud = {
-    .id = "test.loud", .name = "Loud", .version = "1.0.0", .caps = MC_CAP_NOTIFY,
+    .id = "test.loud", .name = "Loud", .version = "1.0.0", .caps = MC_CAP_NOTIFY | MC_CAP_EPD_REFRESH,
 };
 
 void test_gate(void)
@@ -101,6 +101,13 @@ void test_gate(void)
     CHECK_STR(s_last_app, "test.loud");
     CHECK_STR(s_last_text, "hello");
     CHECK_EQ(mc_gate_app_denied(app), 0);
+    /* has EPD_REFRESH, but the test ops provide no display */
+    CHECK_EQ(mc_gate_display_full_refresh(app), MC_ERR_NOT_SUPPORTED);
+    mc_gate_app_close(app);
+
+    /* full refresh without EPD_REFRESH */
+    CHECK_EQ(mc_gate_app_open(&s_quiet, &app), MC_OK);
+    CHECK_EQ(mc_gate_display_full_refresh(app), MC_ERR_DENIED);
     mc_gate_app_close(app);
 }
 

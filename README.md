@@ -9,13 +9,13 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
 | L6 Apps | `apps/app_hello` | Beispiel-App, nutzt nur `mc_gate.h` |
-| L5 Shell | – | ab Welle 2 |
-| L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle |
-| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh |
+| L5 Shell | `mc_shell` | eingebaute Apps starten, Statusleiste, Startbildschirm mit Mitteilungen |
+| L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, Voll-Refresh nur mit `EPD_REFRESH` |
+| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen |
 | L1/L2 | – | Board und Treiber ab Welle 1 |
 | L0 | `mc_base`, ESP-IDF, LVGL | Typen, Log, Locks; LVGL 9.6 als Submodul in `third_party/lvgl` |
 
-`main/` ist der Boot: startet die Dienste, füllt und versiegelt das Gate und startet die eingebauten Apps.
+`main/` ist der Boot: startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
 
 Die Regeln stehen in [layers.conf](layers.conf). [tools/check_layers.py](tools/check_layers.py) prüft Includes, CMake-Abhängigkeiten und per `nm` den Symbolbesitz. Bekannte Verstöße stehen in [layers.baseline](layers.baseline); die Liste darf nur schrumpfen.
 
@@ -57,7 +57,7 @@ Nur die Quellen prüfen: `python3 tools/check_layers.py`.
 `mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper und der Maus als Touch. Die Oberfläche zeichnet LVGL. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern).
 
 ```sh
-./build-host/mc_sim            # Maus tippt; Tasten: 1 Checkbox, f Voll-Refresh, q Ende
+./build-host/mc_sim            # Maus tippt Apps und Glocke; Tasten: 1 Hallo-App, f Voll-Refresh, q Ende
 ./build-host/mc_sim --demo     # vorgegebener Ablauf
 ```
 

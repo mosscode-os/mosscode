@@ -1,19 +1,23 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.2.0, Welle 0 (host-only) fast fertig.
+- Version 0.3.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell) host-only vorgezogen.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
 - Schichtregeln in `layers.conf`, Prüfskript `tools/check_layers.py` mit Tests; Repo ist ohne Verstöße.
-- Gate-Skelett: Capabilities, App-Kontext, Ops-Tabelle, Quoten, Ablehnung mit Logzeile.
+- Gate-Skelett: Capabilities, App-Kontext, Ops-Tabelle, Quoten, Ablehnung mit Logzeile; Voll-Refresh nur mit `EPD_REFRESH`.
 - Dienste: `mc_mem` (Quoten, Freigabe beim App-Ende), `mc_tasks` (Task-Buch mit Owner), `mc_settings` (NVS bzw. In-Memory).
 - Beispiel-App `app_hello`, Host-Tests grün (auch mit ASan/UBSan/TSan).
+- Notify-Dienst `mc_notify` (letzte 16 Mitteilungen, ungelesen-Zähler, ein Listener).
+- Shell `mc_shell`: eingebaute Apps anmelden und starten (Gate-Kontext + eigener Task), Statusleiste mit Glocke, Startbildschirm mit App-Liste und letzten Mitteilungen.
 - Display-Dienst `mc_display` mit Refresh-Planer (fast/gray/full, Voll-Refresh nach 10 Teil-Refreshs oder ab 60 % Fläche).
 - LVGL 9.6.0 (Submodul) im Display-Dienst: L8-Rendering, Reduktion auf 4 Graustufen, Mono-Theme, Montserrat 20, Heap über `mc_mem` (Quote, PSRAM), UI-Lock.
 - SDL2-Simulator `mc_sim` mit LVGL-Oberfläche und Maus als Touch, zeigt die Refresh-Arten farbig an.
 - CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`).
 
-## Offene Aufgaben (Welle 0)
-- Gate-Op für Voll-Refresh mit Capability `EPD_REFRESH`.
+## Offene Aufgaben
+- App-UI-API im Gate (Widget-Baum, nur Vordergrund-App zeichnet), App-Wechsel in der Shell.
+- Uhr in der Statusleiste (braucht RTC bzw. Zeitdienst).
+- Einstellungs-App, WLAN-Setup, OTA (Welle 2).
 - Refresh-Profil `text`: geglättete Schrift erzeugt Graustufen, daher wählt der Planer bei LVGL-Text fast immer den Teil-Refresh mit Graustufen. Mit echtem Panel abstimmen (1-Bit-Ausgabe für `text`, Dithering).
 - Schriften mit Umlauten (Montserrat in LVGL deckt nur ASCII ab).
 - UI-Task auf dem Gerät (ruft `mc_display_ui_step()`), sobald es ein Panel gibt.
@@ -31,6 +35,8 @@
 - LVGL als Submodul (fester Tag v9.6.0) statt Component Manager: eine Quelle für Gerät und Host, eine `lv_conf.h` für beide (`CONFIG_LV_CONF_SKIP=n`).
 - LVGL-Setup, Timer und Rendering gehören `mc_display` (Besitzregeln in `layers.conf`); Widgets dürfen andere unter dem UI-Lock anlegen.
 - CI vorerst nur lokal per Pre-Push-Hook, kein GitHub-Workflow.
+- App-Liste (Registry der eingebauten Apps) liegt in der Shell (L5), nicht wie im Plan in L3: sie braucht Manifest und App-Kontext aus dem Gate (L4). Für Store-Apps später ggf. ein L3-Dienst für installierte Pakete.
+- Shell aktualisiert die Oberfläche nur im UI-Thread: Listener setzen ein Flag, ein LVGL-Timer (250 ms) übernimmt. So gibt es keinen Deadlock auf der UI-Sperre.
 
 ## Bekannte Probleme
 - PSRAM-Modus (Octal) und Pins sind noch nicht auf echter Hardware geprüft; `SPIRAM_IGNORE_NOTFOUND` ist an.

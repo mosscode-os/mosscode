@@ -44,6 +44,10 @@ mc_err_t mc_gate_time_now_ms(mc_app_t *app, int64_t *out);
 /* Notification in the status bar. Needs NOTIFY. */
 mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text);
 
+/* Full E-paper refresh (with flashing) to clear ghosting. Needs EPD_REFRESH;
+ * normal refreshes are chosen by the OS. */
+mc_err_t mc_gate_display_full_refresh(mc_app_t *app);
+
 /* Memory within the quota from the manifest. NULL if the quota is used up. */
 void *mc_gate_mem_alloc(mc_app_t *app, mc_gate_mem_t kind, size_t size);
 void mc_gate_mem_free(mc_app_t *app, void *ptr);

@@ -2,12 +2,12 @@
 
 #include "app_hello.h"
 #include "mc_boot.h"
-#include "lvgl.h"
 #include "mc_display.h"
 #include "mc_gate_os.h"
 #include "mc_log.h"
+#include "mc_notify.h"
 #include "mc_settings.h"
-#include "mc_tasks.h"
+#include "mc_shell.h"
 
 #ifdef ESP_PLATFORM
 #include "esp_app_desc.h"
@@ -38,65 +38,20 @@ static int64_t time_now_ms(void)
 #endif
 }
 
-/* Placeholder until the notify service with status bar exists (wave 2). */
-static mc_err_t notify_post(const char *app_id, const char *text)
+static mc_err_t display_full_refresh(void)
 {
-    MC_LOGI("notify", "[%s] %s", app_id, text);
-    return MC_OK;
-}
-
-static void hello_task(void *arg)
-{
-    mc_app_t *app = arg;
-    mc_err_t err = app_hello_main(app);
-    if (err != MC_OK) {
-        MC_LOGW(TAG, "%s ended with %s", mc_gate_app_id(app), mc_err_name(err));
+    if (!mc_display_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
     }
-    mc_gate_app_close(app);
-}
-
-static void start_builtin(const mc_app_manifest_t *m, void (*fn)(void *))
-{
-    mc_app_t *app = NULL;
-    mc_err_t err = mc_gate_app_open(m, &app);
-    if (err != MC_OK) {
-        MC_LOGE(TAG, "cannot open %s: %s", m->id, mc_err_name(err));
-        return;
-    }
-    mc_task_params_t p = {
-        .owner = m->id,
-        .name = m->name,
-        .fn = fn,
-        .arg = app,
-        .stack_bytes = m->stack_kib * 1024u,
-        .priority = 5,
-    };
-    err = mc_tasks_start(&p);
-    if (err != MC_OK) {
-        mc_gate_app_close(app);
-    }
-}
-
-/* Boot screen until the shell exists (wave 2): black status bar with the OS
- * name and version on a white page. */
-static void show_boot_screen(void)
-{
     mc_display_ui_lock();
-    lv_obj_t *bar = lv_obj_create(lv_screen_active());
-    lv_obj_remove_style_all(bar);
-    lv_obj_set_size(bar, MC_DISPLAY_W, 48);
-    lv_obj_set_pos(bar, 0, 0);
-    lv_obj_set_style_bg_color(bar, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-
-    lv_obj_t *title = lv_label_create(bar);
-    lv_label_set_text_fmt(title, "Mosscode %s", os_version());
-    lv_obj_set_style_text_color(title, lv_color_white(), 0);
-    lv_obj_align(title, LV_ALIGN_LEFT_MID, 16, 0);
+    mc_err_t err = mc_display_flush(true, NULL);
     mc_display_ui_unlock();
-
-    mc_display_ui_render_now();
+    return err;
 }
+
+static const mc_shell_app_t s_builtin_apps[] = {
+    {.manifest = &app_hello_manifest, .main = app_hello_main},
+};
 
 void mc_boot(const mc_display_panel_t *panel)
 {
@@ -109,9 +64,7 @@ void mc_boot(const mc_display_panel_t *panel)
 
     if (panel) {
         err = mc_display_init(panel);
-        if (err == MC_OK) {
-            show_boot_screen();
-        } else {
+        if (err != MC_OK) {
             MC_LOGE(TAG, "display unavailable: %s", mc_err_name(err));
         }
     } else {
@@ -122,11 +75,24 @@ void mc_boot(const mc_display_panel_t *panel)
         .kv_get = mc_settings_get,
         .kv_set = mc_settings_set,
         .time_now_ms = time_now_ms,
-        .notify_post = notify_post,
+        .notify_post = mc_notify_post,
+        .display_full_refresh = display_full_refresh,
     };
     if (mc_gate_init(&ops) != MC_OK) {
         abort();
     }
 
-    start_builtin(&app_hello_manifest, hello_task);
+    for (size_t i = 0; i < sizeof(s_builtin_apps) / sizeof(s_builtin_apps[0]); i++) {
+        err = mc_shell_register(&s_builtin_apps[i]);
+        if (err != MC_OK) {
+            MC_LOGE(TAG, "cannot register %s: %s", s_builtin_apps[i].manifest->id, mc_err_name(err));
+        }
+    }
+    if (mc_display_ready()) {
+        mc_shell_ui_start();
+        mc_display_ui_render_now();
+    }
+
+    /* Greeting app runs once at every start. */
+    mc_shell_launch(app_hello_manifest.id);
 }
