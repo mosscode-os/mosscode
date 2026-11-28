@@ -1,0 +1,341 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "mc_gate_os.h"
+#include "mc_lock.h"
+#include "mc_log.h"
+#include "mc_mem.h"
+#include "mc_wasm.h"
+#include "wasm_export.h"
+
+static const char *TAG = "mc_wasm";
+
+/* Runtime memory (WAMR structures, module instances, linear memories). */
+#define WASM_POOL_PSRAM (2u * 1024u * 1024u)
+#define WASM_POOL_INTERNAL (64u * 1024u)
+#define WASM_STACK_SIZE (8u * 1024u) /* operand stack of an app */
+
+static mc_mem_quota_t s_quota;
+static mc_lock_t s_lock = MC_LOCK_INIT;
+static mc_wasm_app_t s_apps[MC_WASM_MAX_APPS];
+static bool s_ready;
+
+/* ---- memory for WAMR ----------------------------------------------------- */
+
+static void *rt_malloc(unsigned int size)
+{
+    void *p = mc_mem_alloc(&s_quota, MC_MEM_PSRAM, size);
+    return p ? p : mc_mem_alloc(&s_quota, MC_MEM_INTERNAL, size);
+}
+
+static void *rt_realloc(void *ptr, unsigned int size)
+{
+    return mc_mem_realloc(&s_quota, MC_MEM_PSRAM, ptr, size);
+}
+
+static void rt_free(void *ptr)
+{
+    mc_mem_free(&s_quota, ptr);
+}
+
+/* ---- imports of the apps (module "env") ---------------------------------- */
+
+static mc_app_t *app_of(wasm_exec_env_t env)
+{
+    return wasm_runtime_get_user_data(env);
+}
+
+/* Native address of @p size bytes at app offset @p off, or NULL if outside. */
+static void *app_ptr(wasm_exec_env_t env, uint32_t off, uint32_t size)
+{
+    wasm_module_inst_t inst = wasm_runtime_get_module_inst(env);
+    if (!wasm_runtime_validate_app_addr(inst, off, size)) {
+        /* The check also raises an exception, which would end the app. A
+         * bad pointer is answered with MC_ERR_INVALID_ARG instead. */
+        wasm_runtime_clear_exception(inst);
+        return NULL;
+    }
+    return wasm_runtime_addr_app_to_native(inst, off);
+}
+
+static void n_log(wasm_exec_env_t env, const char *text)
+{
+    MC_LOGI("wasm", "[%s] %s", mc_gate_app_id(app_of(env)), text);
+}
+
+static int32_t n_notify(wasm_exec_env_t env, const char *text)
+{
+    return mc_gate_notify_post(app_of(env), text);
+}
+
+static int32_t n_ui_add(wasm_exec_env_t env, int32_t parent, int32_t kind, const char *text, uint32_t out_off)
+{
+    void *out = NULL;
+    if (out_off && !(out = app_ptr(env, out_off, sizeof(int32_t)))) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_ui_id_t id = 0;
+    mc_err_t err = mc_gate_ui_add(app_of(env), parent, (mc_ui_kind_t)kind, text, &id);
+    if (err == MC_OK && out) {
+        memcpy(out, &id, sizeof(id)); /* app memory may be unaligned */
+    }
+    return err;
+}
+
+static int32_t n_ui_set_text(wasm_exec_env_t env, int32_t id, const char *text)
+{
+    return mc_gate_ui_set_text(app_of(env), id, text);
+}
+
+static int32_t n_ui_set_value(wasm_exec_env_t env, int32_t id, int32_t value)
+{
+    return mc_gate_ui_set_value(app_of(env), id, value);
+}
+
+static int32_t n_ui_get_value(wasm_exec_env_t env, int32_t id, uint32_t out_off)
+{
+    void *out = app_ptr(env, out_off, sizeof(int32_t));
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    int32_t v = 0;
+    mc_err_t err = mc_gate_ui_get_value(app_of(env), id, &v);
+    if (err == MC_OK) {
+        memcpy(out, &v, sizeof(v));
+    }
+    return err;
+}
+
+static int32_t n_ui_get_text(wasm_exec_env_t env, int32_t id, char *buf, uint32_t size)
+{
+    return mc_gate_ui_get_text(app_of(env), id, buf, size);
+}
+
+static int32_t n_ui_remove(wasm_exec_env_t env, int32_t id)
+{
+    return mc_gate_ui_remove(app_of(env), id);
+}
+
+static int32_t n_ui_next_event(wasm_exec_env_t env, uint32_t ev_off, uint32_t timeout_ms)
+{
+    void *out = app_ptr(env, ev_off, 12);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_ui_event_t ev;
+    mc_err_t err = mc_gate_ui_next_event(app_of(env), &ev, timeout_ms);
+    if (err == MC_OK) {
+        int32_t v[3] = {(int32_t)ev.kind, ev.id, ev.value}; /* layout of mosscode.h */
+        memcpy(out, v, sizeof(v));
+    }
+    return err;
+}
+
+static int32_t n_kv_get(wasm_exec_env_t env, const char *key, void *buf, uint32_t size)
+{
+    size_t len = size;
+    mc_err_t err = mc_gate_kv_get(app_of(env), key, buf, &len);
+    return err == MC_OK ? (int32_t)len : err;
+}
+
+static int32_t n_kv_set(wasm_exec_env_t env, const char *key, const void *buf, uint32_t size)
+{
+    return mc_gate_kv_set(app_of(env), key, buf, size);
+}
+
+static int64_t n_time_now_ms(wasm_exec_env_t env)
+{
+    int64_t ms = 0;
+    mc_gate_time_now_ms(app_of(env), &ms);
+    return ms;
+}
+
+static int32_t n_time_local(wasm_exec_env_t env, uint32_t out_off)
+{
+    void *out = app_ptr(env, out_off, sizeof(mc_datetime_t));
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_datetime_t dt;
+    mc_err_t err = mc_gate_time_local(app_of(env), &dt);
+    if (err == MC_OK) {
+        memcpy(out, &dt, sizeof(dt)); /* same layout on wasm32 */
+    }
+    return err;
+}
+
+/* Signatures: i = i32, I = i64, $ = string (checked), * ~ = buffer + length (checked). */
+static NativeSymbol s_natives[] = {
+    {"mc_log", (void *)n_log, "($)", NULL},
+    {"mc_notify", (void *)n_notify, "($)i", NULL},
+    {"mc_ui_add", (void *)n_ui_add, "(ii$i)i", NULL},
+    {"mc_ui_set_text", (void *)n_ui_set_text, "(i$)i", NULL},
+    {"mc_ui_set_value", (void *)n_ui_set_value, "(ii)i", NULL},
+    {"mc_ui_get_value", (void *)n_ui_get_value, "(ii)i", NULL},
+    {"mc_ui_get_text", (void *)n_ui_get_text, "(i*~)i", NULL},
+    {"mc_ui_remove", (void *)n_ui_remove, "(i)i", NULL},
+    {"mc_ui_next_event", (void *)n_ui_next_event, "(ii)i", NULL},
+    {"mc_kv_get", (void *)n_kv_get, "($*~)i", NULL},
+    {"mc_kv_set", (void *)n_kv_set, "($*~)i", NULL},
+    {"mc_time_now_ms", (void *)n_time_now_ms, "()I", NULL},
+    {"mc_time_local", (void *)n_time_local, "(i)i", NULL},
+};
+
+/* ---- runtime and apps ---------------------------------------------------- */
+
+mc_err_t mc_wasm_init(void)
+{
+    if (s_ready) {
+        return MC_ERR_INVALID_STATE;
+    }
+    mc_mem_quota_init(&s_quota, "os.wasm", WASM_POOL_INTERNAL, WASM_POOL_PSRAM);
+
+    RuntimeInitArgs args;
+    memset(&args, 0, sizeof(args));
+    args.mem_alloc_type = Alloc_With_Allocator;
+    args.mem_alloc_option.allocator.malloc_func = (void *)rt_malloc;
+    args.mem_alloc_option.allocator.realloc_func = (void *)rt_realloc;
+    args.mem_alloc_option.allocator.free_func = (void *)rt_free;
+    args.native_module_name = "env";
+    args.native_symbols = s_natives;
+    args.n_native_symbols = sizeof(s_natives) / sizeof(s_natives[0]);
+    if (!wasm_runtime_full_init(&args)) {
+        MC_LOGE(TAG, "runtime init failed");
+        return MC_ERR_NO_MEM;
+    }
+    s_ready = true;
+    return MC_OK;
+}
+
+mc_err_t mc_wasm_register(const mc_wasm_app_t *app)
+{
+    if (!app || !app->manifest || !app->module || app->module_size < 8 || !mc_app_id_valid(app->manifest->id)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_err_t err = MC_ERR_FULL;
+    mc_lock(&s_lock);
+    for (size_t i = 0; i < MC_WASM_MAX_APPS; i++) {
+        if (s_apps[i].manifest && strcmp(s_apps[i].manifest->id, app->manifest->id) == 0) {
+            err = MC_ERR_INVALID_STATE;
+            break;
+        }
+        if (!s_apps[i].manifest) {
+            s_apps[i] = *app;
+            err = MC_OK;
+            break;
+        }
+    }
+    mc_unlock(&s_lock);
+    return err;
+}
+
+static const mc_wasm_app_t *find(const char *id)
+{
+    const mc_wasm_app_t *found = NULL;
+    mc_lock(&s_lock);
+    for (size_t i = 0; id && i < MC_WASM_MAX_APPS; i++) {
+        if (s_apps[i].manifest && strcmp(s_apps[i].manifest->id, id) == 0) {
+            found = &s_apps[i];
+            break;
+        }
+    }
+    mc_unlock(&s_lock);
+    return found;
+}
+
+/* Linear memory (current and maximum) must fit the app's PSRAM quota. */
+static mc_err_t check_memory(wasm_module_inst_t inst, const mc_app_manifest_t *m, size_t module_copy)
+{
+    wasm_memory_inst_t mem = wasm_runtime_get_default_memory(inst);
+    if (!mem) {
+        return MC_OK;
+    }
+    uint64_t page = wasm_memory_get_bytes_per_page(mem);
+    uint64_t max = (uint64_t)wasm_memory_get_max_page_count(mem) * page;
+    uint64_t quota = (uint64_t)m->psram_kib * 1024u;
+    if (max + module_copy > quota) {
+        MC_LOGE(TAG, "%s: memory up to %u KiB + module %u KiB exceeds its quota of %u KiB", m->id,
+                (unsigned)(max / 1024), (unsigned)(module_copy / 1024), (unsigned)m->psram_kib);
+        return MC_ERR_QUOTA;
+    }
+    return MC_OK;
+}
+
+mc_err_t mc_wasm_app_main(mc_app_t *app)
+{
+    if (!s_ready) {
+        return MC_ERR_INVALID_STATE;
+    }
+    const mc_wasm_app_t *wa = find(mc_gate_app_id(app));
+    if (!wa) {
+        return MC_ERR_NOT_FOUND;
+    }
+
+    /* WAMR may modify the module buffer, so it runs on a copy (app quota). */
+    uint8_t *copy = mc_gate_mem_alloc(app, MC_GATE_MEM_PSRAM, wa->module_size);
+    if (!copy) {
+        return MC_ERR_QUOTA;
+    }
+    memcpy(copy, wa->module, wa->module_size);
+
+    char error[128] = "";
+    mc_err_t err = MC_OK;
+    wasm_module_t module = NULL;
+    wasm_module_inst_t inst = NULL;
+    wasm_exec_env_t env = NULL;
+    bool thread_env = wasm_runtime_init_thread_env();
+
+    module = wasm_runtime_load(copy, (uint32_t)wa->module_size, error, sizeof(error));
+    if (!module) {
+        err = MC_ERR_INVALID_ARG;
+        goto out;
+    }
+    inst = wasm_runtime_instantiate(module, WASM_STACK_SIZE, 0, error, sizeof(error));
+    if (!inst) {
+        err = MC_ERR_NO_MEM;
+        goto out;
+    }
+    err = check_memory(inst, wa->manifest, wa->module_size);
+    if (err != MC_OK) {
+        goto out;
+    }
+    env = wasm_runtime_create_exec_env(inst, WASM_STACK_SIZE);
+    if (!env) {
+        err = MC_ERR_NO_MEM;
+        goto out;
+    }
+    wasm_runtime_set_user_data(env, app);
+
+    wasm_function_inst_t fn = wasm_runtime_lookup_function(inst, "app_main");
+    if (!fn) {
+        snprintf(error, sizeof(error), "no export app_main");
+        err = MC_ERR_NOT_FOUND;
+        goto out;
+    }
+    uint32_t argv[1] = {0};
+    if (!wasm_runtime_call_wasm(env, fn, 0, argv)) {
+        snprintf(error, sizeof(error), "%s", wasm_runtime_get_exception(inst));
+        err = MC_ERR_IO;
+        goto out;
+    }
+    err = (mc_err_t)(int32_t)argv[0];
+
+out:
+    if (error[0]) {
+        MC_LOGE(TAG, "%s: %s", mc_gate_app_id(app), error);
+    }
+    if (env) {
+        wasm_runtime_destroy_exec_env(env);
+    }
+    if (inst) {
+        wasm_runtime_deinstantiate(inst);
+    }
+    if (module) {
+        wasm_runtime_unload(module);
+    }
+    if (thread_env) {
+        wasm_runtime_destroy_thread_env();
+    }
+    mc_gate_mem_free(app, copy);
+    return err;
+}

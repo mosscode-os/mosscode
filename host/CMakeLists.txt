@@ -1,7 +1,7 @@
 # Host build: OS core with host ports, unit tests and the boot sequence on the PC.
 #   cmake -S host -B build-host && cmake --build build-host && ctest --test-dir build-host
 cmake_minimum_required(VERSION 3.16)
-project(mosscode_host C)
+project(mosscode_host C ASM)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -20,17 +20,46 @@ target_include_directories(lvgl SYSTEM PUBLIC ${MC_ROOT}/third_party/lvgl ${MC_R
 target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
 target_compile_options(lvgl PRIVATE -w)
 
-foreach(c mc_base mc_fonts mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell)
+find_package(Threads REQUIRED)
+
+# WAMR (submodule third_party/wamr): fast interpreter, no AOT/JIT/WASI.
+# Bound checks in software, so sanitizers and signal handlers do not clash.
+set(WAMR_ROOT_DIR ${MC_ROOT}/third_party/wamr)
+set(WAMR_BUILD_PLATFORM linux)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
+  set(WAMR_BUILD_TARGET AARCH64)
+else()
+  set(WAMR_BUILD_TARGET X86_64)
+endif()
+set(WAMR_BUILD_INTERP 1)
+set(WAMR_BUILD_FAST_INTERP 1)
+set(WAMR_BUILD_AOT 0)
+set(WAMR_BUILD_JIT 0)
+set(WAMR_BUILD_FAST_JIT 0)
+set(WAMR_BUILD_LIBC_BUILTIN 0)
+set(WAMR_BUILD_LIBC_WASI 0)
+set(WAMR_BUILD_LIB_PTHREAD 0)
+set(WAMR_BUILD_MULTI_MODULE 0)
+set(WAMR_BUILD_SIMD 0)
+set(WAMR_BUILD_REF_TYPES 0)
+set(WAMR_DISABLE_HW_BOUND_CHECK 1)
+set(WAMR_DISABLE_STACK_HW_BOUND_CHECK 1)
+include(${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake)
+add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
+target_compile_options(vmlib PRIVATE -w -fno-sanitize=all)
+target_link_libraries(vmlib PUBLIC m Threads::Threads)
+
+foreach(c mc_base mc_fonts mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell mc_wasm)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
-foreach(a app_hello app_settings app_clock app_notes)
+foreach(a app_hello app_settings app_clock app_notes app_counter)
   add_subdirectory(${MC_ROOT}/apps/${a} ${a})
 endforeach()
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
 target_compile_definitions(mc_host_boot PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
-target_link_libraries(mc_host_boot PRIVATE mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
+target_link_libraries(mc_host_boot PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
 
 enable_testing()
 add_executable(mc_tests
@@ -46,7 +75,7 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_services.c
   ${MC_ROOT}/test/host/test_gate.c)
 target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host)
-target_link_libraries(mc_tests PRIVATE mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
+target_link_libraries(mc_tests PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
 add_test(NAME unit COMMAND mc_tests)
 add_test(NAME host_boot COMMAND mc_host_boot)
 
@@ -57,6 +86,34 @@ if(MC_BUILD_SIM)
   add_executable(mc_sim ${MC_ROOT}/sim/sim_main.c ${MC_ROOT}/sim/sdl_panel.c ${MC_ROOT}/main/boot.c)
   target_include_directories(mc_sim PRIVATE ${MC_ROOT}/main ${MC_ROOT}/sim)
   target_compile_definitions(mc_sim PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
-  target_link_libraries(mc_sim PRIVATE mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes SDL2::SDL2)
+  target_link_libraries(mc_sim PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes SDL2::SDL2)
   add_test(NAME sim_demo COMMAND mc_sim --demo --headless)
+endif()
+
+# Sandbox tests: small WebAssembly modules, built with clang if it has the
+# wasm32 target (test/wasm).
+find_program(MC_CLANG clang)
+if(MC_CLANG)
+  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/wasm)
+  set(MC_WASM_TEST_SRCS)
+  foreach(t sandbox trap bad_str big)
+    set(max_mem 65536)
+    if(t STREQUAL "big")
+      set(max_mem 1048576)
+    endif()
+    set(wasm ${CMAKE_BINARY_DIR}/wasm/${t}.wasm)
+    add_custom_command(OUTPUT ${wasm}
+      COMMAND ${MC_CLANG} --target=wasm32 -O2 -nostdlib -ffreestanding
+              -Wl,--no-entry -Wl,--export=app_main -Wl,--initial-memory=65536
+              -Wl,--max-memory=${max_mem} -Wl,-z,stack-size=8192 -o ${wasm} ${MC_ROOT}/test/wasm/${t}.c
+      DEPENDS ${MC_ROOT}/test/wasm/${t}.c ${MC_ROOT}/test/wasm/imports.h)
+    add_custom_command(OUTPUT ${wasm}.c
+      COMMAND ${CMAKE_COMMAND} -DIN=${wasm} -DOUT=${wasm}.c -DNAME=test_wasm_${t} -P ${MC_ROOT}/test/wasm/embed.cmake
+      DEPENDS ${wasm} ${MC_ROOT}/test/wasm/embed.cmake)
+    list(APPEND MC_WASM_TEST_SRCS ${wasm}.c)
+  endforeach()
+  target_sources(mc_tests PRIVATE ${MC_WASM_TEST_SRCS} ${MC_ROOT}/test/host/test_wasm.c)
+  target_compile_definitions(mc_tests PRIVATE MC_TEST_WASM=1)
+else()
+  message(STATUS "clang not found: WebAssembly sandbox tests skipped")
 endif()

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "app_clock.h"
+#include "app_counter.h"
 #include "app_hello.h"
 #include "app_notes.h"
 #include "app_settings.h"
@@ -15,6 +16,7 @@
 #include "mc_notify.h"
 #include "mc_settings.h"
 #include "mc_shell.h"
+#include "mc_wasm.h"
 
 #ifdef ESP_PLATFORM
 #include "esp_app_desc.h"
@@ -112,6 +114,27 @@ void mc_boot(const mc_board_t *board)
             MC_LOGE(TAG, "cannot register %s: %s", s_builtin_apps[i].manifest->id, mc_err_name(err));
         }
     }
+    /* WebAssembly apps; the counter is embedded until there is an app store. */
+    static const mc_wasm_app_t wasm_apps[] = {
+        {.manifest = &app_counter_manifest, .module = app_counter_wasm, .module_size = 0},
+    };
+    err = mc_wasm_init();
+    for (size_t i = 0; err == MC_OK && i < sizeof(wasm_apps) / sizeof(wasm_apps[0]); i++) {
+        mc_wasm_app_t a = wasm_apps[i];
+        a.module_size = app_counter_wasm_size;
+        mc_err_t e = mc_wasm_register(&a);
+        mc_shell_app_t sa = {.manifest = a.manifest, .main = mc_wasm_app_main};
+        if (e == MC_OK) {
+            e = mc_shell_register(&sa);
+        }
+        if (e != MC_OK) {
+            MC_LOGE(TAG, "cannot register %s: %s", a.manifest->id, mc_err_name(e));
+        }
+    }
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "WebAssembly runtime unavailable: %s", mc_err_name(err));
+    }
+
     if (mc_display_ready()) {
         mc_shell_ui_start();
         mc_display_ui_render_now();

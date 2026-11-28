@@ -1,7 +1,7 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.8.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
+- Version 0.9.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
 - Schichtregeln in `layers.conf`, Prüfskript `tools/check_layers.py` mit Tests; Repo ist ohne Verstöße.
 - Gate-Skelett: Capabilities, App-Kontext, Ops-Tabelle, Quoten, Ablehnung mit Logzeile; Voll-Refresh nur mit `EPD_REFRESH`.
@@ -16,6 +16,7 @@
 - Dienste `mc_clock` (Laufzeit, Ortszeit Europe/Berlin; Gerät: unbekannt bis RTC/NTP) und `mc_frontlight` (an/aus, 1..100 %, gespeichert; Backend vom Board).
 - Gate: `time_local`, `frontlight_set/get` (FRONTLIGHT), `sysinfo` (SYSTEM); Widgets Regler und große Anzeige.
 - Apps: Uhr (Minuten- oder Sekundentakt), Hallo, Notizen (Eingabe über OS-Tastatur, Abhaken, gespeichert), Einstellungen (Frontlicht, Bildschirm neu aufbauen, Systeminfo).
+- WebAssembly-Apps: `mc_wasm` (L5) mit WAMR 2.4.6 (Submodul, schneller Interpreter, kein AOT/WASI). Importe aus Modul `env` werden auf das Gate abgebildet; Zeiger geprüft (ungültig → `MC_ERR_INVALID_ARG`, kein Absturz), Speicher der Laufzeit über `mc_mem` (Quote `os.wasm`), linearer Speicher gegen die PSRAM-Quote der App geprüft. Sandbox-Tests (Zeiger, Rechte, Trap, Speicher, defektes Modul). Zähler-App aus dem SDK eingebettet.
 - Eingabefeld (`MC_UI_INPUT`, max. 80 Zeichen, Puffer `MC_UI_INPUT_BUF`) und `ui_get_text`; OS-Tastatur der Shell mit deutscher QWERTZ-Belegung (ä, ö, ü, ß), ohne Cursor-Blinken und ohne Tasten-Popups (weniger Refreshs).
 - Boot bekommt eine Board-Beschreibung (`mc_board_t`: Panel, Frontlicht); der Simulator zeigt das Frontlicht als warmen Schimmer. Die Demo bedient alle Apps per simulierten Taps.
 - Display-Dienst `mc_display` mit Refresh-Planer (fast/gray/full, Voll-Refresh nach 10 Teil-Refreshs oder ab 60 % Fläche).
@@ -24,6 +25,8 @@
 - CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`).
 
 ## Offene Aufgaben
+- WASM-Apps von SD-Karte laden (braucht Dateisystem-Dienst und JSON-Manifest), Store (Welle 5).
+- Frontlicht, Systeminfo und Voll-Refresh auch als WASM-Importe.
 - Restliche Widgets aus dem Widget-Satz v1: Bild, Tab-Leiste; mehrzeiliges Eingabefeld.
 - Frist beim Beenden durchsetzen (App reagiert nicht auf QUIT), Pausieren ohne BACKGROUND (Welle 4).
 - Uhrzeit auf dem Gerät stellen: RTC-Treiber RX8130 (Welle 1), NTP über WLAN (Welle 2).
@@ -44,6 +47,8 @@
 - LVGL als Submodul (fester Tag v9.6.0) statt Component Manager: eine Quelle für Gerät und Host, eine `lv_conf.h` für beide (`CONFIG_LV_CONF_SKIP=n`).
 - LVGL-Setup, Timer und Rendering gehören `mc_display` (Besitzregeln in `layers.conf`); Widgets dürfen andere unter dem UI-Lock anlegen.
 - CI vorerst nur lokal per Pre-Push-Hook, kein GitHub-Workflow.
+- WASM-Apps ohne libc und ohne WASI: Das SDK bringt eine Mini-Laufzeit mit, Bauen braucht nur clang + wasm-ld. Ein 64-KiB-Speicherblock pro App, kein App-Heap.
+- Ungültige Zeiger einer WASM-App führen zu einem Fehlercode, nicht zum Abbruch; Strings und Puffer, die WAMR selbst prüft (`$`, `*~`), führen bei Verstoß zum Abbruch der App.
 - App-Liste (Registry der eingebauten Apps) liegt in der Shell (L5), nicht wie im Plan in L3: sie braucht Manifest und App-Kontext aus dem Gate (L4). Für Store-Apps später ggf. ein L3-Dienst für installierte Pakete.
 - App-UI: Widgets über IDs statt LVGL-Zeigern (passt für WASM), Ereignisse holt die App aus einer Warteschlange statt per Callback (einfacher für eigene Tasks und WASM). Die Shell stellt die UI-Ops als Callbacks im Gate bereit (nach oben nur über registrierte Callbacks).
 - Kontexte, die nicht über die Shell gestartet wurden, haben keine Seite: UI-Ops liefern `MC_ERR_NOT_SUPPORTED` wie ohne Display.

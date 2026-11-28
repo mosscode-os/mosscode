@@ -18,6 +18,9 @@ int main(void)
     RUN(test_display_lvgl);
     RUN(test_gate);
     RUN(test_app_hello);
+#ifdef MC_TEST_WASM
+    RUN(test_wasm);
+#endif
     RUN(test_notify);
     RUN(test_shell);
     RUN(test_shell_app_ui);

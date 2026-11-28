@@ -8,12 +8,12 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
-| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings` | Uhr, Beispiel-App, Notizen, Einstellungen; nutzen nur `mc_gate.h` |
-| L5 Shell | `mc_shell` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates) |
+| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings`, `apps/app_counter` | Uhr, Beispiel-App, Notizen, Einstellungen (C, nutzen nur `mc_gate.h`); Zähler als WebAssembly-App aus dem SDK |
+| L5 Shell, WASM | `mc_shell`, `mc_wasm` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
 | L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht |
 | L1/L2 | – | Board und Treiber ab Welle 1 |
-| L0 | `mc_base`, `mc_fonts`, ESP-IDF, LVGL | Typen, Log, Locks; Schriften (IBM Plex) mit Umlauten; LVGL 9.6 als Submodul in `third_party/lvgl` |
+| L0 | `mc_base`, `mc_fonts`, ESP-IDF, LVGL, WAMR | Typen, Log, Locks; Schriften (IBM Plex) mit Umlauten; LVGL 9.6 und WAMR 2.4.6 als Submodule in `third_party/` |
 
 `main/` ist der Boot: startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
 
@@ -21,7 +21,7 @@ Die Regeln stehen in [layers.conf](layers.conf). [tools/check_layers.py](tools/c
 
 ## Klonen
 
-LVGL ist ein Git-Submodul:
+LVGL und WAMR sind Git-Submodule:
 
 ```sh
 git clone --recurse-submodules https://github.com/mosscode-os/mosscode.git
@@ -59,6 +59,12 @@ Die Schriften in `components/mc_fonts` sind aus IBM Plex Sans (Text, 20/28 px) u
 ```sh
 tools/fonts/gen_fonts.sh
 ```
+
+## WebAssembly-Apps
+
+Store-Apps laufen als WebAssembly in WAMR (schneller Interpreter). Sie werden mit dem [SDK](https://github.com/mosscode-os/sdk) gebaut, importieren nur die Funktionen aus `mosscode.h` und können außerhalb ihres Speichers nichts lesen oder schreiben. Jeder Zeiger wird gegen ihren Speicher geprüft, jeder Aufruf gegen ihre Capabilities, ihr Speicher gegen die Quote aus dem Manifest. Die Sandbox-Tests in `test/wasm` werden mit clang gebaut, wenn es vorhanden ist.
+
+Der Zähler (`apps/app_counter/counter.wasm`, aus `sdk/examples/counter`) ist eingebettet, bis es SD-Karte und Store gibt.
 
 ## Simulator
 

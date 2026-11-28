@@ -1,0 +1,38 @@
+/*
+ * WebAssembly app host (L5). A WASM app is a module that exports
+ * "int32_t app_main(void)" and imports the functions of the SDK header
+ * mosscode.h from the module "env". The host maps them to the gate, so the
+ * capabilities of the app's manifest apply, and checks every pointer the app
+ * passes against the app's linear memory.
+ */
+#pragma once
+
+#include "mc_gate.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MC_WASM_MAX_APPS 16
+
+typedef struct {
+    const mc_app_manifest_t *manifest; /* psram_kib must cover module and linear memory */
+    const uint8_t *module;             /* .wasm bytes, must stay valid */
+    size_t module_size;
+} mc_wasm_app_t;
+
+/** Starts the runtime. Call once before registering apps. */
+mc_err_t mc_wasm_init(void);
+
+/** Makes a module known under the id of its manifest. */
+mc_err_t mc_wasm_register(const mc_wasm_app_t *app);
+
+/**
+ * Main function for the shell: loads the module of the app's id, runs its
+ * app_main in the calling task and cleans up.
+ */
+mc_err_t mc_wasm_app_main(mc_app_t *app);
+
+#ifdef __cplusplus
+}
+#endif

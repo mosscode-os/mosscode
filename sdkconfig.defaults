@@ -19,3 +19,12 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
 # LVGL: use third_party/lv_conf.h (shared with the host build) instead of Kconfig
 CONFIG_LV_CONF_SKIP=n
+
+# WAMR: fast interpreter only (no AOT/JIT, no WASI, no pthreads); apps use the
+# Mosscode SDK imports instead of a libc.
+CONFIG_WAMR_ENABLE_INTERP=y
+CONFIG_WAMR_INTERP_FAST=y
+CONFIG_WAMR_ENABLE_AOT=n
+CONFIG_WAMR_ENABLE_LIB_PTHREAD=n
+CONFIG_WAMR_ENABLE_LIBC_BUILTIN=n
+CONFIG_WAMR_ENABLE_LIBC_WASI=n

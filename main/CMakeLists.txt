@@ -2,5 +2,5 @@
 # starts the built-in apps.
 idf_component_register(SRCS "main.c" "boot.c"
                        INCLUDE_DIRS "."
-                       REQUIRES mc_base mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell app_hello app_settings app_clock app_notes
+                       REQUIRES mc_base mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell mc_wasm app_hello app_settings app_clock app_notes app_counter
                        PRIV_REQUIRES esp_app_format)

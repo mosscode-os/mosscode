@@ -94,6 +94,8 @@ enum {
     SET_LIGHT_Y = 112, SET_SLIDER_Y = 204,
     HELLO_SWITCH_Y = 154, HELLO_SEND_Y = 196,
     NOTES_INPUT_Y = 132, NOTES_FIRST_ITEM_Y = 230,
+    TILE_ROW3_Y = 446, /* Zähler (WebAssembly) */
+    COUNTER_PLUS_Y = 250, COUNTER_RESET_Y = 370,
 };
 
 /* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
@@ -156,15 +158,22 @@ static void run_demo(bool headless)
     shot(); /* 6 notes */
     tap(BACK_X, BACK_Y);
 
+    tap(TILE1_X, TILE_ROW3_Y); /* Zähler, a WebAssembly app */
+    for (int i = 0; i < 12; i++) {
+        tap(240, COUNTER_PLUS_Y);
+    }
+    shot(); /* 7 counter */
+    tap(BACK_X, BACK_Y);
+
     tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
     tap(420, SET_LIGHT_Y);     /* light on */
     tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 7 settings with frontlight */
+    shot(); /* 8 settings with frontlight */
     tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 8 home with notifications and frontlight */
+    shot(); /* 9 home with notifications and frontlight */
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }
