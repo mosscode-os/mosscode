@@ -1,7 +1,7 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.20.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker), Welle 3 (MeshCore) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.8.
+- Version 0.20.1. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker), Welle 3 (MeshCore) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.8.
 - MeshCore: Bibliothek companion-v1.18.0 als `mc_meshcore` (L0) ohne Arduino-Kern (Shim für Print/Stream/Serial, RNG über `mc_random`), mit rweather Crypto und base64. Funkdienst `mc_radio` (L3: Einstellungen gespeichert, Standard EU/UK schmal, Sendezeit nach Semtech-Formel, Statistik). Mesh-Dienst `mc_mesh` (L3, C++): ein BaseChatMesh-Knoten, Identität/Name/Kontakte in den Einstellungen, 40 Nachrichten im Verlauf, Zustellbestätigung mit Frist, öffentlicher Kanal, Mitteilung bei neuer Nachricht, kein Weiterleiten. Kanäle: öffentlicher Kanal in Slot 0, drei eigene (Hashtag-Kanal `#name` mit Schlüssel aus SHA-256 des Namens, privat mit Base64-Schlüssel oder Zufallsschlüssel), gespeichert; Nachrichten tragen den Slot, entfernte Kanäle verstecken ihre Nachrichten. Kontakte vergessen. Gate `mesh_info/contact/message/channel` (LORA_RX), `mesh_send/send_channel/advert/set_name/contact_remove/channel_add/channel_remove` (LORA_TX), `radio_get` (frei), `radio_set` (SYSTEM). App „Nachrichten“ (`os.mosscode.messages`, 0.2.0) mit Kanälen und Entfernen per Doppeltipp; Einstellungen-Abschnitt „Funk“ (Voreinstellungen, eigene Werte „MHz kHz SF“, Sendeleistung, Empfangsstatistik). Gerät: Treiber `mc_drv_sx1262` (L2, RadioLib 7.8.1 mit ESP-IDF-HAL, SPI3) – ungetestet. Simulator: Funk per UDP-Multicast zwischen Prozessen, Partner `mc_mesh_echo`; Host-Test mit zwei Knoten.
 - Wecker und Timer: Dienst `mc_alarm` (L3): bis zu 4 Weckzeiten (Wochentags-Maske, gespeichert) und ein Countdown. Fällig: Hinweis der Shell zum Wegtippen, Mitteilung im Namen der Uhr, Summer (Gerät: LEDC-PWM an GPIO 42, 2,7 kHz im 0,4-s-Takt, ungetestet); hört nach 60 s auf. Weckt das Gerät aus dem Ruhezustand (Power-Dienst schläft nur bis zum nächsten Alarm). Gate `alarm_get/set`, `timer_start/stop/left` (NOTIFY). Uhr-App mit Abschnitten Timer (1/5/10/30 min, zeigt die Endzeit statt herunterzuzählen) und Wecker (Eingabe per Tastatur, antippen schaltet).
 - Nach dem Aufwecken wird nur die Berührung ignoriert, die schon besteht oder in den ersten 300 ms beginnt.
@@ -49,7 +49,6 @@
 - Flash-Volume (LittleFS auf `storage`) in `mc_fs`; braucht die Komponente `joltwallet/littlefs` (neue Abhängigkeit).
 - SD-Karte im laufenden Betrieb wechseln (TF_DET), bisher nur beim Boot.
 - Restliche Widgets aus dem Widget-Satz v1: Bild, Tab-Leiste; mehrzeiliges Eingabefeld.
-- WASM-Endlosschleifen ohne OS-Aufruf lassen sich noch nicht beenden (WAMR prüft das Ende-Flag nur nach Aufrufen); Lösung: Instruktionslimit oder Thread-Manager von WAMR.
 - Pausieren statt Beenden für Apps ohne BACKGROUND (Welle 4).
 - Uhrzeit auf dem Gerät stellen: RTC-Treiber RX8130 (Welle 1), NTP über WLAN (Welle 2).
 - Einstellungs-App, WLAN-Setup, OTA (Welle 2).
@@ -91,6 +90,7 @@
 - Pakete liegen im Store-Ordner neben dem Katalog (letzter Teil der URL), bis es einen Download gibt.
 - Neue Capability `INSTALL` für den Store statt `SYSTEM`: Installieren ist ein eigenes, kritisches Recht.
 - WASM-Importe (Gate-ABI 0.8) kopieren Strukturen byteweise statt Feld für Feld: keine Zeiger, gleiche Ausrichtung auf wasm32, ESP32-S3 und Host. Größen sind ABI und auf beiden Seiten per `_Static_assert` festgelegt; Bools aus App-Speicher werden normalisiert.
+- WAMR mit Thread-Manager (`WAMR_BUILD_THREAD_MGR`, Host und Gerät): Nur so prüft der Interpreter das Ende-Flag bei jedem Sprung, und `mc_wasm_terminate` beendet auch Apps in Schleifen ohne OS-Aufruf (Test `test/wasm/spin.c`). Instruktionszählung von WAMR verworfen: Sie liest das Limit nur beim Funktionseintritt.
 - WASM-Apps bekommen mindestens 16 KiB Task-Stack (Interpreter), unabhängig von `stack_kib` im Manifest.
 - L0-Helfer dürfen sich gegenseitig nutzen (`same_layer = 0 3`), z. B. `mc_spore` → `mc_crypto`.
 

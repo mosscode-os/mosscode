@@ -17,6 +17,7 @@ DECL(bad_str)
 DECL(big)
 DECL(ignore_quit)
 DECL(imports)
+DECL(spin)
 
 static mc_err_t run(const char *id, const uint8_t *module, size_t size)
 {
@@ -90,6 +91,7 @@ void test_wasm(void)
  * and safe mode. Runs after test_wasm. */
 static mc_app_manifest_t s_hang = {.id = "test.wasm.hang", .name = "Hang", .psram_kib = 80,
                                    .caps = MC_CAP_BACKGROUND};
+static mc_app_manifest_t s_spin = {.id = "test.wasm.spin", .name = "Spin", .psram_kib = 80};
 static mc_app_manifest_t s_crash = {.id = "test.wasm.crashy", .name = "Crashy", .psram_kib = 80,
                                     .caps = MC_CAP_BACKGROUND};
 
@@ -117,6 +119,20 @@ void test_wasm_lifecycle(void)
     CHECK_STR(n.text, "Reagierte nicht und wurde beendet.");
     CHECK(!mc_crash_safe_mode("test.wasm.hang"));
     CHECK(mc_shell_may_background("test.wasm.hang"));
+
+    /* loops without calling the OS: the interpreter stops it as well */
+    mc_wasm_app_t spin = {.manifest = &s_spin, .module = test_wasm_spin, .module_size = test_wasm_spin_size};
+    CHECK_EQ(mc_wasm_register(&spin), MC_OK);
+    mc_shell_app_t ss = {.manifest = &s_spin, .main = mc_wasm_app_main, .kill = mc_wasm_terminate};
+    CHECK_EQ(mc_shell_register(&ss), MC_OK);
+    CHECK_EQ(mc_shell_launch("test.wasm.spin"), MC_OK);
+    mc_tasks_sleep_ms(50);
+    CHECK(mc_shell_running("test.wasm.spin"));
+    CHECK_EQ(mc_shell_stop("test.wasm.spin"), MC_OK);
+    CHECK(mc_tasks_wait_idle(3000));
+    CHECK(!mc_shell_running("test.wasm.spin"));
+    CHECK_EQ(mc_notify_list(&n, 1), 1);
+    CHECK_STR(n.app_id, "test.wasm.spin");
 
     /* traps twice: safe mode, no background any more */
     CHECK_EQ(mc_shell_launch("test.wasm.crashy"), MC_OK);
