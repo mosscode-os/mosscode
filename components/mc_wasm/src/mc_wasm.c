@@ -232,6 +232,183 @@ static int32_t n_fs_remove(wasm_exec_env_t env, const char *name)
     return mc_gate_fs_remove(app_of(env), name);
 }
 
+/* ---- gate ABI 0.8: frontlight, system, power, alarms, mesh, radio --------
+ * Structs are copied as they are: they hold no pointers, so the layout is the
+ * same on wasm32 and on the host. The sizes are part of the ABI (mosscode.h
+ * of the SDK checks the same numbers). */
+_Static_assert(sizeof(mc_sysinfo_t) == 36, "ABI: mc_sysinfo_t");
+_Static_assert(sizeof(mc_power_info_t) == 12, "ABI: mc_power_info_t");
+_Static_assert(sizeof(mc_gate_alarm_t) == 5, "ABI: mc_alarm_t");
+_Static_assert(sizeof(mc_gate_mesh_info_t) == 52, "ABI: mc_mesh_info_t");
+_Static_assert(sizeof(mc_gate_mesh_contact_t) == 44, "ABI: mc_mesh_contact_t");
+_Static_assert(sizeof(mc_gate_mesh_message_t) == 212, "ABI: mc_mesh_message_t");
+_Static_assert(sizeof(mc_gate_mesh_channel_t) == 80, "ABI: mc_mesh_channel_t");
+_Static_assert(sizeof(mc_gate_radio_t) == 24, "ABI: mc_radio_t");
+
+/* An import that fills a struct of the app: checks the pointer, then calls the gate. */
+#define OUT_IMPORT(fn, type, gate_call)                                     \
+    static int32_t fn(wasm_exec_env_t env, uint32_t off)                    \
+    {                                                                       \
+        void *out = app_ptr(env, off, sizeof(type));                        \
+        if (!out) {                                                         \
+            return MC_ERR_INVALID_ARG;                                      \
+        }                                                                   \
+        type v;                                                             \
+        memset(&v, 0, sizeof(v));                                           \
+        mc_err_t err = gate_call(app_of(env), &v);                          \
+        if (err == MC_OK) {                                                 \
+            memcpy(out, &v, sizeof(v));                                     \
+        }                                                                   \
+        return err;                                                         \
+    }
+#define OUT_IMPORT_IDX(fn, type, gate_call)                                 \
+    static int32_t fn(wasm_exec_env_t env, uint32_t index, uint32_t off)    \
+    {                                                                       \
+        void *out = app_ptr(env, off, sizeof(type));                        \
+        if (!out) {                                                         \
+            return MC_ERR_INVALID_ARG;                                      \
+        }                                                                   \
+        type v;                                                             \
+        memset(&v, 0, sizeof(v));                                           \
+        mc_err_t err = gate_call(app_of(env), index, &v);                   \
+        if (err == MC_OK) {                                                 \
+            memcpy(out, &v, sizeof(v));                                     \
+        }                                                                   \
+        return err;                                                         \
+    }
+
+OUT_IMPORT(n_sysinfo, mc_sysinfo_t, mc_gate_sysinfo)
+OUT_IMPORT(n_power_info, mc_power_info_t, mc_gate_power_info)
+OUT_IMPORT(n_mesh_info, mc_gate_mesh_info_t, mc_gate_mesh_info)
+OUT_IMPORT(n_radio_get, mc_gate_radio_t, mc_gate_radio_get)
+OUT_IMPORT_IDX(n_mesh_contact, mc_gate_mesh_contact_t, mc_gate_mesh_contact)
+OUT_IMPORT_IDX(n_mesh_message, mc_gate_mesh_message_t, mc_gate_mesh_message)
+OUT_IMPORT_IDX(n_mesh_channel, mc_gate_mesh_channel_t, mc_gate_mesh_channel)
+
+static int32_t n_frontlight_set(wasm_exec_env_t env, int32_t on, int32_t level)
+{
+    return mc_gate_frontlight_set(app_of(env), on != 0, level);
+}
+
+/* Two int32 at @p off: on (0/1) and brightness. */
+static int32_t n_frontlight_get(wasm_exec_env_t env, uint32_t off)
+{
+    void *out = app_ptr(env, off, 2 * sizeof(int32_t));
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    bool on = false;
+    int level = 0;
+    mc_err_t err = mc_gate_frontlight_get(app_of(env), &on, &level);
+    if (err == MC_OK) {
+        int32_t v[2] = {on ? 1 : 0, level};
+        memcpy(out, v, sizeof(v));
+    }
+    return err;
+}
+
+static int32_t n_display_full_refresh(wasm_exec_env_t env)
+{
+    return mc_gate_display_full_refresh(app_of(env));
+}
+
+static int32_t n_alarm_get(wasm_exec_env_t env, int32_t index, uint32_t off)
+{
+    void *out = app_ptr(env, off, sizeof(mc_gate_alarm_t));
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_gate_alarm_t a;
+    mc_err_t err = mc_gate_alarm_get(app_of(env), index, &a);
+    if (err == MC_OK) {
+        memcpy(out, &a, sizeof(a));
+    }
+    return err;
+}
+
+static int32_t n_alarm_set(wasm_exec_env_t env, int32_t index, uint32_t off)
+{
+    const void *in = app_ptr(env, off, sizeof(mc_gate_alarm_t));
+    if (!in) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_gate_alarm_t a;
+    memcpy(&a, in, sizeof(a));
+    a.used = a.used != 0; /* bools from the app may hold any byte */
+    a.on = a.on != 0;
+    return mc_gate_alarm_set(app_of(env), index, &a);
+}
+
+static int32_t n_timer_start(wasm_exec_env_t env, uint32_t seconds)
+{
+    return mc_gate_timer_start(app_of(env), seconds);
+}
+
+static int32_t n_timer_stop(wasm_exec_env_t env)
+{
+    return mc_gate_timer_stop(app_of(env));
+}
+
+/* Seconds left (>= 0) or an error. */
+static int32_t n_timer_left(wasm_exec_env_t env)
+{
+    uint32_t left = 0;
+    mc_err_t err = mc_gate_timer_left(app_of(env), &left);
+    return err != MC_OK ? err : left > INT32_MAX ? INT32_MAX : (int32_t)left;
+}
+
+static const uint8_t *mesh_key(wasm_exec_env_t env, uint32_t off)
+{
+    return app_ptr(env, off, MC_GATE_MESH_KEY_LEN);
+}
+
+static int32_t n_mesh_send(wasm_exec_env_t env, uint32_t key_off, const char *text)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_send(app_of(env), key, text) : MC_ERR_INVALID_ARG;
+}
+
+static int32_t n_mesh_send_channel(wasm_exec_env_t env, uint32_t slot, const char *text)
+{
+    return mc_gate_mesh_send_channel(app_of(env), slot, text);
+}
+
+static int32_t n_mesh_advert(wasm_exec_env_t env)
+{
+    return mc_gate_mesh_advert(app_of(env));
+}
+
+static int32_t n_mesh_set_name(wasm_exec_env_t env, const char *name)
+{
+    return mc_gate_mesh_set_name(app_of(env), name);
+}
+
+static int32_t n_mesh_contact_remove(wasm_exec_env_t env, uint32_t key_off)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_contact_remove(app_of(env), key) : MC_ERR_INVALID_ARG;
+}
+
+/* @p psk "" for none; @p slot_off 0 if the slot is not wanted. */
+static int32_t n_mesh_channel_add(wasm_exec_env_t env, const char *name, const char *psk, uint32_t slot_off)
+{
+    void *out = NULL;
+    if (slot_off && !(out = app_ptr(env, slot_off, sizeof(uint32_t)))) {
+        return MC_ERR_INVALID_ARG;
+    }
+    uint32_t slot = 0;
+    mc_err_t err = mc_gate_mesh_channel_add(app_of(env), name, psk && psk[0] ? psk : NULL, &slot);
+    if (err == MC_OK && out) {
+        memcpy(out, &slot, sizeof(slot));
+    }
+    return err;
+}
+
+static int32_t n_mesh_channel_remove(wasm_exec_env_t env, uint32_t slot)
+{
+    return mc_gate_mesh_channel_remove(app_of(env), slot);
+}
+
 /* Signatures: i = i32, I = i64, $ = string (checked), * ~ = buffer + length (checked). */
 static NativeSymbol s_natives[] = {
     {"mc_log", (void *)n_log, "($)", NULL},
@@ -252,6 +429,28 @@ static NativeSymbol s_natives[] = {
     {"mc_fs_list", (void *)n_fs_list, "(ii*~)i", NULL},
     {"mc_fs_write", (void *)n_fs_write, "($*~)i", NULL},
     {"mc_fs_remove", (void *)n_fs_remove, "($)i", NULL},
+    {"mc_frontlight_set", (void *)n_frontlight_set, "(ii)i", NULL},
+    {"mc_frontlight_get", (void *)n_frontlight_get, "(i)i", NULL},
+    {"mc_sysinfo", (void *)n_sysinfo, "(i)i", NULL},
+    {"mc_display_full_refresh", (void *)n_display_full_refresh, "()i", NULL},
+    {"mc_power_info", (void *)n_power_info, "(i)i", NULL},
+    {"mc_alarm_get", (void *)n_alarm_get, "(ii)i", NULL},
+    {"mc_alarm_set", (void *)n_alarm_set, "(ii)i", NULL},
+    {"mc_timer_start", (void *)n_timer_start, "(i)i", NULL},
+    {"mc_timer_stop", (void *)n_timer_stop, "()i", NULL},
+    {"mc_timer_left", (void *)n_timer_left, "()i", NULL},
+    {"mc_mesh_info", (void *)n_mesh_info, "(i)i", NULL},
+    {"mc_mesh_contact", (void *)n_mesh_contact, "(ii)i", NULL},
+    {"mc_mesh_message", (void *)n_mesh_message, "(ii)i", NULL},
+    {"mc_mesh_channel", (void *)n_mesh_channel, "(ii)i", NULL},
+    {"mc_mesh_send", (void *)n_mesh_send, "(i$)i", NULL},
+    {"mc_mesh_send_channel", (void *)n_mesh_send_channel, "(i$)i", NULL},
+    {"mc_mesh_advert", (void *)n_mesh_advert, "()i", NULL},
+    {"mc_mesh_set_name", (void *)n_mesh_set_name, "($)i", NULL},
+    {"mc_mesh_contact_remove", (void *)n_mesh_contact_remove, "(i)i", NULL},
+    {"mc_mesh_channel_add", (void *)n_mesh_channel_add, "($$i)i", NULL},
+    {"mc_mesh_channel_remove", (void *)n_mesh_channel_remove, "(i)i", NULL},
+    {"mc_radio_get", (void *)n_radio_get, "(i)i", NULL},
 };
 
 /* ---- runtime and apps ---------------------------------------------------- */

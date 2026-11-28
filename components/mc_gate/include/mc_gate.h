@@ -14,9 +14,11 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 7 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 8 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
-                               0.7: mesh channels, forgetting contacts, radio settings */
+                               0.7: mesh channels, forgetting contacts, radio settings;
+                               0.8: WebAssembly imports for frontlight, system information,
+                                    full refresh, power, alarms and timer, mesh, radio */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"

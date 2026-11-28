@@ -16,6 +16,7 @@ DECL(trap)
 DECL(bad_str)
 DECL(big)
 DECL(ignore_quit)
+DECL(imports)
 
 static mc_err_t run(const char *id, const uint8_t *module, size_t size)
 {
@@ -54,6 +55,7 @@ void test_wasm(void)
     CHECK_EQ(run("test.wasm.trap", test_wasm_trap, test_wasm_trap_size), MC_ERR_CRASHED);
     CHECK_EQ(run("test.wasm.badstr", test_wasm_bad_str, test_wasm_bad_str_size), MC_ERR_CRASHED);
     CHECK_EQ(run("test.wasm.big", test_wasm_big, test_wasm_big_size), MC_ERR_QUOTA);
+    CHECK_EQ(run("test.wasm.imports", test_wasm_imports, test_wasm_imports_size), MC_OK);
 
     static const uint8_t garbage[] = {0x00, 'a', 's', 'm', 0x99, 0x99, 0x99, 0x99, 0x01, 0x02};
     CHECK_EQ(run("test.wasm.garbage", garbage, sizeof(garbage)), MC_ERR_INVALID_ARG);
