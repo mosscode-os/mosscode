@@ -374,6 +374,10 @@ static mc_err_t ui_set_value(const char *app_id, mc_ui_id_t id, int32_t value)
         lv_bar_set_value(w->input, value < 0 ? 0 : value > 100 ? 100 : value, LV_ANIM_OFF);
     } else if (w->kind == MC_UI_SLIDER) {
         lv_slider_set_value(w->input, value < 0 ? 0 : value > 100 ? 100 : value, LV_ANIM_OFF);
+    } else if (w->kind == MC_UI_PAGE && (value == 0 || value == 1)) {
+        lv_obj_set_style_text_font(w->obj, value ? &mc_font_28 : &mc_font_20, 0);
+        lv_label_set_text(w->obj, ""); /* the app sets the text again for the new size */
+        w->shown = 0;
     } else {
         err = MC_ERR_INVALID_ARG;
     }

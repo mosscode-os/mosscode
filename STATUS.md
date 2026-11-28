@@ -1,11 +1,11 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.16.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.5.
+- Version 0.17.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.5.
 - Wecker und Timer: Dienst `mc_alarm` (L3): bis zu 4 Weckzeiten (Wochentags-Maske, gespeichert) und ein Countdown. Fällig: Hinweis der Shell zum Wegtippen, Mitteilung im Namen der Uhr, Summer (Gerät: LEDC-PWM an GPIO 42, 2,7 kHz im 0,4-s-Takt, ungetestet); hört nach 60 s auf. Weckt das Gerät aus dem Ruhezustand (Power-Dienst schläft nur bis zum nächsten Alarm). Gate `alarm_get/set`, `timer_start/stop/left` (NOTIFY). Uhr-App mit Abschnitten Timer (1/5/10/30 min, zeigt die Endzeit statt herunterzuzählen) und Wecker (Eingabe per Tastatur, antippen schaltet).
 - Nach dem Aufwecken wird nur die Berührung ignoriert, die schon besteht oder in den ersten 300 ms beginnt.
 - Dateien für Apps (Gate `fs_read/size/list/write/remove`, Recht `SD`, auch als WASM-Importe): eigener Ordner `/sd/data/<id>/`, gemeinsamer Bücherordner `/sd/books/` nur lesend (`mc_fs_app_*`). Dateinamen dürfen jetzt Leerzeichen und UTF-8 enthalten (nicht `/ \ : * ? " < > |`).
-- Widget `MC_UI_PAGE`: Text füllt den Rest der Seite, zeigt nur ganze Zeilen und meldet die sichtbaren Bytes (gleicher Zeilenumbruch wie LVGL); Tipp liefert die x-Position. Leser (`org.mosscode.reader`, SDK-Beispiel) im Demo-Katalog, mit Beispielbuch `test/books/Vom Moos.txt`.
+- Widget `MC_UI_PAGE`: Text füllt den Rest der Seite, zeigt nur ganze Zeilen und meldet die sichtbaren Bytes (gleicher Zeilenumbruch wie LVGL); Tipp liefert die x-Position; `ui_set_value` wählt die Schriftgröße (20 oder 28 px). Leser (1.1.0, große Schrift als Standard) (`org.mosscode.reader`, SDK-Beispiel) im Demo-Katalog, mit Beispielbuch `test/books/Vom Moos.txt`.
 - Energie: Dienst `mc_power` (L3): Ruhezustand nach Untätigkeit (Standard 2 min, 1/2/5/15 min oder nie, gespeichert) oder auf Wunsch; Ruhebildschirm der Shell (Uhrzeit, Datum, Akku), Frontlicht aus, Aufwecken per Touch oder Taste, der Weck-Tipp wird verschluckt. Akku in der Statusleiste. Gerät: Light Sleep mit GPIO-Wecken (Touch-INT, Tasten), Akkuspannung vom M5PM1 – ungetestet. Simulator: Taste `s`, Klick weckt. Gate `power_info` (frei), `power_set_idle`/`power_sleep` (SYSTEM); Einstellungen-Abschnitt „Energie“.
 - Store: Store-App (`apps/app_store`, Capability `INSTALL`) mit Katalog, Details, Rechte-Dialog (kritische Rechte zuerst), „Meine Apps“, Installieren, Aktualisieren (alte Version in `.prev/`), Entfernen (mit Daten und Einstellungen, `mc_settings_erase_owner`). Katalog `/sd/store/index.json` signiert, älterer Katalog abgelehnt, Paket gegen Hash, Signatur und `app.json` geprüft. IDs `os.*` sind für das System reserviert. Gate: `store_load/entry/installed/install/remove`.
 - Der Zähler ist nicht mehr eingebettet, sondern die erste Store-App (`org.mosscode.counter`). Host-Build erzeugt einen Demo-Katalog in `build-host/demo-sd/`; die Simulator-Demo installiert daraus.
@@ -40,7 +40,7 @@
 ## Offene Aufgaben
 - Store: Download von Katalog und Paketen (braucht WLAN/NET, Welle 2), Suche, Kategorien, Rollback auf `.prev` anbieten.
 - Gate-Importe für WASM: Frontlicht, Systeminfo, Voll-Refresh, Energie, Store.
-- Leser: EPUB, Schriftgröße, Seitenzahlen; Bücherliste blättern (zeigt bis zu 10).
+- Leser: EPUB, Seitenzahlen; Bücherliste blättern (zeigt bis zu 10).
 - Wecker: Wochentage in der Uhr-App wählbar (der Dienst kann es schon), Schlummern; Wecker und Timer als WASM-Importe.
 - Speicherquote für den Datenordner einer App.
 - Flash-Volume (LittleFS auf `storage`) in `mc_fs`; braucht die Komponente `joltwallet/littlefs` (neue Abhängigkeit).

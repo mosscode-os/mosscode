@@ -157,6 +157,11 @@ static mc_err_t ui_main(mc_app_t *app)
     UI_CHECK(mc_gate_ui_set_text(app, page, long_text) == MC_OK);
     UI_CHECK(mc_gate_ui_get_value(app, page, &v) == MC_OK && v > 100 && v < (int32_t)strlen(long_text));
     UI_CHECK(v % 6 == 0); /* lines end after whole words */
+    int32_t normal = v;
+    UI_CHECK(mc_gate_ui_set_value(app, page, 1) == MC_OK); /* large text: less fits */
+    UI_CHECK(mc_gate_ui_set_text(app, page, long_text) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, page, &v) == MC_OK && v > 0 && v < normal);
+    UI_CHECK(mc_gate_ui_set_value(app, page, 2) == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_set_text(app, page, "") == MC_OK);
     UI_CHECK(mc_gate_ui_get_value(app, page, &v) == MC_OK && v == 0);
     atomic_store(&s_ui_result, 1);

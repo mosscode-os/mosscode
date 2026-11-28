@@ -223,8 +223,9 @@ typedef enum {
     MC_UI_INPUT,      /* one-line text input with the OS keyboard; text = placeholder,
                          sends MC_UI_EV_CHANGE (value = length) when the user confirms */
     MC_UI_PAGE,       /* text that fills the rest of the page, for reading: shows as much of
-                         its text as fits, ui_get_value = bytes shown; a tap sends
-                         MC_UI_EV_CLICK with value = x position in percent (0..100) */
+                         its text as fits, ui_get_value = bytes shown; ui_set_value = text
+                         size (0 normal, 1 large; clears the text, set it again); a tap
+                         sends MC_UI_EV_CLICK with value = x position in percent (0..100) */
 } mc_ui_kind_t;
 
 #define MC_UI_INPUT_MAX_CHARS 80 /* characters in an input */
