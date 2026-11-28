@@ -43,6 +43,11 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_POWER_INFO] = {"power_info", 0},
     [MC_OP_POWER_SET_IDLE] = {"power_set_idle", MC_CAP_SYSTEM},
     [MC_OP_POWER_SLEEP] = {"power_sleep", MC_CAP_SYSTEM},
+    [MC_OP_FS_READ] = {"fs_read", MC_CAP_SD},
+    [MC_OP_FS_SIZE] = {"fs_size", MC_CAP_SD},
+    [MC_OP_FS_LIST] = {"fs_list", MC_CAP_SD},
+    [MC_OP_FS_WRITE] = {"fs_write", MC_CAP_SD},
+    [MC_OP_FS_REMOVE] = {"fs_remove", MC_CAP_SD},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -274,6 +279,60 @@ mc_err_t mc_gate_devmode_set(mc_app_t *app, bool on)
 {
     ENTER(app, MC_OP_DEVMODE_SET);
     return s_ops.devmode_set ? s_ops.devmode_set(on) : MC_ERR_NOT_SUPPORTED;
+}
+
+static bool area_ok(mc_fs_area_t area)
+{
+    return area == MC_FS_AREA_DATA || area == MC_FS_AREA_BOOKS;
+}
+
+mc_err_t mc_gate_fs_read(mc_app_t *app, mc_fs_area_t area, const char *name, uint32_t offset, void *buf,
+                         size_t size, size_t *got)
+{
+    ENTER(app, MC_OP_FS_READ);
+    if (!area_ok(area) || !name || (!buf && size) || !got) {
+        return MC_ERR_INVALID_ARG;
+    }
+    *got = 0;
+    return s_ops.fs_read ? s_ops.fs_read(app->manifest->id, area, name, offset, buf, size, got) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_fs_size(mc_app_t *app, mc_fs_area_t area, const char *name, uint32_t *size)
+{
+    ENTER(app, MC_OP_FS_SIZE);
+    if (!area_ok(area) || !name || !size) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.fs_size ? s_ops.fs_size(app->manifest->id, area, name, size) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_fs_list(mc_app_t *app, mc_fs_area_t area, uint32_t index, char *name, size_t name_size,
+                         uint32_t *size)
+{
+    ENTER(app, MC_OP_FS_LIST);
+    if (!area_ok(area) || !name || !name_size) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.fs_list ? s_ops.fs_list(app->manifest->id, area, index, name, name_size, size)
+                         : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_fs_write(mc_app_t *app, const char *name, const void *data, size_t len)
+{
+    ENTER(app, MC_OP_FS_WRITE);
+    if (!name || (!data && len)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.fs_write ? s_ops.fs_write(app->manifest->id, name, data, len) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name)
+{
+    ENTER(app, MC_OP_FS_REMOVE);
+    if (!name) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.fs_remove ? s_ops.fs_remove(app->manifest->id, name) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_power_info(mc_app_t *app, mc_power_info_t *out)

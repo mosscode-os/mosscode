@@ -1,6 +1,7 @@
 # Builds the demo store of the simulator: packs every app in APPS/<name>/
-# (app.json + app.wasm) and writes a catalog signed with KEY into SD/store.
-# The key is made once per build directory.
+# (app.json + app.wasm) and writes a catalog signed with KEY into SD/store,
+# and copies the books in BOOKS to SD/books. The key is made once per build
+# directory.
 if(NOT EXISTS ${KEY})
   execute_process(COMMAND ${SPORE} keygen ${KEY} OUTPUT_QUIET RESULT_VARIABLE rc)
   if(rc)
@@ -25,3 +26,5 @@ execute_process(COMMAND ${SPORE} index --name mosscode-demo --key ${KEY}
 if(rc)
   message(FATAL_ERROR "spore index failed")
 endif()
+file(REMOVE_RECURSE ${SD}/books)
+file(COPY ${BOOKS}/ DESTINATION ${SD}/books)

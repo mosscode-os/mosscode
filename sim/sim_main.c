@@ -157,6 +157,8 @@ enum {
     TILE_ROW3_Y = 446, /* Store / Zähler (WebAssembly, from the store) */
     COUNTER_PLUS_Y = 250, COUNTER_RESET_Y = 370,
     STORE_FIRST_ITEM_Y = 190, STORE_INSTALL_Y = 321, STORE_CONFIRM_Y = 211, STORE_DETAIL_BACK_Y = 560,
+    STORE_SECOND_ITEM_Y = 250, STORE_READER_INSTALL_Y = 373, STORE_READER_CONFIRM_Y = 237, TILE_ROW4_Y = 602, /* Leser */
+    READER_FIRST_BOOK_Y = 140,
 };
 
 /* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
@@ -239,22 +241,42 @@ static void run_demo(bool headless)
     shot(); /* 11 counter */
     tap(BACK_X, BACK_Y);
 
+    tap(TILE1_X, TILE_ROW3_Y); /* Store again: the reader */
+    tap(240, STORE_SECOND_ITEM_Y);
+    shot(); /* 12 reader details */
+    tap(240, STORE_READER_INSTALL_Y);
+    shot(); /* 13 reader rights */
+    tap(240, STORE_READER_CONFIRM_Y);
+    mc_tasks_sleep_ms(300);
+    pump(400);
+    tap(BACK_X, BACK_Y);
+    tap(TILE1_X, TILE_ROW4_Y); /* Leser */
+    pump(400);
+    shot(); /* 14 books */
+    tap(240, READER_FIRST_BOOK_Y);
+    pump(400);
+    shot(); /* 15 first page */
+    tap(400, 400); /* right side: next page */
+    pump(400);
+    shot(); /* 16 second page */
+    tap(BACK_X, BACK_Y);
+
     tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
     tap(420, SET_LIGHT_Y);     /* light on */
     tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 12 settings with frontlight */
+    shot(); /* 17 settings with frontlight */
     tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 13 home with notifications and frontlight */
+    shot(); /* 18 home with notifications and frontlight */
 
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
     pump(400);
-    shot(); /* 14 standby */
+    shot(); /* 19 standby */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);

@@ -83,6 +83,10 @@ Das Werkzeug `spore` (`tools/spore`, wird im Host-Build mitgebaut) nutzt denselb
 
 Das Gerät vertraut den Schlüsseln in [main/mc_catalog_keys.h](main/mc_catalog_keys.h).
 
+## Dateien und Bücher
+
+Apps mit dem Recht `SD` lesen und schreiben in ihrem eigenen Ordner `/sd/data/<id>/` und lesen den gemeinsamen Ordner `/sd/books/` (Gate `mc_gate_fs_*`, im SDK `mc_fs_*`). Pfade außerhalb sind nicht erreichbar. Der Leser aus dem Store zeigt Textdateien aus `/sd/books/` mit dem Widget `MC_UI_PAGE` seitenweise an.
+
 ## Store
 
 Die Store-App liest den signierten Katalog `/sd/store/index.json` (+ `index.json.sig`) und zeigt die Apps seitenweise. Vor dem Installieren stehen die Rechte als Sätze da, kritische zuerst. Installieren kopiert das Paket aus `/sd/store/` nach `/sd/apps/<id>/`, prüft dabei SHA-256 und Signatur und vergleicht `app.json` im Paket mit dem Katalog (`id`, `version`, `caps`). Ein Update behält die alte Version in `.prev/`. Entfernen löscht App, Dateien unter `/sd/data/<id>/` und ihre Einstellungen (außer „Daten behalten“). Ein Katalog, der älter ist als der zuletzt geladene, wird abgelehnt. IDs, die mit `os.` beginnen, gehören dem System.

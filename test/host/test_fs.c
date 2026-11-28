@@ -25,8 +25,13 @@ void test_fs(void)
     CHECK(!mc_fs_path_valid("/sd/./x"));
     CHECK(!mc_fs_path_valid("/sd//x"));
     CHECK(!mc_fs_path_valid("/sd/x/"));
-    CHECK(!mc_fs_path_valid("/sd/a b"));
+    CHECK(mc_fs_path_valid("/sd/books/Die Verwandlung – Kafka.txt"));
     CHECK(!mc_fs_path_valid("/sd/a\\b"));
+    CHECK(!mc_fs_path_valid("/sd/a:b"));
+    CHECK(!mc_fs_path_valid("/sd/a\tb"));
+    CHECK(!mc_fs_path_valid("/sd/ a"));
+    CHECK(!mc_fs_path_valid("/sd/a."));
+    CHECK(!mc_fs_path_valid("/sd/..."));
     CHECK(!mc_fs_path_valid("/"));
     CHECK(!mc_fs_path_valid("/sd/1/2/3/4/5/6/7/8/9"));
 
@@ -81,6 +86,22 @@ void test_fs(void)
     CHECK_EQ(n, 2); /* b, w.bin */
     CHECK_EQ(mc_fs_list("/sd/none", count_cb, &n), MC_ERR_NOT_FOUND);
 
+    /* files by name, directories left out */
+    char name[MC_FS_NAME_MAX];
+    uint32_t size = 0;
+    CHECK_EQ(mc_fs_write_file("/sd/a/z.txt", "1", 1), MC_OK);
+    CHECK_EQ(mc_fs_write_file("/sd/a/Ärger.txt", "22", 2), MC_OK);
+    CHECK_EQ(mc_fs_file_at("/sd/a", 0, name, &size), MC_OK);
+    CHECK_STR(name, "w.bin");
+    CHECK_EQ(size, 4);
+    CHECK_EQ(mc_fs_file_at("/sd/a", 1, name, &size), MC_OK);
+    CHECK_STR(name, "z.txt");
+    CHECK_EQ(mc_fs_file_at("/sd/a", 2, name, &size), MC_OK);
+    CHECK_STR(name, "Ärger.txt"); /* bytewise: UTF-8 after ASCII */
+    CHECK_EQ(mc_fs_file_at("/sd/a", 3, name, &size), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_fs_remove("/sd/a/z.txt"), MC_OK);
+    CHECK_EQ(mc_fs_remove("/sd/a/Ärger.txt"), MC_OK);
+
     CHECK_EQ(mc_fs_rename("/sd/a/w.bin", "/sd/a/b/c/f.txt"), MC_ERR_INVALID_STATE);
     CHECK_EQ(mc_fs_rename("/sd/a/w.bin", "/sd/a/v.bin"), MC_OK);
     CHECK_EQ(mc_fs_rename("/sd", "/sd/x"), MC_ERR_INVALID_ARG);
@@ -89,4 +110,46 @@ void test_fs(void)
     CHECK_EQ(mc_fs_remove_tree("/sd/a"), MC_OK);
     CHECK_EQ(mc_fs_stat("/sd/a", &st), MC_ERR_NOT_FOUND);
     CHECK_EQ(mc_fs_remove_tree("/sd/a"), MC_OK); /* already gone */
+}
+
+/* Files of apps: own folder and the shared books, nothing else. */
+void test_fs_app(void)
+{
+    char buf[32], name[MC_FS_NAME_MAX];
+    size_t got = 0;
+    uint32_t size = 0;
+    CHECK_EQ(mc_fs_app_list("de.a", MC_FS_APP_DATA, 0, name, sizeof(name), &size), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_fs_app_write("de.a", "notes.txt", "hallo", 5), MC_OK);
+    CHECK_EQ(mc_fs_app_write("de.a", "b.txt", "x", 1), MC_OK);
+    CHECK_EQ(mc_fs_app_read("de.a", MC_FS_APP_DATA, "notes.txt", 1, buf, sizeof(buf), &got), MC_OK);
+    CHECK(got == 4 && memcmp(buf, "allo", 4) == 0);
+    CHECK_EQ(mc_fs_app_size("de.a", MC_FS_APP_DATA, "notes.txt", &size), MC_OK);
+    CHECK_EQ(size, 5);
+    CHECK_EQ(mc_fs_app_list("de.a", MC_FS_APP_DATA, 0, name, sizeof(name), &size), MC_OK);
+    CHECK_STR(name, "b.txt");
+    CHECK_EQ(mc_fs_app_list("de.a", MC_FS_APP_DATA, 1, name, 4, &size), MC_ERR_BUF_TOO_SMALL);
+    /* other apps' folders and paths out of the folder are unreachable */
+    CHECK_EQ(mc_fs_app_read("de.b", MC_FS_APP_DATA, "notes.txt", 0, buf, sizeof(buf), &got), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_fs_app_read("de.b", MC_FS_APP_DATA, "../de.a/notes.txt", 0, buf, sizeof(buf), &got),
+             MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_fs_app_read("de.b", MC_FS_APP_DATA, "..", 0, buf, sizeof(buf), &got), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_fs_app_write("de.a", "a/b", "x", 1), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_fs_app_read("Bad", MC_FS_APP_DATA, "x", 0, buf, sizeof(buf), &got), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_fs_app_read("de.a", 7, "x", 0, buf, sizeof(buf), &got), MC_ERR_INVALID_ARG);
+    /* books: read only */
+    CHECK_EQ(mc_fs_mkdir("/sd/books"), MC_OK);
+    CHECK_EQ(mc_fs_write_file("/sd/books/Ein Buch.txt", "Es war einmal", 13), MC_OK);
+    CHECK_EQ(mc_fs_app_list("de.a", MC_FS_APP_BOOKS, 0, name, sizeof(name), &size), MC_OK);
+    CHECK_STR(name, "Ein Buch.txt");
+    CHECK_EQ(size, 13);
+    CHECK_EQ(mc_fs_app_read("de.a", MC_FS_APP_BOOKS, "Ein Buch.txt", 7, buf, 5, &got), MC_OK);
+    CHECK(got == 5 && memcmp(buf, "einma", 5) == 0);
+    CHECK_EQ(mc_fs_app_remove("de.a", "notes.txt"), MC_OK);
+    CHECK_EQ(mc_fs_app_remove("de.a", "notes.txt"), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_fs_remove_tree("/sd/books"), MC_OK);
+    CHECK_EQ(mc_fs_remove_tree("/sd/data"), MC_OK);
+    /* without a card */
+    mc_fs_unmount("sd");
+    CHECK_EQ(mc_fs_app_write("de.a", "x", "1", 1), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(mc_fs_mount("sd", g_test_sd_root), MC_OK);
 }

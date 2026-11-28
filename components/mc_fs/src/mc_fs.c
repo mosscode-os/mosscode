@@ -30,16 +30,19 @@ struct mc_fs_writer {
     bool failed;
 };
 
+/* Everything FAT allows in a name, except control characters; bytes from
+ * 0x80 on (UTF-8) are fine. Never '/' or '\\', so a name is one segment. */
 static bool name_char_ok(char c)
 {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
-           c == '-';
+    unsigned char u = (unsigned char)c;
+    return u >= 0x20 && u != 0x7F && !strchr("/\\:*?\"<>|", c);
 }
 
 static bool name_valid(const char *s, size_t n)
 {
-    if (n == 0 || n >= MC_FS_NAME_MAX || (n == 1 && s[0] == '.') || (n == 2 && s[0] == '.' && s[1] == '.')) {
-        return false;
+    if (n == 0 || n >= MC_FS_NAME_MAX || (n == 1 && s[0] == '.') || (n == 2 && s[0] == '.' && s[1] == '.') ||
+        s[0] == ' ' || s[n - 1] == ' ' || s[n - 1] == '.') {
+        return false; /* FAT drops trailing dots and spaces: two names, one file */
     }
     for (size_t i = 0; i < n; i++) {
         if (!name_char_ok(s[i])) {
@@ -531,4 +534,56 @@ mc_err_t mc_fs_list(const char *dir, mc_fs_list_cb_t cb, void *ctx)
     }
     closedir(d);
     return MC_OK;
+}
+
+typedef struct {
+    char (*names)[MC_FS_NAME_MAX];
+    uint32_t *sizes;
+    size_t count;
+} files_t;
+
+static bool collect_file(void *ctx, const char *name, const mc_fs_stat_t *st)
+{
+    files_t *f = ctx;
+    if (!st->is_dir && f->count < MC_FS_SORTED_MAX) {
+        memcpy(f->names[f->count], name, strlen(name) + 1);
+        f->sizes[f->count++] = st->size;
+    }
+    return true;
+}
+
+mc_err_t mc_fs_file_at(const char *dir, uint32_t index, char name[MC_FS_NAME_MAX], uint32_t *size)
+{
+    if (!name) {
+        return MC_ERR_INVALID_ARG;
+    }
+    files_t f = {.names = malloc(sizeof(*f.names) * MC_FS_SORTED_MAX),
+                 .sizes = malloc(sizeof(uint32_t) * MC_FS_SORTED_MAX)};
+    if (!f.names || !f.sizes) {
+        free(f.names);
+        free(f.sizes);
+        return MC_ERR_NO_MEM;
+    }
+    mc_err_t err = mc_fs_list(dir, collect_file, &f);
+    if (err == MC_OK) {
+        /* index-th smallest name, without sorting the whole list */
+        err = MC_ERR_NOT_FOUND;
+        for (size_t i = 0; i < f.count; i++) {
+            uint32_t smaller = 0;
+            for (size_t j = 0; j < f.count; j++) {
+                smaller += strcmp(f.names[j], f.names[i]) < 0;
+            }
+            if (smaller == index) {
+                memcpy(name, f.names[i], strlen(f.names[i]) + 1);
+                if (size) {
+                    *size = f.sizes[i];
+                }
+                err = MC_OK;
+                break;
+            }
+        }
+    }
+    free(f.names);
+    free(f.sizes);
+    return err;
 }

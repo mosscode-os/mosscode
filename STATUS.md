@@ -1,7 +1,9 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.14.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.3.
+- Version 0.15.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.4.
+- Dateien für Apps (Gate `fs_read/size/list/write/remove`, Recht `SD`, auch als WASM-Importe): eigener Ordner `/sd/data/<id>/`, gemeinsamer Bücherordner `/sd/books/` nur lesend (`mc_fs_app_*`). Dateinamen dürfen jetzt Leerzeichen und UTF-8 enthalten (nicht `/ \ : * ? " < > |`).
+- Widget `MC_UI_PAGE`: Text füllt den Rest der Seite, zeigt nur ganze Zeilen und meldet die sichtbaren Bytes (gleicher Zeilenumbruch wie LVGL); Tipp liefert die x-Position. Leser (`org.mosscode.reader`, SDK-Beispiel) im Demo-Katalog, mit Beispielbuch `test/books/Vom Moos.txt`.
 - Energie: Dienst `mc_power` (L3): Ruhezustand nach Untätigkeit (Standard 2 min, 1/2/5/15 min oder nie, gespeichert) oder auf Wunsch; Ruhebildschirm der Shell (Uhrzeit, Datum, Akku), Frontlicht aus, Aufwecken per Touch oder Taste, der Weck-Tipp wird verschluckt. Akku in der Statusleiste. Gerät: Light Sleep mit GPIO-Wecken (Touch-INT, Tasten), Akkuspannung vom M5PM1 – ungetestet. Simulator: Taste `s`, Klick weckt. Gate `power_info` (frei), `power_set_idle`/`power_sleep` (SYSTEM); Einstellungen-Abschnitt „Energie“.
 - Store: Store-App (`apps/app_store`, Capability `INSTALL`) mit Katalog, Details, Rechte-Dialog (kritische Rechte zuerst), „Meine Apps“, Installieren, Aktualisieren (alte Version in `.prev/`), Entfernen (mit Daten und Einstellungen, `mc_settings_erase_owner`). Katalog `/sd/store/index.json` signiert, älterer Katalog abgelehnt, Paket gegen Hash, Signatur und `app.json` geprüft. IDs `os.*` sind für das System reserviert. Gate: `store_load/entry/installed/install/remove`.
 - Der Zähler ist nicht mehr eingebettet, sondern die erste Store-App (`org.mosscode.counter`). Host-Build erzeugt einen Demo-Katalog in `build-host/demo-sd/`; die Simulator-Demo installiert daraus.
@@ -35,7 +37,9 @@
 
 ## Offene Aufgaben
 - Store: Download von Katalog und Paketen (braucht WLAN/NET, Welle 2), Suche, Kategorien, Rollback auf `.prev` anbieten.
-- Gate-Importe für WASM: Dateien unter `/sd/data/<id>/` (`fs_read/write`, SD), Frontlicht, Systeminfo, Voll-Refresh.
+- Gate-Importe für WASM: Frontlicht, Systeminfo, Voll-Refresh, Energie, Store.
+- Leser: EPUB, Schriftgröße, Seitenzahlen; Bücherliste blättern (zeigt bis zu 10).
+- Speicherquote für den Datenordner einer App.
 - Flash-Volume (LittleFS auf `storage`) in `mc_fs`; braucht die Komponente `joltwallet/littlefs` (neue Abhängigkeit).
 - SD-Karte im laufenden Betrieb wechseln (TF_DET), bisher nur beim Boot.
 - Frontlicht, Systeminfo und Voll-Refresh auch als WASM-Importe.

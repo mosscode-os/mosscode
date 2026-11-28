@@ -145,6 +145,20 @@ static mc_err_t ui_main(mc_app_t *app)
     UI_CHECK(mc_gate_ui_set_text(app, item, "z") == MC_ERR_NOT_FOUND); /* went with the list */
     UI_CHECK(mc_gate_ui_remove(app, 999) == MC_ERR_NOT_FOUND);
     UI_CHECK(mc_gate_ui_next_event(app, &ev, 10) == MC_ERR_TIMEOUT);
+
+    /* page: shows as much as fits and says how much */
+    static char long_text[4000];
+    for (size_t i = 0; i + 6 < sizeof(long_text); i += 6) {
+        memcpy(long_text + i, "Moose ", 6);
+    }
+    mc_ui_id_t page;
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_PAGE, "kurz", &page) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, page, &v) == MC_OK && v == 4);
+    UI_CHECK(mc_gate_ui_set_text(app, page, long_text) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, page, &v) == MC_OK && v > 100 && v < (int32_t)strlen(long_text));
+    UI_CHECK(v % 6 == 0); /* lines end after whole words */
+    UI_CHECK(mc_gate_ui_set_text(app, page, "") == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, page, &v) == MC_OK && v == 0);
     atomic_store(&s_ui_result, 1);
 
     for (;;) {

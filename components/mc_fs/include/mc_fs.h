@@ -1,8 +1,10 @@
 /*
  * File system service (L3), owner of the SD card (and later the flash
  * storage). OS paths start with a volume: "/sd/apps/de.example.app/app.spore".
- * Every path segment consists of [A-Za-z0-9._-] and is neither "." nor "..",
- * so a path cannot leave its volume. The device mounts the card as FAT
+ * A path segment may hold any printable character (UTF-8 too) except
+ * / \ : * ? " < > |, is neither "." nor "..", and does not start with a
+ * space or end with a space or dot. So a path cannot leave its volume.
+ * The device mounts the card as FAT
  * (long names); the host maps a volume to a directory.
  */
 #pragma once
@@ -72,6 +74,30 @@ typedef bool (*mc_fs_list_cb_t)(void *ctx, const char *name, const mc_fs_stat_t 
 
 /** Lists a directory in unspecified order. Entries with invalid names are skipped. */
 mc_err_t mc_fs_list(const char *dir, mc_fs_list_cb_t cb, void *ctx);
+
+#define MC_FS_SORTED_MAX 128 /* files mc_fs_file_at() considers */
+
+/**
+ * File number @p index (0-based) of a directory, sorted by name (bytewise),
+ * directories left out. MC_ERR_NOT_FOUND past the end.
+ */
+mc_err_t mc_fs_file_at(const char *dir, uint32_t index, char name[MC_FS_NAME_MAX], uint32_t *size);
+
+/* ---- files of apps -------------------------------------------------------
+ * MC_FS_APP_DATA: the app's own folder /sd/data/<id> (read, write, remove);
+ * MC_FS_APP_BOOKS: the shared /sd/books (read only). @p name is a plain file
+ * name. MC_ERR_NOT_SUPPORTED without a card. (Same values as mc_fs_area_t of
+ * the gate.)
+ */
+#define MC_FS_APP_DATA 0
+#define MC_FS_APP_BOOKS 1
+
+mc_err_t mc_fs_app_read(const char *app_id, int area, const char *name, uint32_t offset, void *buf, size_t size,
+                        size_t *got);
+mc_err_t mc_fs_app_size(const char *app_id, int area, const char *name, uint32_t *size);
+mc_err_t mc_fs_app_list(const char *app_id, int area, uint32_t index, char *name, size_t name_size, uint32_t *size);
+mc_err_t mc_fs_app_write(const char *app_id, const char *name, const void *data, size_t len);
+mc_err_t mc_fs_app_remove(const char *app_id, const char *name);
 
 #ifdef __cplusplus
 }

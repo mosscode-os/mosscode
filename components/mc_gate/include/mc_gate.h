@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 3 /* 0.2: developer mode, app store; 0.3: power */
+#define MC_GATE_ABI_MINOR 4 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -30,6 +30,7 @@ extern "C" {
 #define MC_ICON_DIRECTORY "\xEF\x81\xBB"
 #define MC_ICON_REFRESH   "\xEF\x80\xA1"
 #define MC_ICON_DOWNLOAD  "\xEF\x80\x99"
+#define MC_ICON_FILE      "\xEF\x85\x9B"
 
 typedef struct {
     const char *id;       /**< reverse DNS, e.g. "de.example.weather" */
@@ -76,6 +77,30 @@ typedef struct {
 
 /* System information. Needs SYSTEM. */
 mc_err_t mc_gate_sysinfo(mc_app_t *app, mc_sysinfo_t *out);
+
+/* ---- Files ----------------------------------------------------------------
+ * Need SD. Every app has its own folder on the card (MC_FS_AREA_DATA, read
+ * and write; removed with the app) and may read the shared book folder
+ * /books (MC_FS_AREA_BOOKS). Names are plain file names (no '/'), up to 63
+ * bytes; MC_ERR_NOT_SUPPORTED without a card.
+ */
+typedef enum {
+    MC_FS_AREA_DATA = 0,
+    MC_FS_AREA_BOOKS = 1,
+} mc_fs_area_t;
+
+#define MC_FS_FILE_NAME_MAX 64 /* incl. NUL */
+
+/* Reads up to @p size bytes at @p offset; @p got receives how many. */
+mc_err_t mc_gate_fs_read(mc_app_t *app, mc_fs_area_t area, const char *name, uint32_t offset, void *buf,
+                         size_t size, size_t *got);
+mc_err_t mc_gate_fs_size(mc_app_t *app, mc_fs_area_t area, const char *name, uint32_t *size);
+/* File number @p index, sorted by name. MC_ERR_NOT_FOUND past the end. */
+mc_err_t mc_gate_fs_list(mc_app_t *app, mc_fs_area_t area, uint32_t index, char *name, size_t name_size,
+                         uint32_t *size);
+/* Replaces a file in the app's own folder (all or nothing). */
+mc_err_t mc_gate_fs_write(mc_app_t *app, const char *name, const void *data, size_t len);
+mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name);
 
 /* Power: battery and standby. Reading needs no capability. */
 typedef struct {
@@ -172,6 +197,9 @@ typedef enum {
     MC_UI_BIG,        /* very large text, e.g. a clock */
     MC_UI_INPUT,      /* one-line text input with the OS keyboard; text = placeholder,
                          sends MC_UI_EV_CHANGE (value = length) when the user confirms */
+    MC_UI_PAGE,       /* text that fills the rest of the page, for reading: shows as much of
+                         its text as fits, ui_get_value = bytes shown; a tap sends
+                         MC_UI_EV_CLICK with value = x position in percent (0..100) */
 } mc_ui_kind_t;
 
 #define MC_UI_INPUT_MAX_CHARS 80 /* characters in an input */

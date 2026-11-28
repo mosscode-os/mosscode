@@ -25,6 +25,7 @@ int main(void)
     RUN(test_wasm);
 #endif
     RUN(test_fs);
+    RUN(test_fs_app);
     RUN(test_pkg);
     RUN(test_store);
     RUN(test_fs_cleanup);

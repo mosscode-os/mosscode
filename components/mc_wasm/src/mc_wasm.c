@@ -198,6 +198,40 @@ static int32_t n_time_local(wasm_exec_env_t env, uint32_t out_off)
     return err;
 }
 
+/* Files (SD). Read and list return the byte count or file size (>= 0) or an
+ * error (< 0); files larger than 2 GiB are not supported. */
+static int32_t n_fs_read(wasm_exec_env_t env, int32_t area, const char *name, uint32_t offset, void *buf,
+                         uint32_t size)
+{
+    size_t got = 0;
+    mc_err_t err = mc_gate_fs_read(app_of(env), (mc_fs_area_t)area, name, offset, buf, size, &got);
+    return err == MC_OK ? (int32_t)got : err;
+}
+
+static int32_t n_fs_size(wasm_exec_env_t env, int32_t area, const char *name)
+{
+    uint32_t size = 0;
+    mc_err_t err = mc_gate_fs_size(app_of(env), (mc_fs_area_t)area, name, &size);
+    return err != MC_OK ? err : size > INT32_MAX ? MC_ERR_NOT_SUPPORTED : (int32_t)size;
+}
+
+static int32_t n_fs_list(wasm_exec_env_t env, int32_t area, uint32_t index, char *name, uint32_t name_size)
+{
+    uint32_t size = 0;
+    mc_err_t err = mc_gate_fs_list(app_of(env), (mc_fs_area_t)area, index, name, name_size, &size);
+    return err != MC_OK ? err : size > INT32_MAX ? MC_ERR_NOT_SUPPORTED : (int32_t)size;
+}
+
+static int32_t n_fs_write(wasm_exec_env_t env, const char *name, const void *data, uint32_t len)
+{
+    return mc_gate_fs_write(app_of(env), name, data, len);
+}
+
+static int32_t n_fs_remove(wasm_exec_env_t env, const char *name)
+{
+    return mc_gate_fs_remove(app_of(env), name);
+}
+
 /* Signatures: i = i32, I = i64, $ = string (checked), * ~ = buffer + length (checked). */
 static NativeSymbol s_natives[] = {
     {"mc_log", (void *)n_log, "($)", NULL},
@@ -213,6 +247,11 @@ static NativeSymbol s_natives[] = {
     {"mc_kv_set", (void *)n_kv_set, "($*~)i", NULL},
     {"mc_time_now_ms", (void *)n_time_now_ms, "()I", NULL},
     {"mc_time_local", (void *)n_time_local, "(i)i", NULL},
+    {"mc_fs_read", (void *)n_fs_read, "(i$i*~)i", NULL},
+    {"mc_fs_size", (void *)n_fs_size, "(i$)i", NULL},
+    {"mc_fs_list", (void *)n_fs_list, "(ii*~)i", NULL},
+    {"mc_fs_write", (void *)n_fs_write, "($*~)i", NULL},
+    {"mc_fs_remove", (void *)n_fs_remove, "($)i", NULL},
 };
 
 /* ---- runtime and apps ---------------------------------------------------- */

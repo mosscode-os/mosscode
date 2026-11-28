@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "lvgl.h"
+#include "src/misc/lv_text_private.h" /* lv_text_get_next_line: the label's own line breaking */
 #include "mc_fonts.h"
 #include "mc_display.h"
 #include "mc_log.h"
@@ -20,6 +21,7 @@ typedef struct {
     lv_obj_t *input; /* switch or bar inside, else NULL */
     mc_ui_kind_t kind;
     mc_ui_id_t parent;
+    int32_t shown;   /* MC_UI_PAGE: bytes of its text that fit */
 } widget_t;
 
 struct mc_shell_appui {
@@ -73,6 +75,17 @@ static void widget_event(lv_event_t *ev)
             mc_shell_push_event(e, MC_UI_EV_CHANGE, id, lv_obj_has_state(w->input, LV_STATE_CHECKED));
         } else if (lv_event_get_code(ev) == LV_EVENT_RELEASED && w->kind == MC_UI_SLIDER) {
             mc_shell_push_event(e, MC_UI_EV_CHANGE, id, lv_slider_get_value(w->input));
+        } else if (lv_event_get_code(ev) == LV_EVENT_CLICKED && w->kind == MC_UI_PAGE) {
+            lv_point_t pt = {0};
+            lv_indev_t *indev = lv_indev_active();
+            if (indev) {
+                lv_indev_get_point(indev, &pt);
+            }
+            lv_area_t a;
+            lv_obj_get_coords(w->obj, &a);
+            int32_t width = lv_area_get_width(&a);
+            int32_t pct = width > 0 ? (pt.x - a.x1) * 100 / width : 50;
+            mc_shell_push_event(e, MC_UI_EV_CLICK, id, pct < 0 ? 0 : pct > 100 ? 100 : pct);
         } else if (lv_event_get_code(ev) == LV_EVENT_CLICKED) {
             mc_shell_push_event(e, MC_UI_EV_CLICK, id, 0);
         }
@@ -115,6 +128,46 @@ static lv_obj_t *wrapped_label(lv_obj_t *parent, const char *text)
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
     lv_label_set_text(l, text ? text : "");
     return l;
+}
+
+/*
+ * MC_UI_PAGE: shows the start of @p text that fits into the label and
+ * returns its length in bytes. Breaks lines exactly like the label does.
+ * Caller holds the UI lock.
+ */
+static int32_t page_set_text(lv_obj_t *label, const char *text)
+{
+    lv_obj_update_layout(lv_obj_get_parent(label));
+    lv_area_t c;
+    lv_obj_get_content_coords(label, &c);
+    int32_t h = lv_area_get_height(&c);
+    const lv_font_t *font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
+    lv_text_attributes_t attr = {0};
+    attr.letter_space = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
+    attr.line_space = lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
+    attr.max_width = lv_area_get_width(&c);
+    attr.text_flags = LV_TEXT_FLAG_NONE;
+    int32_t lh = lv_font_get_line_height(font);
+    uint32_t len = (uint32_t)strlen(text);
+    uint32_t pos = 0;
+    for (int32_t y = 0; pos < len && y + lh <= h && attr.max_width > 0; y += lh + attr.line_space) {
+        uint32_t n = lv_text_get_next_line(text + pos, len - pos, font, NULL, &attr);
+        if (n == 0) {
+            break;
+        }
+        pos += n;
+    }
+    /* Show only the lines that fit (no half line at the bottom). */
+    char *shown = lv_malloc(pos + 1);
+    if (!shown) {
+        lv_label_set_text(label, "");
+        return 0;
+    }
+    memcpy(shown, text, pos);
+    shown[pos] = '\0';
+    lv_label_set_text(label, shown);
+    lv_free(shown);
+    return (int32_t)pos;
 }
 
 /* Creates the LVGL objects of a widget; caller holds the UI lock. */
@@ -196,6 +249,15 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         lv_obj_set_style_text_font(w->obj, &mc_font_mono_48, 0);
         lv_obj_set_style_text_align(w->obj, LV_TEXT_ALIGN_CENTER, 0);
         break;
+    case MC_UI_PAGE:
+        w->obj = wrapped_label(parent, "");
+        /* wraps like a text; page_set_text() keeps the text short enough */
+        lv_obj_set_flex_grow(w->obj, 1); /* the rest of the page */
+        lv_obj_set_clickable(w->obj, true);
+        lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_CLICKED, e);
+        w->kind = kind;
+        w->shown = page_set_text(w->obj, t);
+        return MC_OK;
     default:
         return MC_ERR_INVALID_ARG;
     }
@@ -212,7 +274,7 @@ static mc_err_t ui_add(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind,
     if (!mc_display_ready() || !mc_shell_app_area()) {
         return MC_ERR_NOT_SUPPORTED;
     }
-    if (kind < MC_UI_TEXT || kind > MC_UI_INPUT) {
+    if (kind < MC_UI_TEXT || kind > MC_UI_PAGE) {
         return MC_ERR_INVALID_ARG;
     }
 
@@ -284,6 +346,9 @@ static mc_err_t ui_set_text(const char *app_id, mc_ui_id_t id, const char *text)
         case MC_UI_INPUT:
             lv_textarea_set_text(w->obj, text);
             break;
+        case MC_UI_PAGE:
+            w->shown = page_set_text(w->obj, text);
+            break;
         default:
             err = MC_ERR_INVALID_ARG;
         }
@@ -333,6 +398,8 @@ static mc_err_t ui_get_value(const char *app_id, mc_ui_id_t id, int32_t *out)
         *out = lv_bar_get_value(w->input);
     } else if (w->kind == MC_UI_SLIDER) {
         *out = lv_slider_get_value(w->input);
+    } else if (w->kind == MC_UI_PAGE) {
+        *out = w->shown;
     } else {
         err = MC_ERR_INVALID_ARG;
     }
@@ -360,6 +427,7 @@ static mc_err_t ui_get_text(const char *app_id, mc_ui_id_t id, char *buf, size_t
         case MC_UI_TEXT:
         case MC_UI_HEADING:
         case MC_UI_BIG:
+        case MC_UI_PAGE:
             text = lv_label_get_text(w->obj);
             break;
         case MC_UI_BUTTON:

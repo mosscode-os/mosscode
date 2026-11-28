@@ -12,6 +12,7 @@
 #include "mc_crash.h"
 #include "mc_display.h"
 #include "mc_frontlight.h"
+#include "mc_fs.h"
 #include "mc_gate_os.h"
 #include "mc_log.h"
 #include "mc_notify.h"
@@ -65,6 +66,24 @@ static mc_err_t sysinfo(mc_sysinfo_t *out)
     out->apps_running = (uint32_t)mc_shell_running_count();
     out->notifications = (uint32_t)mc_notify_count();
     return MC_OK;
+}
+
+/* Files of apps (mc_fs knows the folders; the gate's area values match). */
+static mc_err_t fs_read(const char *app_id, mc_fs_area_t area, const char *name, uint32_t offset, void *buf,
+                        size_t size, size_t *got)
+{
+    return mc_fs_app_read(app_id, (int)area, name, offset, buf, size, got);
+}
+
+static mc_err_t fs_size(const char *app_id, mc_fs_area_t area, const char *name, uint32_t *size)
+{
+    return mc_fs_app_size(app_id, (int)area, name, size);
+}
+
+static mc_err_t fs_list(const char *app_id, mc_fs_area_t area, uint32_t index, char *name, size_t name_size,
+                        uint32_t *size)
+{
+    return mc_fs_app_list(app_id, (int)area, index, name, name_size, size);
 }
 
 static mc_err_t power_info(mc_power_info_t *out)
@@ -165,6 +184,11 @@ void mc_boot(const mc_board_t *board)
         .power_info = power_info,
         .power_set_idle = mc_power_set_idle_timeout_s,
         .power_sleep = mc_power_sleep_now,
+        .fs_read = fs_read,
+        .fs_size = fs_size,
+        .fs_list = fs_list,
+        .fs_write = mc_fs_app_write,
+        .fs_remove = mc_fs_app_remove,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {

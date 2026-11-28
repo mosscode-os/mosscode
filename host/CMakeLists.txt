@@ -108,9 +108,10 @@ if(MC_BUILD_SIM)
   set(MC_DEMO_KEY ${CMAKE_BINARY_DIR}/demo-catalog.key)
   add_custom_command(OUTPUT ${MC_DEMO_SD}/store/index.json
     COMMAND ${CMAKE_COMMAND} -DSPORE=$<TARGET_FILE:spore> -DKEY=${MC_DEMO_KEY} -DSD=${MC_DEMO_SD}
-            -DAPPS=${MC_ROOT}/test/store -P ${MC_ROOT}/host/demo_store.cmake
+            -DAPPS=${MC_ROOT}/test/store -DBOOKS=${MC_ROOT}/test/books -P ${MC_ROOT}/host/demo_store.cmake
     DEPENDS spore ${MC_ROOT}/host/demo_store.cmake ${MC_ROOT}/test/store/counter/app.json
-            ${MC_ROOT}/test/store/counter/app.wasm)
+            ${MC_ROOT}/test/store/counter/app.wasm ${MC_ROOT}/test/store/reader/app.json
+            ${MC_ROOT}/test/store/reader/app.wasm "${MC_ROOT}/test/books/Vom Moos.txt")
   add_custom_target(demo_store ALL DEPENDS ${MC_DEMO_SD}/store/index.json)
   add_test(NAME sim_demo COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:mc_sim> -DSD=${MC_DEMO_SD}
            -DKEY=${MC_DEMO_KEY}.pub -P ${MC_ROOT}/host/run_demo.cmake)

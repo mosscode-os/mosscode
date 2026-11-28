@@ -33,6 +33,13 @@ typedef struct {
     mc_err_t (*power_info)(mc_power_info_t *out);
     mc_err_t (*power_set_idle)(uint32_t seconds);
     mc_err_t (*power_sleep)(void);
+    mc_err_t (*fs_read)(const char *app_id, mc_fs_area_t area, const char *name, uint32_t offset, void *buf,
+                        size_t size, size_t *got);
+    mc_err_t (*fs_size)(const char *app_id, mc_fs_area_t area, const char *name, uint32_t *size);
+    mc_err_t (*fs_list)(const char *app_id, mc_fs_area_t area, uint32_t index, char *name, size_t name_size,
+                        uint32_t *size);
+    mc_err_t (*fs_write)(const char *app_id, const char *name, const void *data, size_t len);
+    mc_err_t (*fs_remove)(const char *app_id, const char *name);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -77,6 +84,11 @@ typedef enum {
     MC_OP_POWER_INFO,
     MC_OP_POWER_SET_IDLE,
     MC_OP_POWER_SLEEP,
+    MC_OP_FS_READ,
+    MC_OP_FS_SIZE,
+    MC_OP_FS_LIST,
+    MC_OP_FS_WRITE,
+    MC_OP_FS_REMOVE,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 
