@@ -2,7 +2,7 @@
 if(ESP_PLATFORM)
   idf_component_register(SRCS "src/mc_base.c" "src/mc_json.c" "src/mc_lock_esp.c"
                          INCLUDE_DIRS "include"
-                         REQUIRES freertos log)
+                         REQUIRES freertos log esp_hw_support)
 else()
   find_package(Threads REQUIRED)
   add_library(mc_base STATIC src/mc_base.c src/mc_json.c src/mc_lock_host.c)

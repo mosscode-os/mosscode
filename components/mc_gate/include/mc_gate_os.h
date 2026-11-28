@@ -45,6 +45,13 @@ typedef struct {
     mc_err_t (*timer_start)(uint32_t seconds);
     mc_err_t (*timer_stop)(void);
     mc_err_t (*timer_left)(uint32_t *seconds);
+    mc_err_t (*mesh_info)(mc_gate_mesh_info_t *out);
+    mc_err_t (*mesh_contact)(uint32_t index, mc_gate_mesh_contact_t *out);
+    mc_err_t (*mesh_message)(uint32_t index, mc_gate_mesh_message_t *out);
+    mc_err_t (*mesh_send)(const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *text);
+    mc_err_t (*mesh_send_public)(const char *text);
+    mc_err_t (*mesh_advert)(void);
+    mc_err_t (*mesh_set_name)(const char *name);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -99,6 +106,13 @@ typedef enum {
     MC_OP_TIMER_START,
     MC_OP_TIMER_STOP,
     MC_OP_TIMER_LEFT,
+    MC_OP_MESH_INFO,
+    MC_OP_MESH_CONTACT,
+    MC_OP_MESH_MESSAGE,
+    MC_OP_MESH_SEND,
+    MC_OP_MESH_SEND_PUBLIC,
+    MC_OP_MESH_ADVERT,
+    MC_OP_MESH_SET_NAME,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

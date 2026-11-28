@@ -44,6 +44,20 @@ int64_t mc_clock_uptime_ms(void)
     return monotonic_ms() - s_boot_ms;
 }
 
+mc_err_t mc_clock_epoch(uint32_t *out)
+{
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    time_t now = time(NULL);
+    struct tm tm;
+    if (!gmtime_r(&now, &tm) || tm.tm_year + 1900 < MC_CLOCK_MIN_YEAR) {
+        return MC_ERR_NOT_FOUND;
+    }
+    *out = (uint32_t)now;
+    return MC_OK;
+}
+
 mc_err_t mc_clock_now(mc_datetime_t *out)
 {
     if (!out) {

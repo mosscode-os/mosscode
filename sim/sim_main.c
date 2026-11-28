@@ -38,6 +38,7 @@
 #include "mc_shell.h"
 #include "mc_tasks.h"
 #include "sdl_panel.h"
+#include "sim_radio.h"
 
 static sim_panel_t s_panel;
 
@@ -167,6 +168,7 @@ enum {
     STORE_FIRST_ITEM_Y = 190, STORE_INSTALL_Y = 321, STORE_CONFIRM_Y = 211, STORE_DETAIL_BACK_Y = 560,
     STORE_SECOND_ITEM_Y = 250, STORE_READER_INSTALL_Y = 373, STORE_READER_CONFIRM_Y = 237, TILE_ROW4_Y = 602, /* Leser */
     READER_FIRST_BOOK_Y = 140,
+    MSG_ADVERT_Y = 160, MSG_FIRST_CONTACT_Y = 270, MSG_INPUT_Y = 170,
 };
 
 /* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
@@ -242,7 +244,7 @@ static void run_demo(bool headless)
     shot(); /* 10 installed */
     tap(BACK_X, BACK_Y);
 
-    tap(TILE2_X, TILE_ROW3_Y); /* Zähler, a WebAssembly app from the card */
+    tap(TILE1_X, TILE_ROW4_Y); /* Zähler, a WebAssembly app from the card */
     for (int i = 0; i < 12; i++) {
         tap(240, COUNTER_PLUS_Y);
     }
@@ -258,7 +260,7 @@ static void run_demo(bool headless)
     mc_tasks_sleep_ms(300);
     pump(400);
     tap(BACK_X, BACK_Y);
-    tap(TILE1_X, TILE_ROW4_Y); /* Leser */
+    tap(TILE2_X, TILE_ROW4_Y); /* Leser */
     pump(400);
     shot(); /* 14 books */
     tap(240, READER_FIRST_BOOK_Y);
@@ -269,22 +271,34 @@ static void run_demo(bool headless)
     shot(); /* 16 second page */
     tap(BACK_X, BACK_Y);
 
+    tap(TILE2_X, TILE_ROW3_Y); /* Nachrichten (MeshCore) */
+    tap(240, MSG_ADVERT_Y);    /* Bekannt machen */
+    pump(7000);                /* the echo partner answers with its advert */
+    shot(); /* 17 messages: contacts */
+    tap(240, MSG_FIRST_CONTACT_Y);
+    pump(400);
+    tap(240, MSG_INPUT_Y);
+    type("hallo moos\n");
+    pump(6000);                /* sent, confirmed, echo back */
+    shot(); /* 18 chat */
+    tap(BACK_X, BACK_Y);
+
     tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
     tap(420, SET_LIGHT_Y);     /* light on */
     tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 17 settings with frontlight */
+    shot(); /* 19 settings with frontlight */
     tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 18 home with notifications and frontlight */
+    shot(); /* 20 home with notifications and frontlight */
 
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
     pump(400);
-    shot(); /* 19 standby */
+    shot(); /* 21 standby */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
@@ -296,7 +310,7 @@ static void run_demo(bool headless)
         SDL_Delay(10);
     }
     pump(600);
-    shot(); /* 20 timer rings */
+    shot(); /* 22 timer rings */
     tap(240, 400); /* tap: stop */
     pump(400);
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");
@@ -451,10 +465,13 @@ int main(int argc, char **argv)
     s_wake_cond = SDL_CreateCond();
     const mc_power_backend_t power = {.sleep = sim_sleep, .battery_mv = sim_battery_mv, .charging = sim_charging};
     const mc_alarm_backend_t buzzer = {.ring = sim_ring};
+    static mc_radio_backend_t radio;
+    bool have_radio = sim_radio_backend(&radio);
     const mc_board_t board = {.panel = &panel,
                               .frontlight = &light,
                               .power = &power,
                               .alarm = &buzzer,
+                              .radio = have_radio ? &radio : NULL,
                               .catalog_keys = key,
                               .catalog_key_count = key_count};
     mc_boot(&board);

@@ -39,6 +39,7 @@ int main(void)
 
     RUN(test_display_async); /* changes how the display refreshes */
     RUN(test_alarm);
+    RUN(test_mesh);
     RUN(test_power);         /* last: starts the power task */
 
     if (mc_test_failures) {

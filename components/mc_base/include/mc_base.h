@@ -44,6 +44,9 @@ typedef struct {
 /** Name of an error code, e.g. "MC_ERR_DENIED". */
 const char *mc_err_name(mc_err_t err);
 
+/** Fills @p buf with random bytes from the hardware (device) or the OS (host). */
+void mc_random(void *buf, size_t len);
+
 /** 32-bit FNV-1a hash of a NUL-terminated string. */
 uint32_t mc_hash_fnv1a(const char *s);
 

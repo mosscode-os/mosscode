@@ -1,5 +1,12 @@
 #include "mc_base.h"
 
+#ifdef ESP_PLATFORM
+#include "esp_random.h"
+#else
+#include <stdlib.h>
+#include <sys/random.h>
+#endif
+
 const char *mc_err_name(mc_err_t err)
 {
     switch (err) {
@@ -46,4 +53,21 @@ bool mc_app_id_valid(const char *id)
         prev = c;
     }
     return prev != '.';
+}
+
+void mc_random(void *buf, size_t len)
+{
+#ifdef ESP_PLATFORM
+    esp_fill_random(buf, len); /* true random while the radio (or bootloader RNG) runs */
+#else
+    uint8_t *p = buf;
+    while (len) {
+        ssize_t n = getrandom(p, len, 0);
+        if (n <= 0) {
+            abort(); /* no randomness: never continue with predictable keys */
+        }
+        p += n;
+        len -= (size_t)n;
+    }
+#endif
 }

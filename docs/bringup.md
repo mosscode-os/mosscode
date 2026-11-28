@@ -61,6 +61,16 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 - [ ] Antippen beendet das Klingeln; ohne Antippen hört es nach 60 s auf.
 - [ ] Lautstärke und Ton prüfen (2,7 kHz, 50 % Tastgrad); ggf. Frequenz anpassen.
 
+## 10. LoRa und MeshCore (`mc_drv_sx1262`, `mc_radio`, `mc_mesh`)
+
+- [ ] Log `sx1262: 869.618 MHz, BW 62.5 kHz, SF8 …` mit der TCXO-Spannung. Steht dort „trying without“, hat der Chip keinen TCXO an DIO3 (oder eine andere Spannung, 1,8 V probieren). `begin: -2` (Chip nicht gefunden): LORA_EN (PM1-GPIO2), Reset (IOE PYG10), NSS 41, BUSY 21 prüfen.
+- [ ] Nachrichten → „Bekannt machen“: ein MeshCore-Gerät in der Nähe (Companion-App) sieht den Knoten „Mosscode-XXXX“.
+- [ ] Advert des anderen Geräts kommt an, Kontakt erscheint mit Hops.
+- [ ] Direktnachricht hin und zurück, Status „zugestellt“; öffentlicher Kanal in beide Richtungen.
+- [ ] Reichweite: kommt kaum etwas an, Antennenschalter (IOE PYG2) auf low stellen und DIO2 als RF-Schalter prüfen.
+- [ ] Neustart: Name, Schlüssel und Kontakte bleiben.
+- [ ] Stromaufnahme im Empfang messen (Entscheidung, ob MeshCore im Ruhezustand weiterläuft).
+
 ## Aus der Doku erschlossen, unbedingt prüfen
 
 | Was | Annahme | Quelle |
@@ -73,3 +83,6 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 | Wecken aus Light Sleep | FT6336-INT (GPIO 4) und Tasten (GPIO 2, 3) sind low-aktiv, Pull-ups intern; der Touch-Controller meldet im Ruhezustand eine Berührung per INT | Schaltplan, FT6336-Datenblatt (Modus „Monitor“) |
 | Ladezustand | nicht auslesbar (Lader IP2315 nicht angebunden), Anzeige ohne „lädt“ | M5Stack-Doku |
 | Summer | passiver Piezo an GPIO 42, per PWM (LEDC) | Pinout |
+| SX1262 TCXO | 1,6 V an DIO3 wie bei MeshCore, sonst ohne TCXO | MeshCore-Standard, Schaltplan prüfen |
+| SX1262 Antennenpfad | DIO2 schaltet TX/RX, IOE PYG2 (LORA_ANT_SW) high | Annahme, Schaltplan prüfen |
+| SX1262 Strom | PM1-GPIO2 (LORA_EN) high schaltet das Modul ein | PinMap |

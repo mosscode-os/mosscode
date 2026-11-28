@@ -8,13 +8,13 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
-| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings`, `apps/app_store` | Uhr, Beispiel-App, Notizen, Einstellungen, Store (C, nutzen nur `mc_gate.h`); WebAssembly-Apps kommen von der SD-Karte |
+| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_messages`, `apps/app_notes`, `apps/app_settings`, `apps/app_store` | Uhr, Beispiel-App, Nachrichten (MeshCore), Notizen, Einstellungen, Store (C, nutzen nur `mc_gate.h`); WebAssembly-Apps kommen von der SD-Karte |
 | L5 Shell, WASM, Pakete | `mc_shell`, `mc_wasm`, `mc_pkg` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab; `mc_pkg` findet, prüft und meldet signierte Apps von der SD-Karte an |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
-| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_power`, `mc_alarm`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Ruhezustand und Akku, Wecker und Timer, Absturzbuch und abgesicherter Modus |
-| L2 Treiber | `mc_drv_ssd1677`, `mc_drv_ft6336`, `mc_drv_rx8130`, `mc_drv_ioe`, `mc_drv_pm1` | E-Paper (OTP-Waveforms), Touch, RTC, IO-Expander, Power-IC; nur Gerät, ungetestet |
+| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_power`, `mc_alarm`, `mc_radio`, `mc_mesh`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Ruhezustand und Akku, Wecker und Timer, LoRa-Funk (Einstellungen, Sendezeit) und MeshCore-Knoten (Identität, Kontakte, Nachrichten), Absturzbuch und abgesicherter Modus |
+| L2 Treiber | `mc_drv_ssd1677`, `mc_drv_ft6336`, `mc_drv_rx8130`, `mc_drv_ioe`, `mc_drv_pm1`, `mc_drv_sx1262` | E-Paper (OTP-Waveforms), Touch, RTC, IO-Expander, Power-IC, LoRa-Funk (RadioLib 7.8.1); nur Gerät, ungetestet |
 | L1 Board | `mc_board` | Pins und Adressen des PaperMono, System-I2C-Bus (Owner) |
-| L0 | `mc_base`, `mc_fonts`, `mc_crypto`, `mc_spore`, ESP-IDF, LVGL, WAMR, Monocypher | Typen, Log, Locks, JSON-Leser; Schriften (IBM Plex) mit Umlauten; SHA-256 und Ed25519; Paketformat `.spore`; LVGL 9.6, WAMR 2.4.6 und Monocypher 4.0.2 als Submodule in `third_party/` |
+| L0 | `mc_base`, `mc_fonts`, `mc_crypto`, `mc_spore`, `mc_meshcore`, ESP-IDF, LVGL, WAMR, Monocypher | Typen, Log, Locks, JSON-Leser, Zufall; Schriften (IBM Plex) mit Umlauten; SHA-256 und Ed25519; Paketformat `.spore`; MeshCore-Bibliothek ohne Arduino-Kern; LVGL 9.6, WAMR 2.4.6, Monocypher 4.0.2, MeshCore 1.18.0, RadioLib 7.8.1, Crypto (rweather) und base64 als Submodule in `third_party/` |
 
 `main/` ist der Boot; `main/board_papermono.c` verbindet auf dem Gerät die Treiber mit den Diensten (Checkliste: [docs/bringup.md](docs/bringup.md)). Der Boot startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
 
@@ -22,7 +22,7 @@ Die Regeln stehen in [layers.conf](layers.conf). [tools/check_layers.py](tools/c
 
 ## Klonen
 
-LVGL, WAMR und Monocypher sind Git-Submodule:
+LVGL, WAMR, Monocypher, MeshCore, RadioLib, Crypto und base64 sind Git-Submodule:
 
 ```sh
 git clone --recurse-submodules https://github.com/mosscode-os/mosscode.git
@@ -97,6 +97,14 @@ Den offiziellen Katalog baut [mosscode-os/spores](https://github.com/mosscode-os
 ./build-host/mc_sim --sd build-host/demo-sd --catalog-key build-host/demo-catalog.key.pub
 ```
 
+## Nachrichten (MeshCore)
+
+Das OS ist ein MeshCore-Client (Companion ohne Telefon): `mc_mesh` betreibt einen Knoten aus der MeshCore-Bibliothek (Version companion-v1.18.0) und spricht damit mit allen MeshCore-Geräten und -Repeatern. Standardfunk wie MeshCore EU/UK (schmal): 869,618 MHz, 62,5 kHz, SF8, CR 4/5. Die Identität (Ed25519) entsteht beim ersten Start und bleibt in den Einstellungen, ebenso Name und bis zu 32 Kontakte. Der Knoten leitet keine Pakete weiter.
+
+Die App „Nachrichten“ zeigt Namen und Schlüssel des Geräts, macht es bekannt (Advert), listet Kontakte mit Hops und schreibt direkt (mit Zustellbestätigung) oder im öffentlichen Kanal. Neue Nachrichten erscheinen als Mitteilung. Apps nutzen den Knoten über das Gate (`mc_gate_mesh_*`, Rechte `LORA_RX` zum Lesen und `LORA_TX` zum Senden).
+
+MeshCore ist für Arduino geschrieben. Statt des Arduino-Kerns bringt `components/mc_meshcore/shim/` die wenigen Typen mit, die die Bibliothek braucht; Zufall kommt aus `mc_random`. Auf dem Gerät steuert RadioLib den SX1262 über seine ESP-IDF-Schicht.
+
 ## Simulator
 
 `mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper und der Maus als Touch. Die Oberfläche zeichnet LVGL. Das Frontlicht erscheint als warmer Schimmer. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern). Diese Rahmen gibt es nur im Simulator; Taste `r` schaltet sie aus.
@@ -112,6 +120,8 @@ Den offiziellen Katalog baut [mosscode-os/spores](https://github.com/mosscode-os
 ```
 
 Das Panel hat etwa 235 ppi, ein üblicher Monitor 90–110: In 1:1 wirkt das Bild deshalb gut doppelt so groß und gröber als auf dem Gerät. `--scale P` setzt die Fenstergröße in Prozent; skaliert wird geglättet.
+
+Simulatoren auf einem Rechner funken untereinander (UDP-Multicast 239.77.77.77:47777 auf Loopback, mit nachgestellter Sendezeit). `mc_mesh_echo [NAME] [SEKUNDEN]` ist ein Knoten ohne Bildschirm, der sich alle 5 s bekannt macht und jede Direktnachricht mit „Echo: …“ beantwortet; die Demo startet ihn mit.
 
 Braucht SDL2 (`pacman -S sdl2-compat` bzw. `apt install libsdl2-dev`). Ohne SDL2: `cmake -S host -B build-host -DMC_BUILD_SIM=OFF`.
 

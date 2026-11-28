@@ -22,6 +22,7 @@
 #include "mc_pm1.h"
 #include "mc_rx8130.h"
 #include "mc_ssd1677.h"
+#include "mc_sx1262.h"
 #include "mc_tasks.h"
 
 static const char *TAG = "board";
@@ -41,6 +42,7 @@ static mc_display_panel_t s_panel;
 static mc_frontlight_backend_t s_light;
 static mc_power_backend_t s_power;
 static mc_alarm_backend_t s_buzzer;
+static mc_radio_backend_t s_lora;
 static mc_board_t s_board;
 
 /* ---- E-paper ------------------------------------------------------------- */
@@ -159,6 +161,84 @@ static int power_battery_mv(void *ctx)
     return s_has_pm1 && mc_pm1_battery_mv(&s_pm1, &mv) == MC_OK ? (int)mv : -1;
 }
 
+/* ---- LoRa ---------------------------------------------------------------- */
+
+/* Assumed until checked on the device (docs/bringup.md): TCXO 1.6 V on DIO3
+ * (the driver falls back to none), DIO2 switches the antenna path. */
+static void lora_reset(void *ctx, bool level)
+{
+    (void)ctx;
+    mc_ioe_output(&s_ioe, MC_IOE_LORA_RST, level);
+}
+
+static const mc_sx1262_config_t s_lora_cfg = {
+    .spi_host = SPI3_HOST,
+    .pin_mosi = MC_BOARD_LORA_MOSI,
+    .pin_miso = MC_BOARD_LORA_MISO,
+    .pin_sck = MC_BOARD_LORA_SCK,
+    .pin_nss = MC_BOARD_LORA_NSS,
+    .pin_busy = MC_BOARD_LORA_BUSY,
+    .pin_dio1 = MC_BOARD_LORA_IRQ,
+    .reset = lora_reset,
+    .tcxo_volts = 1.6f,
+    .dio2_rf_switch = true,
+};
+
+static mc_err_t lora_start(void *ctx, const mc_radio_config_t *c)
+{
+    (void)ctx;
+    mc_sx1262_lora_t l = {
+        .freq_mhz = (float)c->freq_khz / 1000.0f,
+        .bw_khz = (float)c->bw_x10 / 10.0f,
+        .sf = c->sf,
+        .cr = c->cr,
+        .tx_dbm = c->tx_dbm,
+        .preamble = c->preamble,
+    };
+    return mc_sx1262_start(&s_lora_cfg, &l);
+}
+
+static int lora_recv(void *ctx, uint8_t *buf, int size, float *rssi, float *snr)
+{
+    (void)ctx;
+    return mc_sx1262_recv(buf, size, rssi, snr);
+}
+
+static mc_err_t lora_send(void *ctx, const uint8_t *data, int len)
+{
+    (void)ctx;
+    return mc_sx1262_send(data, len);
+}
+
+static bool lora_send_done(void *ctx)
+{
+    (void)ctx;
+    return mc_sx1262_send_done();
+}
+
+static bool lora_receiving(void *ctx)
+{
+    (void)ctx;
+    return mc_sx1262_receiving();
+}
+
+/* Power and antenna switch on; the radio starts with mc_radio_init(). */
+static void lora_init(void)
+{
+    mc_pm1_output(&s_pm1, MC_PM1_LORA_EN, true);
+    mc_ioe_output(&s_ioe, MC_IOE_LORA_ANT_SW, true); /* level not yet checked */
+    mc_ioe_output(&s_ioe, MC_IOE_LORA_RST, true);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    s_lora = (mc_radio_backend_t){
+        .start = lora_start,
+        .recv = lora_recv,
+        .send = lora_send,
+        .send_done = lora_send_done,
+        .receiving = lora_receiving,
+    };
+    s_board.radio = &s_lora;
+}
+
 /* ---- buzzer ------------------------------------------------------------- */
 
 #define BUZZER_HZ 2700 /* typical resonance of small piezo buzzers */
@@ -275,6 +355,11 @@ const mc_board_t *mc_board_papermono_init(void)
     if (buzzer_init()) {
         s_buzzer = (mc_alarm_backend_t){.ring = buzzer_ring};
         s_board.alarm = &s_buzzer;
+    }
+    if (s_has_ioe && s_has_pm1) {
+        lora_init();
+    } else {
+        MC_LOGE(TAG, "no LoRa: it needs the IO expander and the power IC");
     }
     return &s_board;
 }

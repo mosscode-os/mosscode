@@ -4,6 +4,7 @@
 
 #include "app_clock.h"
 #include "app_hello.h"
+#include "app_messages.h"
 #include "app_notes.h"
 #include "app_settings.h"
 #include "app_store.h"
@@ -16,6 +17,7 @@
 #include "mc_fs.h"
 #include "mc_gate_os.h"
 #include "mc_log.h"
+#include "mc_mesh.h"
 #include "mc_notify.h"
 #include "mc_pkg.h"
 #include "mc_settings.h"
@@ -116,6 +118,57 @@ static mc_err_t timer_left(uint32_t *seconds)
     return MC_OK;
 }
 
+/* Mesh (gate types have the same fields as the service's). */
+static mc_err_t mesh_info(mc_gate_mesh_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->ready = mc_mesh_ready();
+    if (!out->ready) {
+        return MC_OK;
+    }
+    mc_mesh_get_name(out->name, sizeof(out->name));
+    mc_mesh_self_key(out->key);
+    out->contacts = (uint32_t)mc_mesh_contact_count();
+    out->messages = (uint32_t)mc_mesh_message_count();
+    mc_mesh_message_t m;
+    if (mc_mesh_message_get(0, &m) == MC_OK) {
+        out->newest = m.seq;
+    }
+    return MC_OK;
+}
+
+static mc_err_t mesh_contact(uint32_t index, mc_gate_mesh_contact_t *out)
+{
+    mc_mesh_contact_t c;
+    mc_err_t err = mc_mesh_contact_get(index, &c);
+    if (err == MC_OK) {
+        memset(out, 0, sizeof(*out));
+        memcpy(out->name, c.name, sizeof(out->name));
+        memcpy(out->key, c.key, sizeof(out->key));
+        out->type = c.type;
+        out->hops = c.hops;
+        out->heard = c.heard;
+    }
+    return err;
+}
+
+static mc_err_t mesh_message(uint32_t index, mc_gate_mesh_message_t *out)
+{
+    mc_mesh_message_t m;
+    mc_err_t err = mc_mesh_message_get(index, &m);
+    if (err == MC_OK) {
+        memset(out, 0, sizeof(*out));
+        out->seq = m.seq;
+        out->time = m.time;
+        out->channel = m.channel;
+        memcpy(out->key, m.key, sizeof(out->key));
+        memcpy(out->peer, m.peer, sizeof(out->peer));
+        out->state = m.state;
+        memcpy(out->text, m.text, sizeof(out->text));
+    }
+    return err;
+}
+
 static mc_err_t power_info(mc_power_info_t *out)
 {
     mc_power_battery_t b;
@@ -164,6 +217,7 @@ static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_notes_manifest, .main = app_notes_main},
     {.manifest = &app_settings_manifest, .main = app_settings_main},
     {.manifest = &app_store_manifest, .main = app_store_main},
+    {.manifest = &app_messages_manifest, .main = app_messages_main},
 };
 
 void mc_boot(const mc_board_t *board)
@@ -192,6 +246,15 @@ void mc_boot(const mc_board_t *board)
     err = mc_alarm_init(board ? board->alarm : NULL, app_clock_manifest.id);
     if (err != MC_OK) {
         MC_LOGE(TAG, "alarms: %s", mc_err_name(err));
+    }
+    /* LoRa and MeshCore */
+    err = mc_radio_init(board ? board->radio : NULL);
+    if (err == MC_OK && mc_radio_ready()) {
+        mc_mesh_config_t mc = {.owner_app = app_messages_manifest.id, .default_name = NULL};
+        err = mc_mesh_init(&mc);
+    }
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "radio/mesh: %s", mc_err_name(err));
     }
     err = mc_power_init(board ? board->power : NULL);
     if (err != MC_OK) {
@@ -228,6 +291,13 @@ void mc_boot(const mc_board_t *board)
         .timer_start = mc_alarm_timer_start,
         .timer_stop = timer_stop,
         .timer_left = timer_left,
+        .mesh_info = mesh_info,
+        .mesh_contact = mesh_contact,
+        .mesh_message = mesh_message,
+        .mesh_send = mc_mesh_send,
+        .mesh_send_public = mc_mesh_send_public,
+        .mesh_advert = mc_mesh_advert,
+        .mesh_set_name = mc_mesh_set_name,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {

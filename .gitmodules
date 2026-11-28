@@ -10,3 +10,19 @@
 	path = third_party/monocypher
 	url = https://github.com/LoupVaillant/Monocypher.git
 	shallow = true
+[submodule "third_party/arduinolibs"]
+	path = third_party/arduinolibs
+	url = https://github.com/rweather/arduinolibs.git
+	shallow = true
+[submodule "third_party/meshcore"]
+	path = third_party/meshcore
+	url = https://github.com/meshcore-dev/MeshCore.git
+	shallow = true
+[submodule "third_party/radiolib"]
+	path = third_party/radiolib
+	url = https://github.com/jgromes/RadioLib.git
+	shallow = true
+[submodule "third_party/base64"]
+	path = third_party/base64
+	url = https://github.com/Densaugeo/base64_arduino.git
+	shallow = true

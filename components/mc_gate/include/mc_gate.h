@@ -14,8 +14,8 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 5 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
-                               0.5: alarms and timer */
+#define MC_GATE_ABI_MINOR 6 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+                               0.5: alarms and timer; 0.6: mesh (MeshCore) */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -126,6 +126,56 @@ mc_err_t mc_gate_timer_start(mc_app_t *app, uint32_t seconds);
 mc_err_t mc_gate_timer_stop(mc_app_t *app);
 /* Seconds left, 0 if no timer runs. */
 mc_err_t mc_gate_timer_left(mc_app_t *app, uint32_t *seconds);
+
+/* ---- Mesh (MeshCore over LoRa) -------------------------------------------
+ * Reading needs LORA_RX, sending (also the node's name and adverts) LORA_TX.
+ * Contacts are named by the first MC_GATE_MESH_KEY_LEN bytes of their key.
+ */
+#define MC_GATE_MESH_KEY_LEN 6
+#define MC_GATE_MESH_TEXT_MAX 160
+
+typedef struct {
+    bool ready;            /* radio and mesh run */
+    char name[32];         /* this node */
+    uint8_t key[MC_GATE_MESH_KEY_LEN];
+    uint32_t contacts;
+    uint32_t messages;
+    uint32_t newest;       /* seq of the newest message, 0 if none */
+} mc_gate_mesh_info_t;
+
+typedef struct {
+    char name[32];
+    uint8_t key[MC_GATE_MESH_KEY_LEN];
+    uint8_t type;          /* 1 chat, 2 repeater, 3 room, 4 sensor */
+    uint8_t hops;          /* 0xFF: path unknown */
+    uint32_t heard;        /* their clock, seconds since 1970 */
+} mc_gate_mesh_contact_t;
+
+typedef enum {
+    MC_GATE_MESH_IN = 0,
+    MC_GATE_MESH_SENT,
+    MC_GATE_MESH_DELIVERED,
+    MC_GATE_MESH_FAILED,
+} mc_gate_mesh_state_t;
+
+typedef struct {
+    uint32_t seq;
+    uint32_t time;         /* seconds since 1970 */
+    bool channel;          /* public channel */
+    uint8_t key[MC_GATE_MESH_KEY_LEN];
+    char peer[32];         /* contact, or the sender on the channel */
+    uint8_t state;         /* mc_gate_mesh_state_t */
+    char text[MC_GATE_MESH_TEXT_MAX + 1];
+} mc_gate_mesh_message_t;
+
+mc_err_t mc_gate_mesh_info(mc_app_t *app, mc_gate_mesh_info_t *out);
+mc_err_t mc_gate_mesh_contact(mc_app_t *app, uint32_t index, mc_gate_mesh_contact_t *out);
+/* Message @p index, 0 = newest. */
+mc_err_t mc_gate_mesh_message(mc_app_t *app, uint32_t index, mc_gate_mesh_message_t *out);
+mc_err_t mc_gate_mesh_send(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *text);
+mc_err_t mc_gate_mesh_send_public(mc_app_t *app, const char *text);
+mc_err_t mc_gate_mesh_advert(mc_app_t *app);
+mc_err_t mc_gate_mesh_set_name(mc_app_t *app, const char *name);
 
 /* Power: battery and standby. Reading needs no capability. */
 typedef struct {

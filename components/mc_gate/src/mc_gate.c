@@ -53,6 +53,13 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_TIMER_START] = {"timer_start", MC_CAP_NOTIFY},
     [MC_OP_TIMER_STOP] = {"timer_stop", MC_CAP_NOTIFY},
     [MC_OP_TIMER_LEFT] = {"timer_left", MC_CAP_NOTIFY},
+    [MC_OP_MESH_INFO] = {"mesh_info", MC_CAP_LORA_RX},
+    [MC_OP_MESH_CONTACT] = {"mesh_contact", MC_CAP_LORA_RX},
+    [MC_OP_MESH_MESSAGE] = {"mesh_message", MC_CAP_LORA_RX},
+    [MC_OP_MESH_SEND] = {"mesh_send", MC_CAP_LORA_TX},
+    [MC_OP_MESH_SEND_PUBLIC] = {"mesh_send_public", MC_CAP_LORA_TX},
+    [MC_OP_MESH_ADVERT] = {"mesh_advert", MC_CAP_LORA_TX},
+    [MC_OP_MESH_SET_NAME] = {"mesh_set_name", MC_CAP_LORA_TX},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -284,6 +291,73 @@ mc_err_t mc_gate_devmode_set(mc_app_t *app, bool on)
 {
     ENTER(app, MC_OP_DEVMODE_SET);
     return s_ops.devmode_set ? s_ops.devmode_set(on) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_info(mc_app_t *app, mc_gate_mesh_info_t *out)
+{
+    ENTER(app, MC_OP_MESH_INFO);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_info ? s_ops.mesh_info(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_contact(mc_app_t *app, uint32_t index, mc_gate_mesh_contact_t *out)
+{
+    ENTER(app, MC_OP_MESH_CONTACT);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_contact ? s_ops.mesh_contact(index, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_message(mc_app_t *app, uint32_t index, mc_gate_mesh_message_t *out)
+{
+    ENTER(app, MC_OP_MESH_MESSAGE);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_message ? s_ops.mesh_message(index, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+static bool mesh_text_ok(const char *text)
+{
+    size_t n = text ? strlen(text) : 0;
+    return n > 0 && n <= MC_GATE_MESH_TEXT_MAX;
+}
+
+mc_err_t mc_gate_mesh_send(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *text)
+{
+    ENTER(app, MC_OP_MESH_SEND);
+    if (!key || !mesh_text_ok(text)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_send ? s_ops.mesh_send(key, text) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_send_public(mc_app_t *app, const char *text)
+{
+    ENTER(app, MC_OP_MESH_SEND_PUBLIC);
+    if (!mesh_text_ok(text)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_send_public ? s_ops.mesh_send_public(text) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_advert(mc_app_t *app)
+{
+    ENTER(app, MC_OP_MESH_ADVERT);
+    return s_ops.mesh_advert ? s_ops.mesh_advert() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_set_name(mc_app_t *app, const char *name)
+{
+    ENTER(app, MC_OP_MESH_SET_NAME);
+    size_t n = name ? strlen(name) : 0;
+    if (n == 0 || n >= 32) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_set_name ? s_ops.mesh_set_name(name) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_alarm_get(mc_app_t *app, int index, mc_gate_alarm_t *out)

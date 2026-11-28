@@ -1,7 +1,7 @@
 # Host build: OS core with host ports, unit tests and the boot sequence on the PC.
 #   cmake -S host -B build-host && cmake --build build-host && ctest --test-dir build-host
 cmake_minimum_required(VERSION 3.16)
-project(mosscode_host C ASM)
+project(mosscode_host C CXX ASM)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -49,16 +49,16 @@ add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_compile_options(vmlib PRIVATE -w -fno-sanitize=all)
 target_link_libraries(vmlib PUBLIC m Threads::Threads)
 
-foreach(c mc_base mc_crypto mc_spore mc_fonts mc_mem mc_tasks mc_settings mc_fs mc_alarm mc_power mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
+foreach(c mc_base mc_crypto mc_spore mc_meshcore mc_fonts mc_mem mc_tasks mc_settings mc_fs mc_alarm mc_power mc_radio mc_mesh mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
-foreach(a app_hello app_settings app_clock app_notes app_store)
+foreach(a app_hello app_settings app_clock app_notes app_store app_messages)
   add_subdirectory(${MC_ROOT}/apps/${a} ${a})
 endforeach()
 
 # Everything the boot sequence links (apps first, base last).
-set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store mc_pkg mc_wasm mc_shell mc_gate mc_notify
-    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_fs mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
+set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store app_messages mc_pkg mc_wasm mc_shell mc_gate mc_notify
+    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_mesh mc_radio mc_fs mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
@@ -89,8 +89,11 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_pkg.c
   ${MC_ROOT}/test/host/test_pkg_util.c
   ${MC_ROOT}/test/host/test_power.c
-  ${MC_ROOT}/test/host/test_alarm.c)
-target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host)
+  ${MC_ROOT}/test/host/test_alarm.c
+  ${MC_ROOT}/test/host/test_mesh.cpp)
+target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host ${MC_ROOT}/components/mc_mesh/src)
+target_link_libraries(mc_tests PRIVATE mc_meshcore)
+set_target_properties(mc_tests PROPERTIES CXX_STANDARD 17)
 target_link_libraries(mc_tests PRIVATE ${MC_OS_LIBS})
 add_test(NAME unit COMMAND mc_tests)
 add_test(NAME host_boot COMMAND mc_host_boot)
@@ -99,10 +102,16 @@ add_test(NAME host_boot COMMAND mc_host_boot)
 option(MC_BUILD_SIM "Build the SDL2 simulator" ON)
 if(MC_BUILD_SIM)
   find_package(SDL2 REQUIRED)
-  add_executable(mc_sim ${MC_ROOT}/sim/sim_main.c ${MC_ROOT}/sim/sdl_panel.c ${MC_ROOT}/main/boot.c)
+  add_executable(mc_sim ${MC_ROOT}/sim/sim_main.c ${MC_ROOT}/sim/sdl_panel.c ${MC_ROOT}/sim/sim_radio.c
+                 ${MC_ROOT}/main/boot.c)
   target_include_directories(mc_sim PRIVATE ${MC_ROOT}/main ${MC_ROOT}/sim)
   target_compile_definitions(mc_sim PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
   target_link_libraries(mc_sim PRIVATE ${MC_OS_LIBS} SDL2::SDL2)
+  # A MeshCore partner for the simulator on the same simulated radio.
+  add_executable(mc_mesh_echo ${MC_ROOT}/sim/mesh_echo.c ${MC_ROOT}/sim/sim_radio.c)
+  target_include_directories(mc_mesh_echo PRIVATE ${MC_ROOT}/sim)
+  target_link_libraries(mc_mesh_echo PRIVATE mc_mesh mc_radio mc_clock mc_settings mc_tasks mc_base)
+
   # Demo store on a simulated card: the counter, in a catalog signed with a
   # key made in the build directory (never in the repo).
   set(MC_DEMO_SD ${CMAKE_BINARY_DIR}/demo-sd)
@@ -114,7 +123,7 @@ if(MC_BUILD_SIM)
             ${MC_ROOT}/test/store/counter/app.wasm ${MC_ROOT}/test/store/reader/app.json
             ${MC_ROOT}/test/store/reader/app.wasm "${MC_ROOT}/test/books/Vom Moos.txt")
   add_custom_target(demo_store ALL DEPENDS ${MC_DEMO_SD}/store/index.json)
-  add_test(NAME sim_demo COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:mc_sim> -DSD=${MC_DEMO_SD}
+  add_test(NAME sim_demo COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:mc_sim> -DECHO=$<TARGET_FILE:mc_mesh_echo> -DSD=${MC_DEMO_SD}
            -DKEY=${MC_DEMO_KEY}.pub -P ${MC_ROOT}/host/run_demo.cmake)
 endif()
 

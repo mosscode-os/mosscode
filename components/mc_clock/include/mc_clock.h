@@ -19,6 +19,9 @@ int64_t mc_clock_uptime_ms(void);
 /** Local time; MC_ERR_NOT_FOUND while the clock has not been set. */
 mc_err_t mc_clock_now(mc_datetime_t *out);
 
+/** Seconds since 1970 (UTC); MC_ERR_NOT_FOUND while the clock has not been set. */
+mc_err_t mc_clock_epoch(uint32_t *out);
+
 /** Sets the local time. */
 mc_err_t mc_clock_set(const mc_datetime_t *dt);
 

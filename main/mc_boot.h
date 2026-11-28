@@ -4,6 +4,7 @@
 #include "mc_alarm.h"
 #include "mc_frontlight.h"
 #include "mc_power.h"
+#include "mc_radio.h"
 
 /** Hardware the boot plugs into the services; NULL entries = not present.
  *  The microSD card is mounted by the board before mc_boot() (mc_fs). */
@@ -12,6 +13,7 @@ typedef struct {
     const mc_frontlight_backend_t *frontlight;
     const mc_power_backend_t *power; /* sleep and battery */
     const mc_alarm_backend_t *alarm; /* buzzer */
+    const mc_radio_backend_t *radio; /* LoRa */
     /* Ed25519 keys of the trusted app catalogs (32 bytes each). */
     const uint8_t (*catalog_keys)[32];
     size_t catalog_key_count;

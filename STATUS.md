@@ -1,7 +1,8 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.17.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.5.
+- Version 0.18.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker), Welle 3 (MeshCore) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.6.
+- MeshCore: Bibliothek companion-v1.18.0 als `mc_meshcore` (L0) ohne Arduino-Kern (Shim für Print/Stream/Serial, RNG über `mc_random`), mit rweather Crypto und base64. Funkdienst `mc_radio` (L3: Einstellungen gespeichert, Standard EU/UK schmal, Sendezeit nach Semtech-Formel, Statistik). Mesh-Dienst `mc_mesh` (L3, C++): ein BaseChatMesh-Knoten, Identität/Name/Kontakte in den Einstellungen, 40 Nachrichten im Verlauf, Zustellbestätigung mit Frist, öffentlicher Kanal, Mitteilung bei neuer Nachricht, kein Weiterleiten. Gate `mesh_info/contact/message` (LORA_RX), `mesh_send/send_public/advert/set_name` (LORA_TX). App „Nachrichten“ (`os.mosscode.messages`). Gerät: Treiber `mc_drv_sx1262` (L2, RadioLib 7.8.1 mit ESP-IDF-HAL, SPI3) – ungetestet. Simulator: Funk per UDP-Multicast zwischen Prozessen, Partner `mc_mesh_echo`; Host-Test mit zwei Knoten.
 - Wecker und Timer: Dienst `mc_alarm` (L3): bis zu 4 Weckzeiten (Wochentags-Maske, gespeichert) und ein Countdown. Fällig: Hinweis der Shell zum Wegtippen, Mitteilung im Namen der Uhr, Summer (Gerät: LEDC-PWM an GPIO 42, 2,7 kHz im 0,4-s-Takt, ungetestet); hört nach 60 s auf. Weckt das Gerät aus dem Ruhezustand (Power-Dienst schläft nur bis zum nächsten Alarm). Gate `alarm_get/set`, `timer_start/stop/left` (NOTIFY). Uhr-App mit Abschnitten Timer (1/5/10/30 min, zeigt die Endzeit statt herunterzuzählen) und Wecker (Eingabe per Tastatur, antippen schaltet).
 - Nach dem Aufwecken wird nur die Berührung ignoriert, die schon besteht oder in den ersten 300 ms beginnt.
 - Dateien für Apps (Gate `fs_read/size/list/write/remove`, Recht `SD`, auch als WASM-Importe): eigener Ordner `/sd/data/<id>/`, gemeinsamer Bücherordner `/sd/books/` nur lesend (`mc_fs_app_*`). Dateinamen dürfen jetzt Leerzeichen und UTF-8 enthalten (nicht `/ \ : * ? " < > |`).
@@ -38,6 +39,7 @@
 - CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`).
 
 ## Offene Aufgaben
+- MeshCore: Funkeinstellungen in der Einstellungen-App, Kanäle hinzufügen, Kontakte löschen, Verlauf speichern, Mesh-Importe für WASM, Weiterlaufen im Ruhezustand (nach Strommessung), Import einer vorhandenen MeshCore-Identität.
 - Store: Download von Katalog und Paketen (braucht WLAN/NET, Welle 2), Suche, Kategorien, Rollback auf `.prev` anbieten.
 - Gate-Importe für WASM: Frontlicht, Systeminfo, Voll-Refresh, Energie, Store.
 - Leser: EPUB, Seitenzahlen; Bücherliste blättern (zeigt bis zu 10).
@@ -94,9 +96,13 @@
 - Im Ruhezustand stehen alle Tasks still, auch Hintergrund-Apps. Ob Hintergrund-Apps (MeshCore) das Gerät wach halten oder periodisch wecken dürfen, entscheiden wir nach den Strommessungen.
 - Light Sleep statt Deep Sleep: Apps laufen nach dem Aufwecken weiter, ohne Neustart.
 - Wecker brauchen das Recht NOTIFY (kein eigenes Recht): Sie melden sich über eine Mitteilung.
+- MeshCore ohne Arduino-Kern: Nur Kern und Chat-Logik werden gebaut, ein kleiner Shim ersetzt Arduino; so bleibt ESP-IDF allein zuständig für Tasks, Speicher und Treiber. RadioLib nutzt seine eigene ESP-IDF-Schicht.
+- Der Mesh-Knoten läuft im OS (nicht als App): eine Identität fürs Gerät, Apps teilen ihn über das Gate. Listener werden unter der Sperre des Dienstes aufgerufen; wer darin senden will, merkt es sich und sendet später.
+- Fremdcode wird ohne Warnungen gebaut (`-w`, Header als SYSTEM); für MeshCores Ed25519 ist die UBSan-Prüfung `shift-base` aus (Linksschieben negativer Werte, von GCC definiert). `ED25519_NO_SEED`: der Seed kommt aus `mc_random`, nicht aus `/dev/urandom`.
 - Der Timer zeigt die Uhrzeit, zu der er endet, statt jede Sekunde herunterzuzählen: jede Änderung kostet einen E-Paper-Refresh.
 
 ## Bekannte Probleme
+- LoRa auf dem Gerät ungetestet: TCXO, Antennenschalter und DIO2 als RF-Schalter sind Annahmen (`docs/bringup.md`, Schritt 10).
 - Gerätetreiber ungetestet: Ausrichtung des E-Papers (flip_x/flip_y/gray_flip_y), Touch-Achsen, aus der flachen PinMap erschlossene IOE-Pins.
 - PSRAM-Modus (Octal) und Pins sind noch nicht auf echter Hardware geprüft; `SPIRAM_IGNORE_NOTFOUND` ist an.
 - `mc_tasks` legt Stacks im internen SRAM an; PSRAM-Stacks für App-Tasks folgen.
