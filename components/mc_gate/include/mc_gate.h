@@ -14,7 +14,8 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 4 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget */
+#define MC_GATE_ABI_MINOR 5 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+                               0.5: alarms and timer */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -101,6 +102,30 @@ mc_err_t mc_gate_fs_list(mc_app_t *app, mc_fs_area_t area, uint32_t index, char 
 /* Replaces a file in the app's own folder (all or nothing). */
 mc_err_t mc_gate_fs_write(mc_app_t *app, const char *name, const void *data, size_t len);
 mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name);
+
+/* ---- Alarms and timer ------------------------------------------------------
+ * Need NOTIFY. A due alarm or timer rings even in standby (it wakes the
+ * device), shows a notice to dismiss and leaves a notification.
+ */
+#define MC_GATE_ALARM_MAX 4
+#define MC_GATE_ALARM_DAILY 0x7F /* days: bit 0 = Monday .. bit 6 = Sunday */
+
+typedef struct {
+    bool used;
+    bool on;
+    uint8_t hour;
+    uint8_t minute;
+    uint8_t days;
+} mc_gate_alarm_t;
+
+mc_err_t mc_gate_alarm_get(mc_app_t *app, int index, mc_gate_alarm_t *out);
+/* used = false deletes the alarm. */
+mc_err_t mc_gate_alarm_set(mc_app_t *app, int index, const mc_gate_alarm_t *alarm);
+/* Countdown of 1 s .. 24 h; replaces a running one. */
+mc_err_t mc_gate_timer_start(mc_app_t *app, uint32_t seconds);
+mc_err_t mc_gate_timer_stop(mc_app_t *app);
+/* Seconds left, 0 if no timer runs. */
+mc_err_t mc_gate_timer_left(mc_app_t *app, uint32_t *seconds);
 
 /* Power: battery and standby. Reading needs no capability. */
 typedef struct {

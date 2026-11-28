@@ -1,5 +1,6 @@
 #include <stdatomic.h>
 
+#include "mc_alarm.h"
 #include "mc_power.h"
 #include "mc_sem.h"
 #include "mc_tasks.h"
@@ -11,10 +12,8 @@ static atomic_int s_sleeps, s_events_sleep, s_events_wake;
 static bool fake_sleep(void *ctx, uint32_t max_ms)
 {
     (void)ctx;
-    (void)max_ms;
     atomic_fetch_add(&s_sleeps, 1);
-    mc_sem_take(&s_wake, MC_SEM_FOREVER); /* until the test "taps" */
-    return true;
+    return mc_sem_take(&s_wake, max_ms); /* true: the test "tapped"; false: time is up */
 }
 
 static int fake_mv(void *ctx)
@@ -91,4 +90,11 @@ void test_power(void)
     CHECK(wait_for(&s_sleeps, 2, 2000));
     mc_sem_give(&s_wake);
     CHECK(wait_for(&s_events_wake, 2, 2000));
+
+    /* a timer wakes the device when it is due, and it rings */
+    CHECK_EQ(mc_alarm_timer_start(1), MC_OK);
+    CHECK_EQ(mc_power_sleep_now(), MC_OK);
+    CHECK(wait_for(&s_events_wake, 3, 4000));
+    CHECK(mc_alarm_ringing());
+    mc_alarm_dismiss();
 }

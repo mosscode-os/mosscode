@@ -2,12 +2,15 @@
  * the UI lock; the notify listener only sets a flag that a UI timer picks up. */
 #include <stdatomic.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "lvgl.h"
 #include "mc_fonts.h"
 #include "mc_clock.h"
 #include "mc_display.h"
 #include "mc_log.h"
+#include "mc_alarm.h"
+#include "mc_lock.h"
 #include "mc_notify.h"
 #include "mc_power.h"
 #include "mc_shell_internal.h"
@@ -26,6 +29,10 @@ static lv_obj_t *s_battery;
 static int s_battery_shown = -2;  /* percent * 2 + charging, to skip unchanged texts */
 static uint32_t s_battery_ticks;
 static lv_obj_t *s_standby;       /* standby screen on the top layer while the device sleeps */
+static lv_obj_t *s_ringing;       /* alarm notice on the top layer */
+static mc_lock_t s_ring_lock = MC_LOCK_INIT;
+static char s_ring_text[48];      /* under s_ring_lock; the UI timer shows it */
+static bool s_ring_changed;
 static lv_obj_t *s_home;
 static lv_obj_t *s_app_area;
 static lv_obj_t *s_notify_box;
@@ -220,11 +227,72 @@ static void update_battery(bool now)
     lv_obj_set_hidden(s_battery, false);
 }
 
+/* ---- ringing alarm --------------------------------------------------------- */
+
+static void ring_clicked(lv_event_t *ev)
+{
+    (void)ev;
+    if (s_ringing) {
+        lv_obj_delete(s_ringing);
+        s_ringing = NULL;
+    }
+    mc_alarm_dismiss(); /* its listener only sets a flag */
+}
+
+static void ring_show_locked(const char *text)
+{
+    if (s_ringing) {
+        lv_obj_delete(s_ringing);
+        s_ringing = NULL;
+    }
+    if (!text[0]) {
+        return;
+    }
+    s_ringing = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_ringing);
+    lv_obj_set_size(s_ringing, MC_DISPLAY_W, MC_DISPLAY_H);
+    lv_obj_set_style_bg_color(s_ringing, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_ringing, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(s_ringing, lv_color_white(), 0);
+    lv_obj_set_style_text_font(s_ringing, &mc_font_28, 0);
+    lv_obj_set_flex_flow(s_ringing, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_ringing, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s_ringing, 24, 0);
+    lv_obj_set_clickable(s_ringing, true);
+    lv_obj_add_event_cb(s_ringing, ring_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *icon = lv_label_create(s_ringing);
+    lv_obj_set_style_text_font(icon, &mc_font_mono_48, 0);
+    lv_label_set_text(icon, LV_SYMBOL_BELL);
+    lv_label_set_text(lv_label_create(s_ringing), text);
+    lv_obj_t *hint = lv_label_create(s_ringing);
+    lv_obj_set_style_text_font(hint, &mc_font_20, 0);
+    lv_label_set_text(hint, "Zum Beenden tippen");
+}
+
+/* Alarm listener (alarm or power task): only notes the change. */
+static void on_alarm(void *ctx, const char *text)
+{
+    (void)ctx;
+    mc_lock(&s_ring_lock);
+    snprintf(s_ring_text, sizeof(s_ring_text), "%s", text ? text : "");
+    s_ring_changed = true;
+    mc_unlock(&s_ring_lock);
+}
+
 static void ui_timer(lv_timer_t *t)
 {
     (void)t;
     update_clock();
     update_battery(false);
+    char text[sizeof(s_ring_text)];
+    mc_lock(&s_ring_lock);
+    bool changed = s_ring_changed;
+    s_ring_changed = false;
+    memcpy(text, s_ring_text, sizeof(text));
+    mc_unlock(&s_ring_lock);
+    if (changed) {
+        ring_show_locked(text);
+    }
     if (atomic_exchange(&s_apps_dirty, false)) {
         mc_shell_ui_apps_changed_locked();
     }
@@ -493,6 +561,7 @@ mc_err_t mc_shell_ui_start(void)
 
     mc_notify_set_listener(on_notify_change, NULL);
     mc_power_set_listener(on_power, NULL);
+    mc_alarm_set_listener(on_alarm, NULL);
     atomic_store(&s_notify_dirty, true); /* catch posts made before the listener was set */
     return MC_OK;
 }

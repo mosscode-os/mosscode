@@ -55,6 +55,12 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 - [ ] Stromaufnahme im Ruhezustand und im Betrieb messen (Ziel festlegen, Akku-Strategie entscheiden).
 - [ ] Nach 2 Minuten ohne Berührung geht das Gerät von selbst in den Ruhezustand.
 
+## 9. Wecker und Summer (`mc_alarm`)
+
+- [ ] Uhr → Timer 1 Minute, Gerät in den Ruhezustand: nach einer Minute wacht es auf, der Hinweis erscheint, der Summer piept im 0,4-s-Takt.
+- [ ] Antippen beendet das Klingeln; ohne Antippen hört es nach 60 s auf.
+- [ ] Lautstärke und Ton prüfen (2,7 kHz, 50 % Tastgrad); ggf. Frequenz anpassen.
+
 ## Aus der Doku erschlossen, unbedingt prüfen
 
 | Was | Annahme | Quelle |
@@ -66,3 +72,4 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 | IP2315 (Lader) | nicht dauerhaft am Bus lassen, PYG11 bleibt aus | M5Stack-Doku |
 | Wecken aus Light Sleep | FT6336-INT (GPIO 4) und Tasten (GPIO 2, 3) sind low-aktiv, Pull-ups intern; der Touch-Controller meldet im Ruhezustand eine Berührung per INT | Schaltplan, FT6336-Datenblatt (Modus „Monitor“) |
 | Ladezustand | nicht auslesbar (Lader IP2315 nicht angebunden), Anzeige ohne „lädt“ | M5Stack-Doku |
+| Summer | passiver Piezo an GPIO 42, per PWM (LEDC) | Pinout |

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "mc_display.h"
+#include "mc_alarm.h"
 #include "mc_frontlight.h"
 #include "mc_power.h"
 
@@ -10,6 +11,7 @@ typedef struct {
     const mc_display_panel_t *panel;
     const mc_frontlight_backend_t *frontlight;
     const mc_power_backend_t *power; /* sleep and battery */
+    const mc_alarm_backend_t *alarm; /* buzzer */
     /* Ed25519 keys of the trusted app catalogs (32 bytes each). */
     const uint8_t (*catalog_keys)[32];
     size_t catalog_key_count;

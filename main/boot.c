@@ -7,6 +7,7 @@
 #include "app_notes.h"
 #include "app_settings.h"
 #include "app_store.h"
+#include "mc_alarm.h"
 #include "mc_boot.h"
 #include "mc_clock.h"
 #include "mc_crash.h"
@@ -86,6 +87,35 @@ static mc_err_t fs_list(const char *app_id, mc_fs_area_t area, uint32_t index, c
     return mc_fs_app_list(app_id, (int)area, index, name, name_size, size);
 }
 
+/* Alarms (the gate type has the same fields as the service's). */
+static mc_err_t alarm_get(int index, mc_gate_alarm_t *out)
+{
+    mc_alarm_t a;
+    mc_err_t err = mc_alarm_get(index, &a);
+    if (err == MC_OK) {
+        *out = (mc_gate_alarm_t){.used = a.used, .on = a.on, .hour = a.hour, .minute = a.minute, .days = a.days};
+    }
+    return err;
+}
+
+static mc_err_t alarm_set(int index, const mc_gate_alarm_t *in)
+{
+    mc_alarm_t a = {.used = in->used, .on = in->on, .hour = in->hour, .minute = in->minute, .days = in->days};
+    return mc_alarm_set(index, &a);
+}
+
+static mc_err_t timer_stop(void)
+{
+    mc_alarm_timer_stop();
+    return MC_OK;
+}
+
+static mc_err_t timer_left(uint32_t *seconds)
+{
+    *seconds = mc_alarm_timer_left_s();
+    return MC_OK;
+}
+
 static mc_err_t power_info(mc_power_info_t *out)
 {
     mc_power_battery_t b;
@@ -159,6 +189,10 @@ void mc_boot(const mc_board_t *board)
         MC_LOGI(TAG, "no display panel yet");
     }
     mc_frontlight_init(board ? board->frontlight : NULL);
+    err = mc_alarm_init(board ? board->alarm : NULL, app_clock_manifest.id);
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "alarms: %s", mc_err_name(err));
+    }
     err = mc_power_init(board ? board->power : NULL);
     if (err != MC_OK) {
         MC_LOGE(TAG, "power service: %s", mc_err_name(err));
@@ -189,6 +223,11 @@ void mc_boot(const mc_board_t *board)
         .fs_list = fs_list,
         .fs_write = mc_fs_app_write,
         .fs_remove = mc_fs_app_remove,
+        .alarm_get = alarm_get,
+        .alarm_set = alarm_set,
+        .timer_start = mc_alarm_timer_start,
+        .timer_stop = timer_stop,
+        .timer_left = timer_left,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {

@@ -38,6 +38,7 @@ int main(void)
 #endif
 
     RUN(test_display_async); /* changes how the display refreshes */
+    RUN(test_alarm);
     RUN(test_power);         /* last: starts the power task */
 
     if (mc_test_failures) {

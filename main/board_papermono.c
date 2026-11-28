@@ -4,6 +4,8 @@
  */
 #include "board_papermono.h"
 #include "driver/gpio.h"
+#include "driver/ledc.h"
+#include "esp_timer.h"
 #include "driver/spi_master.h"
 #include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
@@ -38,6 +40,7 @@ static bool s_has_ioe, s_has_pm1, s_has_touch;
 static mc_display_panel_t s_panel;
 static mc_frontlight_backend_t s_light;
 static mc_power_backend_t s_power;
+static mc_alarm_backend_t s_buzzer;
 static mc_board_t s_board;
 
 /* ---- E-paper ------------------------------------------------------------- */
@@ -156,6 +159,54 @@ static int power_battery_mv(void *ctx)
     return s_has_pm1 && mc_pm1_battery_mv(&s_pm1, &mv) == MC_OK ? (int)mv : -1;
 }
 
+/* ---- buzzer ------------------------------------------------------------- */
+
+#define BUZZER_HZ 2700 /* typical resonance of small piezo buzzers */
+#define BEEP_US 400000
+static esp_timer_handle_t s_beep_timer;
+static bool s_beep_on;
+
+static void beep_tick(void *arg)
+{
+    (void)arg;
+    s_beep_on = !s_beep_on;
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, s_beep_on ? 512 : 0); /* 50 % of 10 bit */
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
+}
+
+static void buzzer_ring(void *ctx, bool on)
+{
+    (void)ctx;
+    if (on) {
+        esp_timer_start_periodic(s_beep_timer, BEEP_US);
+        return;
+    }
+    esp_timer_stop(s_beep_timer);
+    s_beep_on = true;
+    beep_tick(NULL); /* off */
+}
+
+static bool buzzer_init(void)
+{
+    ledc_timer_config_t t = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .timer_num = LEDC_TIMER_1,
+        .duty_resolution = LEDC_TIMER_10_BIT,
+        .freq_hz = BUZZER_HZ,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ledc_channel_config_t c = {
+        .gpio_num = MC_BOARD_BUZZER,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_1,
+        .timer_sel = LEDC_TIMER_1,
+        .duty = 0,
+    };
+    esp_timer_create_args_t a = {.callback = beep_tick, .name = "beep"};
+    return ledc_timer_config(&t) == ESP_OK && ledc_channel_config(&c) == ESP_OK &&
+           esp_timer_create(&a, &s_beep_timer) == ESP_OK;
+}
+
 static void keys_init(void)
 {
     gpio_config_t io = {
@@ -221,6 +272,10 @@ const mc_board_t *mc_board_papermono_init(void)
     keys_init();
     s_power = (mc_power_backend_t){.sleep = power_sleep, .battery_mv = power_battery_mv};
     s_board.power = &s_power;
+    if (buzzer_init()) {
+        s_buzzer = (mc_alarm_backend_t){.ring = buzzer_ring};
+        s_board.alarm = &s_buzzer;
+    }
     return &s_board;
 }
 

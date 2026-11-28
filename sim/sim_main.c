@@ -29,6 +29,7 @@
 
 #include "app_clock.h"
 #include "app_hello.h"
+#include "mc_alarm.h"
 #include "mc_boot.h"
 #include "mc_crypto.h"
 #include "mc_display.h"
@@ -87,6 +88,13 @@ static int sim_charging(void *ctx)
 {
     (void)ctx;
     return 0;
+}
+
+/* The simulator has no buzzer: the log says when it would sound. */
+static void sim_ring(void *ctx, bool on)
+{
+    (void)ctx;
+    printf("buzzer %s\n", on ? "on" : "off");
 }
 
 /* PaperMono: 3.97" diagonal at 480 x 800 -> about 235 pixels per inch. */
@@ -282,6 +290,16 @@ static void run_demo(bool headless)
         SDL_Delay(10);
     }
     pump(400);
+
+    mc_alarm_timer_start(1); /* as if set in the clock app */
+    for (int i = 0; i < 300 && !mc_alarm_ringing(); i++) {
+        SDL_Delay(10);
+    }
+    pump(600);
+    shot(); /* 20 timer rings */
+    tap(240, 400); /* tap: stop */
+    pump(400);
+    printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }
@@ -432,9 +450,11 @@ int main(int argc, char **argv)
     s_wake_lock = SDL_CreateMutex();
     s_wake_cond = SDL_CreateCond();
     const mc_power_backend_t power = {.sleep = sim_sleep, .battery_mv = sim_battery_mv, .charging = sim_charging};
+    const mc_alarm_backend_t buzzer = {.ring = sim_ring};
     const mc_board_t board = {.panel = &panel,
                               .frontlight = &light,
                               .power = &power,
+                              .alarm = &buzzer,
                               .catalog_keys = key,
                               .catalog_key_count = key_count};
     mc_boot(&board);

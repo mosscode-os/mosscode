@@ -40,6 +40,11 @@ typedef struct {
                         uint32_t *size);
     mc_err_t (*fs_write)(const char *app_id, const char *name, const void *data, size_t len);
     mc_err_t (*fs_remove)(const char *app_id, const char *name);
+    mc_err_t (*alarm_get)(int index, mc_gate_alarm_t *out);
+    mc_err_t (*alarm_set)(int index, const mc_gate_alarm_t *alarm);
+    mc_err_t (*timer_start)(uint32_t seconds);
+    mc_err_t (*timer_stop)(void);
+    mc_err_t (*timer_left)(uint32_t *seconds);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -89,6 +94,11 @@ typedef enum {
     MC_OP_FS_LIST,
     MC_OP_FS_WRITE,
     MC_OP_FS_REMOVE,
+    MC_OP_ALARM_GET,
+    MC_OP_ALARM_SET,
+    MC_OP_TIMER_START,
+    MC_OP_TIMER_STOP,
+    MC_OP_TIMER_LEFT,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

@@ -95,7 +95,8 @@ void mc_display_ui_render_now(void);
  *  A press counts as user activity (power service). */
 void mc_display_pointer(int x, int y, bool pressed);
 
-/** Ignores the current touch until the finger lifts (after it woke the device). */
+/** After a wake-up: ignores the touch that is down now or starts within
+ *  300 ms (it woke the device), until the finger lifts. */
 void mc_display_pointer_suppress(void);
 
 void mc_display_clear(mc_gray_t gray);

@@ -1,6 +1,9 @@
-/* Clock: large time, date and uptime. Updates once a minute, or every
- * second when "Sekunden anzeigen" is on (shows the refresh planner at work). */
+/* Clock: large time, date and uptime, a countdown timer and daily alarms.
+ * Updates once a minute, or every second when "Sekunden anzeigen" is on
+ * (shows the refresh planner at work). The timer shows when it ends instead
+ * of counting down, so the E-paper does not refresh every second. */
 #include <stdio.h>
+#include <string.h>
 
 #include "app_clock.h"
 
@@ -8,19 +11,124 @@ const mc_app_manifest_t app_clock_manifest = {
     .id = "os.mosscode.clock",
     .name = "Uhr",
     .version = "0.1.0",
-    .caps = 0,
+    .caps = MC_CAP_NOTIFY, /* alarms and timer ring with a notification */
     .psram_kib = 0,
-    .stack_kib = 4,
+    .stack_kib = 6,
     .icon = MC_ICON_BELL,
 };
 
 static const char *const WEEKDAYS[7] = {"Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"};
 
+static const struct {
+    uint32_t s;
+    const char *text;
+} TIMERS[] = {{60, "1 Minute"}, {300, "5 Minuten"}, {600, "10 Minuten"}, {1800, "30 Minuten"}};
+#define TIMERS_N (sizeof(TIMERS) / sizeof(TIMERS[0]))
+
 typedef struct {
     mc_app_t *app;
     mc_ui_id_t time, date, uptime, seconds;
+    mc_ui_id_t timer_text, timer_items[TIMERS_N], timer_stop;
+    mc_ui_id_t alarm_list, alarm_items[MC_GATE_ALARM_MAX], alarm_input, alarm_clean, alarm_text;
+    int alarm_index[MC_GATE_ALARM_MAX];
+    int alarm_n;
     bool with_seconds;
 } page_t;
+
+/* "7:30", "07.30" or "730" -> hour and minute. */
+static bool parse_time(const char *s, int *h, int *m)
+{
+    int d[4], n = 0;
+    bool sep = false;
+    for (; *s; s++) {
+        if (*s >= '0' && *s <= '9') {
+            if (n == 4) {
+                return false;
+            }
+            d[n++] = *s - '0';
+        } else if ((*s == ':' || *s == '.') && !sep && n > 0) {
+            sep = true;
+            if (n == 1) { /* "7:30" */
+                d[1] = d[0];
+                d[0] = 0;
+                n = 2;
+            }
+        } else if (*s != ' ') {
+            return false;
+        }
+    }
+    if (n == 3) { /* "730" */
+        d[3] = d[2];
+        d[2] = d[1];
+        d[1] = d[0];
+        d[0] = 0;
+        n = 4;
+    }
+    if (n != 4) {
+        return false;
+    }
+    *h = d[0] * 10 + d[1];
+    *m = d[2] * 10 + d[3];
+    return *h <= 23 && *m <= 59;
+}
+
+static void show_timer(page_t *p)
+{
+    uint32_t left = 0;
+    char t[64];
+    mc_datetime_t now;
+    if (mc_gate_timer_left(p->app, &left) != MC_OK || left == 0) {
+        snprintf(t, sizeof(t), "Kein Timer");
+    } else if (mc_gate_time_local(p->app, &now) == MC_OK) {
+        int end = (now.hour * 3600 + now.minute * 60 + now.second + (int)left) % 86400;
+        snprintf(t, sizeof(t), "Läuft bis %02d:%02d:%02d", end / 3600, end / 60 % 60, end % 60);
+    } else {
+        snprintf(t, sizeof(t), "Läuft noch %u min", (unsigned)((left + 59) / 60));
+    }
+    mc_gate_ui_set_text(p->app, p->timer_text, t);
+}
+
+static void show_alarms(page_t *p)
+{
+    if (p->alarm_list) {
+        mc_gate_ui_remove(p->app, p->alarm_list);
+    }
+    mc_gate_ui_add(p->app, MC_UI_ROOT, MC_UI_LIST, NULL, &p->alarm_list);
+    p->alarm_n = 0;
+    for (int i = 0; i < MC_GATE_ALARM_MAX; i++) {
+        mc_gate_alarm_t a;
+        if (mc_gate_alarm_get(p->app, i, &a) != MC_OK || !a.used) {
+            continue;
+        }
+        char t[48];
+        snprintf(t, sizeof(t), "%02d:%02d · täglich · %s", a.hour, a.minute, a.on ? "an" : "aus");
+        p->alarm_index[p->alarm_n] = i;
+        mc_gate_ui_add(p->app, p->alarm_list, MC_UI_LIST_ITEM, t, &p->alarm_items[p->alarm_n]);
+        p->alarm_n++;
+    }
+    mc_gate_ui_set_text(p->app, p->alarm_text,
+                        p->alarm_n ? "Antippen schaltet ein oder aus." : "Noch kein Wecker gestellt.");
+}
+
+static void add_alarm(page_t *p, const char *text)
+{
+    int h, m;
+    if (!parse_time(text, &h, &m)) {
+        mc_gate_ui_set_text(p->app, p->alarm_text, "Bitte als Uhrzeit eingeben, z. B. 7:30.");
+        return;
+    }
+    for (int i = 0; i < MC_GATE_ALARM_MAX; i++) {
+        mc_gate_alarm_t a;
+        if (mc_gate_alarm_get(p->app, i, &a) == MC_OK && !a.used) {
+            a = (mc_gate_alarm_t){.used = true, .on = true, .hour = (uint8_t)h, .minute = (uint8_t)m,
+                                  .days = MC_GATE_ALARM_DAILY};
+            mc_gate_alarm_set(p->app, i, &a);
+            show_alarms(p);
+            return;
+        }
+    }
+    mc_gate_ui_set_text(p->app, p->alarm_text, "Mehr als vier Wecker gehen nicht.");
+}
 
 /* Shows the time; returns the milliseconds until the display must change. */
 static uint32_t show(page_t *p)
@@ -60,17 +168,40 @@ mc_err_t app_clock_main(mc_app_t *app)
     if ((err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BIG, "", &p.time)) != MC_OK) {
         return err == MC_ERR_NOT_SUPPORTED ? MC_OK : err;
     }
+    mc_ui_id_t list;
     if ((err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, "", &p.date)) != MC_OK ||
         (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, "", &p.uptime)) != MC_OK ||
-        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_SWITCH, "Sekunden anzeigen", &p.seconds)) != MC_OK) {
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_SWITCH, "Sekunden anzeigen", &p.seconds)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, "Timer", NULL)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, "", &p.timer_text)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_LIST, NULL, &list)) != MC_OK) {
         return err;
     }
+    for (size_t i = 0; i < TIMERS_N; i++) {
+        if ((err = mc_gate_ui_add(app, list, MC_UI_LIST_ITEM, TIMERS[i].text, &p.timer_items[i])) != MC_OK) {
+            return err;
+        }
+    }
+    if ((err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BUTTON, "Timer stoppen", &p.timer_stop)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, "Wecker", NULL)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_INPUT, "Neue Weckzeit, z. B. 7:30", &p.alarm_input)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, "", &p.alarm_text)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BUTTON, "Ausgeschaltete löschen", &p.alarm_clean)) != MC_OK) {
+        return err;
+    }
+    show_timer(&p);
+    show_alarms(&p);
 
     for (;;) {
         uint32_t wait = show(&p);
+        uint32_t left = 0;
+        if (mc_gate_timer_left(app, &left) == MC_OK && left && left * 1000u + 500u < wait) {
+            wait = left * 1000u + 500u; /* show "Kein Timer" when it rang */
+        }
         mc_ui_event_t ev;
         err = mc_gate_ui_next_event(app, &ev, wait);
         if (err == MC_ERR_TIMEOUT) {
+            show_timer(&p);
             continue;
         }
         if (err != MC_OK) {
@@ -81,6 +212,43 @@ mc_err_t app_clock_main(mc_app_t *app)
         }
         if (ev.kind == MC_UI_EV_CHANGE && ev.id == p.seconds) {
             p.with_seconds = ev.value != 0;
+        } else if (ev.kind == MC_UI_EV_CHANGE && ev.id == p.alarm_input) {
+            char text[MC_UI_INPUT_BUF];
+            if (mc_gate_ui_get_text(app, p.alarm_input, text, sizeof(text)) == MC_OK) {
+                add_alarm(&p, text);
+                mc_gate_ui_set_text(app, p.alarm_input, "");
+            }
+        } else if (ev.kind == MC_UI_EV_CLICK && ev.id == p.timer_stop) {
+            mc_gate_timer_stop(app);
+            show_timer(&p);
+        } else if (ev.kind == MC_UI_EV_CLICK && ev.id == p.alarm_clean) {
+            for (int i = 0; i < MC_GATE_ALARM_MAX; i++) {
+                mc_gate_alarm_t a;
+                if (mc_gate_alarm_get(app, i, &a) == MC_OK && a.used && !a.on) {
+                    a.used = false;
+                    mc_gate_alarm_set(app, i, &a);
+                }
+            }
+            show_alarms(&p);
+        } else if (ev.kind == MC_UI_EV_CLICK) {
+            for (size_t i = 0; i < TIMERS_N; i++) {
+                if (ev.id == p.timer_items[i]) {
+                    mc_gate_timer_start(app, TIMERS[i].s);
+                    show_timer(&p);
+                }
+            }
+            for (int i = 0; i < p.alarm_n; i++) {
+                mc_gate_alarm_t a;
+                if (ev.id == p.alarm_items[i] && mc_gate_alarm_get(app, p.alarm_index[i], &a) == MC_OK) {
+                    a.on = !a.on;
+                    mc_gate_alarm_set(app, p.alarm_index[i], &a);
+                    show_alarms(&p);
+                    break;
+                }
+            }
+        } else if (ev.kind == MC_UI_EV_FOREGROUND) {
+            show_timer(&p);
+            show_alarms(&p);
         }
     }
 }

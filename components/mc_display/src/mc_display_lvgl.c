@@ -6,6 +6,7 @@
 #include "mc_display_lvgl.h"
 #include "mc_lock.h"
 #include "mc_log.h"
+#include "mc_clock.h"
 #include "mc_mutex.h"
 #include "mc_power.h"
 #include "mc_tasks.h"
@@ -25,7 +26,9 @@ static mc_lock_t s_pointer_lock = MC_LOCK_INIT;
 static struct {
     int x, y;
     bool pressed;
-    bool suppress; /* ignore the finger until it lifts (it just woke the device) */
+    bool raw;      /* finger down, as reported */
+    bool suppress; /* ignore the finger until it lifts (it woke the device) */
+    int64_t suppress_until; /* a touch starting before this uptime is that finger too */
 } s_pointer;
 
 /* ---- LVGL heap (LV_STDLIB_CUSTOM) on top of mc_mem ---------------------- */
@@ -373,9 +376,14 @@ void mc_display_ui_render_now(void)
 
 void mc_display_pointer(int x, int y, bool pressed)
 {
+    int64_t now = mc_clock_uptime_ms();
     mc_lock(&s_pointer_lock);
     s_pointer.x = x;
     s_pointer.y = y;
+    if (pressed && !s_pointer.raw && now < s_pointer.suppress_until) {
+        s_pointer.suppress = true; /* the touch that woke the device, seen late */
+    }
+    s_pointer.raw = pressed;
     if (!pressed) {
         s_pointer.suppress = false;
     }
@@ -388,8 +396,10 @@ void mc_display_pointer(int x, int y, bool pressed)
 
 void mc_display_pointer_suppress(void)
 {
+    int64_t now = mc_clock_uptime_ms();
     mc_lock(&s_pointer_lock);
-    s_pointer.suppress = true;
+    s_pointer.suppress = s_pointer.raw;
+    s_pointer.suppress_until = now + 300;
     s_pointer.pressed = false;
     mc_unlock(&s_pointer_lock);
 }

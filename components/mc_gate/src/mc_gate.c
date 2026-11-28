@@ -48,6 +48,11 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_FS_LIST] = {"fs_list", MC_CAP_SD},
     [MC_OP_FS_WRITE] = {"fs_write", MC_CAP_SD},
     [MC_OP_FS_REMOVE] = {"fs_remove", MC_CAP_SD},
+    [MC_OP_ALARM_GET] = {"alarm_get", MC_CAP_NOTIFY},
+    [MC_OP_ALARM_SET] = {"alarm_set", MC_CAP_NOTIFY},
+    [MC_OP_TIMER_START] = {"timer_start", MC_CAP_NOTIFY},
+    [MC_OP_TIMER_STOP] = {"timer_stop", MC_CAP_NOTIFY},
+    [MC_OP_TIMER_LEFT] = {"timer_left", MC_CAP_NOTIFY},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -279,6 +284,48 @@ mc_err_t mc_gate_devmode_set(mc_app_t *app, bool on)
 {
     ENTER(app, MC_OP_DEVMODE_SET);
     return s_ops.devmode_set ? s_ops.devmode_set(on) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_alarm_get(mc_app_t *app, int index, mc_gate_alarm_t *out)
+{
+    ENTER(app, MC_OP_ALARM_GET);
+    if (index < 0 || index >= MC_GATE_ALARM_MAX || !out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.alarm_get ? s_ops.alarm_get(index, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_alarm_set(mc_app_t *app, int index, const mc_gate_alarm_t *alarm)
+{
+    ENTER(app, MC_OP_ALARM_SET);
+    if (index < 0 || index >= MC_GATE_ALARM_MAX || !alarm || (alarm->used && (alarm->hour > 23 || alarm->minute > 59))) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.alarm_set ? s_ops.alarm_set(index, alarm) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_timer_start(mc_app_t *app, uint32_t seconds)
+{
+    ENTER(app, MC_OP_TIMER_START);
+    if (seconds == 0 || seconds > 24u * 3600u) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.timer_start ? s_ops.timer_start(seconds) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_timer_stop(mc_app_t *app)
+{
+    ENTER(app, MC_OP_TIMER_STOP);
+    return s_ops.timer_stop ? s_ops.timer_stop() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_timer_left(mc_app_t *app, uint32_t *seconds)
+{
+    ENTER(app, MC_OP_TIMER_LEFT);
+    if (!seconds) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.timer_left ? s_ops.timer_left(seconds) : MC_ERR_NOT_SUPPORTED;
 }
 
 static bool area_ok(mc_fs_area_t area)

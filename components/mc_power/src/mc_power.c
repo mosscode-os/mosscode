@@ -1,5 +1,6 @@
 #include "mc_power.h"
 
+#include "mc_alarm.h"
 #include "mc_clock.h"
 #include "mc_frontlight.h"
 #include "mc_lock.h"
@@ -132,7 +133,7 @@ static void power_task(void *arg)
         int64_t now = mc_clock_uptime_ms();
         mc_lock(&s_lock);
         bool due = s_sleep_req ||
-                   (s_idle_s && now - s_last_activity >= (int64_t)s_idle_s * 1000);
+                   (s_idle_s && now - s_last_activity >= (int64_t)s_idle_s * 1000 && !mc_alarm_ringing());
         s_sleep_req = false;
         if (due) {
             s_sleeping = true;
@@ -146,8 +147,15 @@ static void power_task(void *arg)
         MC_LOGI(TAG, "standby");
         notify(true); /* standby screen, waits for its refresh */
         mc_frontlight_suspend(true);
-        while (!b.sleep(b.ctx, UINT32_MAX)) {
-            /* woken by a timer, not by the user: sleep on */
+        for (;;) {
+            /* Wake up in time for the next alarm or timer. */
+            uint32_t max = mc_alarm_ms_until_next();
+            if (b.sleep(b.ctx, max < 500 ? 500 : max)) {
+                break; /* the user */
+            }
+            if (mc_alarm_poll()) {
+                break; /* it rings: show it */
+            }
         }
         mc_frontlight_suspend(false);
         mc_lock(&s_lock);

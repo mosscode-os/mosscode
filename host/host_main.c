@@ -13,9 +13,13 @@ int main(void)
     if (mc_shell_launch(app_hello_manifest.id) != 0) {
         return 1;
     }
-    if (!mc_tasks_wait_idle(5000)) {
-        fprintf(stderr, "tasks still running after 5 s\n");
-        return 1;
+    /* OS tasks (alarms) keep running; the app must end by itself. */
+    for (int t = 0; mc_shell_running(app_hello_manifest.id); t += 10) {
+        if (t >= 5000) {
+            fprintf(stderr, "app still running after 5 s\n");
+            return 1;
+        }
+        mc_tasks_sleep_ms(10);
     }
     return 0;
 }

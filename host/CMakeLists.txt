@@ -49,7 +49,7 @@ add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_compile_options(vmlib PRIVATE -w -fno-sanitize=all)
 target_link_libraries(vmlib PUBLIC m Threads::Threads)
 
-foreach(c mc_base mc_crypto mc_spore mc_fonts mc_mem mc_tasks mc_settings mc_fs mc_power mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
+foreach(c mc_base mc_crypto mc_spore mc_fonts mc_mem mc_tasks mc_settings mc_fs mc_alarm mc_power mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
 foreach(a app_hello app_settings app_clock app_notes app_store)
@@ -58,7 +58,7 @@ endforeach()
 
 # Everything the boot sequence links (apps first, base last).
 set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store mc_pkg mc_wasm mc_shell mc_gate mc_notify
-    mc_clock mc_frontlight mc_crash mc_display mc_power mc_fs mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
+    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_fs mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
@@ -88,7 +88,8 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_fs.c
   ${MC_ROOT}/test/host/test_pkg.c
   ${MC_ROOT}/test/host/test_pkg_util.c
-  ${MC_ROOT}/test/host/test_power.c)
+  ${MC_ROOT}/test/host/test_power.c
+  ${MC_ROOT}/test/host/test_alarm.c)
 target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host)
 target_link_libraries(mc_tests PRIVATE ${MC_OS_LIBS})
 add_test(NAME unit COMMAND mc_tests)
