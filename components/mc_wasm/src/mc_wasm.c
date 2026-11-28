@@ -20,6 +20,40 @@ static mc_lock_t s_lock = MC_LOCK_INIT;
 static mc_wasm_app_t s_apps[MC_WASM_MAX_APPS];
 static bool s_ready;
 
+/* Instances that run right now, for mc_wasm_terminate(). */
+static struct {
+    const char *id;
+    wasm_module_inst_t inst;
+} s_running[MC_WASM_MAX_APPS];
+
+static void set_running(const char *id, wasm_module_inst_t inst)
+{
+    mc_lock(&s_lock);
+    for (size_t i = 0; i < MC_WASM_MAX_APPS; i++) {
+        if (inst ? !s_running[i].inst : s_running[i].id == id) {
+            s_running[i].id = inst ? id : NULL;
+            s_running[i].inst = inst;
+            break;
+        }
+    }
+    mc_unlock(&s_lock);
+}
+
+mc_err_t mc_wasm_terminate(const char *app_id)
+{
+    mc_err_t err = MC_ERR_NOT_FOUND;
+    mc_lock(&s_lock);
+    for (size_t i = 0; app_id && i < MC_WASM_MAX_APPS; i++) {
+        if (s_running[i].inst && strcmp(s_running[i].id, app_id) == 0) {
+            wasm_runtime_terminate(s_running[i].inst);
+            err = MC_OK;
+            break;
+        }
+    }
+    mc_unlock(&s_lock);
+    return err;
+}
+
 /* ---- memory for WAMR ----------------------------------------------------- */
 
 static void *rt_malloc(unsigned int size)
@@ -313,9 +347,12 @@ mc_err_t mc_wasm_app_main(mc_app_t *app)
         goto out;
     }
     uint32_t argv[1] = {0};
-    if (!wasm_runtime_call_wasm(env, fn, 0, argv)) {
+    set_running(wa->manifest->id, inst);
+    bool ok = wasm_runtime_call_wasm(env, fn, 0, argv);
+    set_running(wa->manifest->id, NULL);
+    if (!ok) {
         snprintf(error, sizeof(error), "%s", wasm_runtime_get_exception(inst));
-        err = MC_ERR_IO;
+        err = MC_ERR_CRASHED;
         goto out;
     }
     err = (mc_err_t)(int32_t)argv[0];

@@ -27,6 +27,7 @@ typedef enum {
     MC_ERR_FULL = -9,
     MC_ERR_IO = -10,
     MC_ERR_TIMEOUT = -11,
+    MC_ERR_CRASHED = -12, /**< an app ended with a trap or was stopped by force */
 } mc_err_t;
 
 /** Local date and time. */

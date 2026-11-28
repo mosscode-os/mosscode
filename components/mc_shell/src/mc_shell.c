@@ -1,6 +1,8 @@
 #include <string.h>
 
+#include "mc_crash.h"
 #include "mc_display.h"
+#include "mc_notify.h"
 #include "mc_lock.h"
 #include "mc_log.h"
 #include "mc_shell_internal.h"
@@ -9,6 +11,7 @@
 static const char *TAG = "mc_shell";
 static mc_lock_t s_lock = MC_LOCK_INIT;
 static mc_shell_entry_t s_apps[MC_SHELL_MAX_APPS];
+static uint32_t s_quit_timeout_ms = MC_SHELL_QUIT_TIMEOUT_MS;
 
 /* Caller holds s_lock. */
 static mc_shell_entry_t *find_locked(const char *id)
@@ -137,12 +140,30 @@ static void reset_events(mc_shell_entry_t *e)
 
 /* ---- lifecycle --------------------------------------------------------- */
 
+static void book_crash(mc_shell_entry_t *e, const char *text)
+{
+    const char *id = e->app.manifest->id;
+    mc_crash_record(id);
+    if (text) {
+        mc_notify_post(id, text);
+    }
+    if (mc_crash_safe_mode(id) && (e->app.manifest->caps & MC_CAP_BACKGROUND)) {
+        mc_notify_post(id, "Abgesicherter Modus: läuft nicht mehr im Hintergrund.");
+    }
+}
+
 static void app_task(void *arg)
 {
     mc_shell_entry_t *e = arg;
     mc_err_t err = e->app.main(e->ctx);
     if (err != MC_OK) {
         MC_LOGW(TAG, "%s ended with %s", e->app.manifest->id, mc_err_name(err));
+    }
+    mc_lock(&s_lock);
+    bool killed = e->killed;
+    mc_unlock(&s_lock);
+    if (err == MC_ERR_CRASHED) {
+        book_crash(e, killed ? NULL : "Ist abgestürzt.");
     }
     mc_gate_app_close(e->ctx); /* calls back app_closed: page goes away */
     mc_lock(&s_lock);
@@ -161,6 +182,8 @@ mc_err_t mc_shell_launch(const char *app_id)
     mc_err_t err = !e ? MC_ERR_NOT_FOUND : e->running ? MC_ERR_INVALID_STATE : MC_OK;
     if (err == MC_OK) {
         e->running = true;
+        e->run++;
+        e->killed = false;
     }
     mc_unlock(&s_lock);
     if (err != MC_OK) {
@@ -226,6 +249,63 @@ mc_err_t mc_shell_open(const char *app_id)
     return err;
 }
 
+/* Waits for the quit timeout; then the app is stopped by force or reported. */
+static void reaper_task(void *arg)
+{
+    mc_shell_entry_t *e = arg;
+    mc_lock(&s_lock);
+    uint32_t run = e->stop_run;
+    uint32_t timeout = s_quit_timeout_ms;
+    mc_unlock(&s_lock);
+
+    /* Ends early once the app is gone, so it does not hold a task slot. */
+    for (uint32_t waited = 0; waited < timeout; waited += 20) {
+        mc_lock(&s_lock);
+        bool gone = !e->running || e->run != run;
+        mc_unlock(&s_lock);
+        if (gone) {
+            return;
+        }
+        mc_tasks_sleep_ms(20);
+    }
+
+    mc_lock(&s_lock);
+    bool stuck = e->running && e->run == run && !e->killed;
+    if (stuck && e->app.kill) {
+        e->killed = true;
+    }
+    mc_unlock(&s_lock);
+    if (!stuck) {
+        return;
+    }
+    const char *id = e->app.manifest->id;
+    if (e->app.kill && e->app.kill(id) == MC_OK) {
+        MC_LOGW(TAG, "%s ignored QUIT for %u ms, stopped by force", id, (unsigned)timeout);
+        mc_shell_push_event(e, MC_UI_EV_QUIT, MC_UI_ROOT, 0); /* wakes it if it waits */
+        mc_notify_post(id, "Reagierte nicht und wurde beendet.");
+    } else {
+        MC_LOGE(TAG, "%s ignores QUIT and cannot be stopped", id);
+        mc_notify_post(id, "Reagiert nicht. Ein Neustart des Geräts beendet sie.");
+    }
+}
+
+void mc_shell_request_stop(mc_shell_entry_t *e)
+{
+    mc_lock(&s_lock);
+    bool running = e->running;
+    e->stop_run = e->run;
+    mc_unlock(&s_lock);
+    if (!running) {
+        return;
+    }
+    mc_shell_push_event(e, MC_UI_EV_QUIT, MC_UI_ROOT, 0);
+    mc_task_params_t p = {.owner = "os", .name = "reaper", .fn = reaper_task, .arg = e, .stack_bytes = 4096,
+                          .priority = 3};
+    if (mc_tasks_start(&p) != MC_OK) {
+        MC_LOGW(TAG, "no task for the quit timeout of %s", e->app.manifest->id);
+    }
+}
+
 mc_err_t mc_shell_stop(const char *app_id)
 {
     mc_shell_entry_t *e = mc_shell_find(app_id);
@@ -235,8 +315,40 @@ mc_err_t mc_shell_stop(const char *app_id)
     if (!mc_shell_running(app_id)) {
         return MC_ERR_INVALID_STATE;
     }
-    mc_shell_push_event(e, MC_UI_EV_QUIT, MC_UI_ROOT, 0);
+    mc_shell_request_stop(e);
     return MC_OK;
+}
+
+void mc_shell_set_quit_timeout(uint32_t ms)
+{
+    mc_lock(&s_lock);
+    s_quit_timeout_ms = ms;
+    mc_unlock(&s_lock);
+}
+
+bool mc_shell_may_background(const char *app_id)
+{
+    mc_shell_entry_t *e = mc_shell_find(app_id);
+    return e && (e->app.manifest->caps & MC_CAP_BACKGROUND) && !mc_crash_safe_mode(app_id);
+}
+
+mc_err_t mc_shell_record_crash_by_task(const char *task_name)
+{
+    if (!task_name || !*task_name) {
+        return MC_ERR_INVALID_ARG;
+    }
+    for (size_t i = 0;; i++) {
+        mc_shell_entry_t *e = mc_shell_entry(i);
+        if (!e) {
+            return MC_ERR_NOT_FOUND;
+        }
+        const mc_app_manifest_t *m = e->app.manifest;
+        const char *name = m->name ? m->name : m->id; /* the task name, cut like mc_tasks does */
+        if (strncmp(name, task_name, MC_TASK_NAME_MAX - 1) == 0) {
+            book_crash(e, "Ist beim letzten Mal abgestürzt.");
+            return MC_OK;
+        }
+    }
 }
 
 size_t mc_shell_running_count(void)

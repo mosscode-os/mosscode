@@ -19,7 +19,12 @@ typedef mc_err_t (*mc_app_main_t)(mc_app_t *app);
 typedef struct {
     const mc_app_manifest_t *manifest; /* must stay valid */
     mc_app_main_t main;
+    /* Optional: stops the app by force when it ignores MC_UI_EV_QUIT (WASM
+     * apps: mc_wasm_terminate). C apps cannot be stopped safely. */
+    mc_err_t (*kill)(const char *app_id);
 } mc_shell_app_t;
+
+#define MC_SHELL_QUIT_TIMEOUT_MS 3000
 
 /** Adds a built-in app. MC_ERR_INVALID_STATE if the id is already registered. */
 mc_err_t mc_shell_register(const mc_shell_app_t *app);
@@ -35,8 +40,24 @@ mc_err_t mc_shell_launch(const char *app_id);
  */
 mc_err_t mc_shell_open(const char *app_id);
 
-/** Asks a running app to end (MC_UI_EV_QUIT). */
+/**
+ * Asks a running app to end (MC_UI_EV_QUIT). If it still runs after the quit
+ * timeout, the shell stops it by force (kill) or, if that is not possible,
+ * tells the user. An app that ends with MC_ERR_CRASHED counts as crashed.
+ */
 mc_err_t mc_shell_stop(const char *app_id);
+
+/** Quit timeout in milliseconds (tests use a short one). */
+void mc_shell_set_quit_timeout(uint32_t ms);
+
+/**
+ * Books a crash for the app that ran in the task @p task_name (from the core
+ * dump after a reboot). MC_ERR_NOT_FOUND if no app ran under that name.
+ */
+mc_err_t mc_shell_record_crash_by_task(const char *task_name);
+
+/** True if the app may run in the background (capability and no safe mode). */
+bool mc_shell_may_background(const char *app_id);
 
 bool mc_shell_running(const char *app_id);
 size_t mc_shell_running_count(void);

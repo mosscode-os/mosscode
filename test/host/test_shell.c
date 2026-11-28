@@ -181,3 +181,37 @@ void test_shell_app_ui(void)
     CHECK(mc_shell_foreground() == NULL);
     mc_display_ui_render_now();
 }
+
+/* A C app that ignores QUIT cannot be stopped by force: the user is told. */
+static atomic_int s_stubborn_release;
+
+static mc_err_t stubborn_main(mc_app_t *app)
+{
+    (void)app;
+    while (!atomic_load(&s_stubborn_release)) {
+        sleep_ms(5);
+    }
+    return MC_OK;
+}
+
+static const mc_app_manifest_t s_stubborn = {.id = "test.stubborn", .name = "Stur", .stack_kib = 4};
+
+void test_shell_stop_timeout(void)
+{
+    mc_shell_set_quit_timeout(100);
+    mc_shell_app_t app = {.manifest = &s_stubborn, .main = stubborn_main};
+    CHECK_EQ(mc_shell_register(&app), MC_OK);
+    CHECK_EQ(mc_shell_launch("test.stubborn"), MC_OK);
+    CHECK_EQ(mc_shell_stop("test.stubborn"), MC_OK);
+    sleep_ms(400);
+    CHECK(mc_shell_running("test.stubborn"));
+    mc_notification_t n;
+    CHECK_EQ(mc_notify_list(&n, 1), 1);
+    CHECK_STR(n.app_id, "test.stubborn");
+    CHECK_STR(n.text, "Reagiert nicht. Ein Neustart des Geräts beendet sie.");
+    atomic_store(&s_stubborn_release, 1);
+    CHECK(mc_tasks_wait_idle(2000));
+    CHECK(!mc_shell_running("test.stubborn"));
+    CHECK_EQ(mc_shell_stop("test.stubborn"), MC_ERR_INVALID_STATE);
+    mc_shell_set_quit_timeout(MC_SHELL_QUIT_TIMEOUT_MS);
+}

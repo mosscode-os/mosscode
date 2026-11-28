@@ -12,6 +12,9 @@ typedef struct {
     mc_shell_app_t app;
     bool running;
     mc_app_t *ctx;
+    uint32_t run;      /* counts the starts, so a late stop does not hit a new run */
+    uint32_t stop_run; /* run that was asked to stop */
+    bool killed;       /* stopped by force in this run */
     /* Page and widgets; created on the first UI call, only under the UI lock. */
     mc_shell_appui_t *ui;
     /* Event queue, under the shell lock. */
@@ -31,6 +34,9 @@ const char *mc_shell_app_name(const char *app_id);
 /* Event queue of an app. Push is safe from any thread, also the UI thread. */
 void mc_shell_push_event(mc_shell_entry_t *e, mc_ui_event_kind_t kind, mc_ui_id_t id, int32_t value);
 mc_err_t mc_shell_pop_event(mc_shell_entry_t *e, mc_ui_event_t *ev, uint32_t timeout_ms);
+
+/* Sends QUIT and starts the timeout; safe from the UI thread. */
+void mc_shell_request_stop(mc_shell_entry_t *e);
 
 /* Foreground handling, caller holds the UI lock. NULL shows the home screen. */
 void mc_shell_show_locked(mc_shell_entry_t *e);

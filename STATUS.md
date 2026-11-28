@@ -1,7 +1,7 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.10.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
+- Version 0.11.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
 - Schichtregeln in `layers.conf`, Prüfskript `tools/check_layers.py` mit Tests; Repo ist ohne Verstöße.
 - Gate-Skelett: Capabilities, App-Kontext, Ops-Tabelle, Quoten, Ablehnung mit Logzeile; Voll-Refresh nur mit `EPD_REFRESH`.
@@ -17,6 +17,7 @@
 - Gate: `time_local`, `frontlight_set/get` (FRONTLIGHT), `sysinfo` (SYSTEM); Widgets Regler und große Anzeige.
 - Apps: Uhr (Minuten- oder Sekundentakt), Hallo, Notizen (Eingabe über OS-Tastatur, Abhaken, gespeichert), Einstellungen (Frontlicht, Bildschirm neu aufbauen, Systeminfo).
 - WebAssembly-Apps: `mc_wasm` (L5) mit WAMR 2.4.6 (Submodul, schneller Interpreter, kein AOT/WASI). Importe aus Modul `env` werden auf das Gate abgebildet; Zeiger geprüft (ungültig → `MC_ERR_INVALID_ARG`, kein Absturz), Speicher der Laufzeit über `mc_mem` (Quote `os.wasm`), linearer Speicher gegen die PSRAM-Quote der App geprüft. Sandbox-Tests (Zeiger, Rechte, Trap, Speicher, defektes Modul). Zähler-App aus dem SDK eingebettet.
+- App-Lebenszyklus (Welle 4 vorgezogen): `mc_shell_stop` mit Frist (3 s); WASM-Apps werden danach beendet (`mc_wasm_terminate`), C-Apps gemeldet. Absturzbuch `mc_crash` (Boot-Zähler, letzte 2 Abstürze je App); 2 Abstürze in 3 Boots = abgesicherter Modus (kein Hintergrund). WASM-Trap oder erzwungenes Ende = Absturz; auf dem Gerät Zuordnung über den Core Dump beim nächsten Boot.
 - Welle-1-Vorbereitung: `mc_board` (Pins, I2C-Bus) und Treiber für SSD1677 (OTP-Waveforms nach M5-Beispiel, Teil-Refresh s/w mit Punktraster, Voll-Refresh 4 Graustufen), FT6336G, RX8130, M5IOE1, M5PM1; Board-Verdrahtung in `main/board_papermono.c`, UI-Task. Bauen ohne Warnung, **ungetestet** – Checkliste `docs/bringup.md`.
 - Refresh-Planer kennt `partial_gray` des Panels; PaperMono und Simulator: Teilaktualisierung nur s/w, Grau als 2×2-Punktraster bis zum nächsten Voll-Refresh.
 - Eingabefeld (`MC_UI_INPUT`, max. 80 Zeichen, Puffer `MC_UI_INPUT_BUF`) und `ui_get_text`; OS-Tastatur der Shell mit deutscher QWERTZ-Belegung (ä, ö, ü, ß), ohne Cursor-Blinken und ohne Tasten-Popups (weniger Refreshs).
@@ -30,7 +31,8 @@
 - WASM-Apps von SD-Karte laden (braucht Dateisystem-Dienst und JSON-Manifest), Store (Welle 5).
 - Frontlicht, Systeminfo und Voll-Refresh auch als WASM-Importe.
 - Restliche Widgets aus dem Widget-Satz v1: Bild, Tab-Leiste; mehrzeiliges Eingabefeld.
-- Frist beim Beenden durchsetzen (App reagiert nicht auf QUIT), Pausieren ohne BACKGROUND (Welle 4).
+- WASM-Endlosschleifen ohne OS-Aufruf lassen sich noch nicht beenden (WAMR prüft das Ende-Flag nur nach Aufrufen); Lösung: Instruktionslimit oder Thread-Manager von WAMR.
+- Pausieren statt Beenden für Apps ohne BACKGROUND (Welle 4).
 - Uhrzeit auf dem Gerät stellen: RTC-Treiber RX8130 (Welle 1), NTP über WLAN (Welle 2).
 - Einstellungs-App, WLAN-Setup, OTA (Welle 2).
 - Refresh-Profil `text`: geglättete Schrift erzeugt Graustufen, daher wählt der Planer bei LVGL-Text fast immer den Teil-Refresh mit Graustufen. Mit echtem Panel abstimmen (1-Bit-Ausgabe für `text`, Dithering).
@@ -54,7 +56,8 @@
 - App-Liste (Registry der eingebauten Apps) liegt in der Shell (L5), nicht wie im Plan in L3: sie braucht Manifest und App-Kontext aus dem Gate (L4). Für Store-Apps später ggf. ein L3-Dienst für installierte Pakete.
 - App-UI: Widgets über IDs statt LVGL-Zeigern (passt für WASM), Ereignisse holt die App aus einer Warteschlange statt per Callback (einfacher für eigene Tasks und WASM). Die Shell stellt die UI-Ops als Callbacks im Gate bereit (nach oben nur über registrierte Callbacks).
 - Kontexte, die nicht über die Shell gestartet wurden, haben keine Seite: UI-Ops liefern `MC_ERR_NOT_SUPPORTED` wie ohne Display.
-- Zurück-Pfeil: Apps ohne `BACKGROUND` bekommen `MC_UI_EV_QUIT`, mit `BACKGROUND` nur `MC_UI_EV_BACKGROUND`.
+- Zurück-Pfeil: Apps ohne `BACKGROUND` (oder im abgesicherten Modus) bekommen `MC_UI_EV_QUIT` mit Frist, mit `BACKGROUND` nur `MC_UI_EV_BACKGROUND`.
+- C-Apps werden nie hart beendet (könnten Sperren halten); nur WASM-Apps.
 - Schriftwahl IBM Plex (Sans + Mono): technisch, passt zu Funk/Morse, gut lesbar bei 4 Graustufen; Vergleich mit 9 Kandidatinnen in `screenshots/schriften-vergleich.png` (außerhalb des Repos). „Plex“ ist Reserved Font Name, daher heißen die umgewandelten Schriften `mc_font_*`.
 - Schriften werden mit `lv_font_conv` (Node.js, per npx) einmalig erzeugt und als C-Dateien eingecheckt; der Build braucht kein Node.js. Quellschriften liegen mit Lizenzhinweis (OFL) in `tools/fonts/src`.
 - Textschrift wird am Bildschirm gesetzt und vererbt, weil das Mono-Theme seine Schrift nicht auf alle Widgets anwendet.

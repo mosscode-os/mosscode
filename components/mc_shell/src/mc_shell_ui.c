@@ -195,7 +195,7 @@ static void badge_clicked(lv_event_t *e)
     mc_notify_mark_all_read(); /* the listener schedules the update */
 }
 
-/* Back to the home screen. Apps without BACKGROUND are asked to quit. */
+/* Back to the home screen. Apps without BACKGROUND (or in safe mode) are asked to quit. */
 static void title_clicked(lv_event_t *ev)
 {
     (void)ev;
@@ -204,8 +204,11 @@ static void title_clicked(lv_event_t *ev)
         return;
     }
     mc_shell_show_locked(NULL);
-    bool may_background = (e->app.manifest->caps & MC_CAP_BACKGROUND) != 0;
-    mc_shell_push_event(e, may_background ? MC_UI_EV_BACKGROUND : MC_UI_EV_QUIT, MC_UI_ROOT, 0);
+    if (mc_shell_may_background(e->app.manifest->id)) {
+        mc_shell_push_event(e, MC_UI_EV_BACKGROUND, MC_UI_ROOT, 0);
+    } else {
+        mc_shell_request_stop(e); /* QUIT with timeout */
+    }
 }
 
 static void app_clicked(lv_event_t *ev)

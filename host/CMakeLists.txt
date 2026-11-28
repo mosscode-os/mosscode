@@ -49,7 +49,7 @@ add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_compile_options(vmlib PRIVATE -w -fno-sanitize=all)
 target_link_libraries(vmlib PUBLIC m Threads::Threads)
 
-foreach(c mc_base mc_fonts mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell mc_wasm)
+foreach(c mc_base mc_fonts mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
 foreach(a app_hello app_settings app_clock app_notes app_counter)
@@ -59,7 +59,7 @@ endforeach()
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
 target_compile_definitions(mc_host_boot PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
-target_link_libraries(mc_host_boot PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
+target_link_libraries(mc_host_boot PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_crash mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
 
 enable_testing()
 add_executable(mc_tests
@@ -73,9 +73,10 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_notify.c
   ${MC_ROOT}/test/host/test_shell.c
   ${MC_ROOT}/test/host/test_services.c
+  ${MC_ROOT}/test/host/test_crash.c
   ${MC_ROOT}/test/host/test_gate.c)
 target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host)
-target_link_libraries(mc_tests PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
+target_link_libraries(mc_tests PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_crash mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
 add_test(NAME unit COMMAND mc_tests)
 add_test(NAME host_boot COMMAND mc_host_boot)
 
@@ -86,7 +87,7 @@ if(MC_BUILD_SIM)
   add_executable(mc_sim ${MC_ROOT}/sim/sim_main.c ${MC_ROOT}/sim/sdl_panel.c ${MC_ROOT}/main/boot.c)
   target_include_directories(mc_sim PRIVATE ${MC_ROOT}/main ${MC_ROOT}/sim)
   target_compile_definitions(mc_sim PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
-  target_link_libraries(mc_sim PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes SDL2::SDL2)
+  target_link_libraries(mc_sim PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_crash mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes SDL2::SDL2)
   add_test(NAME sim_demo COMMAND mc_sim --demo --headless)
 endif()
 
@@ -96,7 +97,7 @@ find_program(MC_CLANG clang)
 if(MC_CLANG)
   file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/wasm)
   set(MC_WASM_TEST_SRCS)
-  foreach(t sandbox trap bad_str big)
+  foreach(t sandbox trap bad_str big ignore_quit)
     set(max_mem 65536)
     if(t STREQUAL "big")
       set(max_mem 1048576)

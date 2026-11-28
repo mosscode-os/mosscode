@@ -3,6 +3,10 @@
 #include "mc_gate_os.h"
 #include "mc_test.h"
 #include "mc_wasm.h"
+#include "mc_crash.h"
+#include "mc_notify.h"
+#include "mc_shell.h"
+#include "mc_tasks.h"
 
 #define DECL(n)                         \
     extern const uint8_t test_wasm_##n[]; \
@@ -11,6 +15,7 @@ DECL(sandbox)
 DECL(trap)
 DECL(bad_str)
 DECL(big)
+DECL(ignore_quit)
 
 static mc_err_t run(const char *id, const uint8_t *module, size_t size)
 {
@@ -34,8 +39,8 @@ void test_wasm(void)
     CHECK_EQ(mc_wasm_init(), MC_ERR_INVALID_STATE);
 
     CHECK_EQ(run("test.wasm.sandbox", test_wasm_sandbox, test_wasm_sandbox_size), MC_OK);
-    CHECK_EQ(run("test.wasm.trap", test_wasm_trap, test_wasm_trap_size), MC_ERR_IO);
-    CHECK_EQ(run("test.wasm.badstr", test_wasm_bad_str, test_wasm_bad_str_size), MC_ERR_IO);
+    CHECK_EQ(run("test.wasm.trap", test_wasm_trap, test_wasm_trap_size), MC_ERR_CRASHED);
+    CHECK_EQ(run("test.wasm.badstr", test_wasm_bad_str, test_wasm_bad_str_size), MC_ERR_CRASHED);
     CHECK_EQ(run("test.wasm.big", test_wasm_big, test_wasm_big_size), MC_ERR_QUOTA);
 
     static const uint8_t garbage[] = {0x00, 'a', 's', 'm', 0x99, 0x99, 0x99, 0x99, 0x01, 0x02};
@@ -50,4 +55,55 @@ void test_wasm(void)
     mc_app_manifest_t dup = {.id = "test.wasm.sandbox", .name = "x", .psram_kib = 80};
     mc_wasm_app_t wa = {.manifest = &dup, .module = test_wasm_sandbox, .module_size = test_wasm_sandbox_size};
     CHECK_EQ(mc_wasm_register(&wa), MC_ERR_INVALID_STATE);
+}
+
+/* Apps run by the shell: forced stop after the quit timeout, crash booking
+ * and safe mode. Runs after test_wasm. */
+static mc_app_manifest_t s_hang = {.id = "test.wasm.hang", .name = "Hang", .psram_kib = 80,
+                                   .caps = MC_CAP_BACKGROUND};
+static mc_app_manifest_t s_crash = {.id = "test.wasm.crashy", .name = "Crashy", .psram_kib = 80,
+                                    .caps = MC_CAP_BACKGROUND};
+
+void test_wasm_lifecycle(void)
+{
+    mc_shell_set_quit_timeout(150);
+    mc_wasm_app_t hang = {.manifest = &s_hang, .module = test_wasm_ignore_quit, .module_size = test_wasm_ignore_quit_size};
+    mc_wasm_app_t crash = {.manifest = &s_crash, .module = test_wasm_trap, .module_size = test_wasm_trap_size};
+    CHECK_EQ(mc_wasm_register(&hang), MC_OK);
+    CHECK_EQ(mc_wasm_register(&crash), MC_OK);
+    mc_shell_app_t sh = {.manifest = &s_hang, .main = mc_wasm_app_main, .kill = mc_wasm_terminate};
+    mc_shell_app_t sc = {.manifest = &s_crash, .main = mc_wasm_app_main, .kill = mc_wasm_terminate};
+    CHECK_EQ(mc_shell_register(&sh), MC_OK);
+    CHECK_EQ(mc_shell_register(&sc), MC_OK);
+
+    /* ignores QUIT: stopped by force, counted as a crash */
+    CHECK_EQ(mc_shell_launch("test.wasm.hang"), MC_OK);
+    CHECK(mc_shell_running("test.wasm.hang"));
+    CHECK_EQ(mc_shell_stop("test.wasm.hang"), MC_OK);
+    CHECK(mc_tasks_wait_idle(3000));
+    CHECK(!mc_shell_running("test.wasm.hang"));
+    mc_notification_t n;
+    CHECK_EQ(mc_notify_list(&n, 1), 1);
+    CHECK_STR(n.app_id, "test.wasm.hang");
+    CHECK_STR(n.text, "Reagierte nicht und wurde beendet.");
+    CHECK(!mc_crash_safe_mode("test.wasm.hang"));
+    CHECK(mc_shell_may_background("test.wasm.hang"));
+
+    /* traps twice: safe mode, no background any more */
+    CHECK_EQ(mc_shell_launch("test.wasm.crashy"), MC_OK);
+    CHECK(mc_tasks_wait_idle(3000));
+    CHECK(!mc_crash_safe_mode("test.wasm.crashy"));
+    CHECK(mc_shell_may_background("test.wasm.crashy"));
+    CHECK_EQ(mc_shell_launch("test.wasm.crashy"), MC_OK);
+    CHECK(mc_tasks_wait_idle(3000));
+    CHECK(mc_crash_safe_mode("test.wasm.crashy"));
+    CHECK(!mc_shell_may_background("test.wasm.crashy"));
+    CHECK_EQ(mc_notify_list(&n, 1), 1);
+    CHECK_STR(n.text, "Abgesicherter Modus: läuft nicht mehr im Hintergrund.");
+
+    /* crash found in a core dump after a reboot: booked by task name */
+    CHECK_EQ(mc_shell_record_crash_by_task("Hang"), MC_OK);
+    CHECK(mc_crash_safe_mode("test.wasm.hang")); /* forced stop + core dump = 2 */
+    CHECK_EQ(mc_shell_record_crash_by_task("unknown"), MC_ERR_NOT_FOUND);
+    mc_shell_set_quit_timeout(MC_SHELL_QUIT_TIMEOUT_MS);
 }

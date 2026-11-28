@@ -29,9 +29,17 @@ mc_err_t mc_wasm_register(const mc_wasm_app_t *app);
 
 /**
  * Main function for the shell: loads the module of the app's id, runs its
- * app_main in the calling task and cleans up.
+ * app_main in the calling task and cleans up. Returns MC_ERR_CRASHED if the
+ * app trapped (e.g. bad memory access) or was terminated.
  */
 mc_err_t mc_wasm_app_main(mc_app_t *app);
+
+/**
+ * Stops a running app by force. It ends at its next call into the OS (an app
+ * waiting for events must be woken up). A loop without OS calls is not
+ * interrupted yet.
+ */
+mc_err_t mc_wasm_terminate(const char *app_id);
 
 #ifdef __cplusplus
 }

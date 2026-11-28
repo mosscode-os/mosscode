@@ -9,6 +9,7 @@
 #include "app_settings.h"
 #include "mc_boot.h"
 #include "mc_clock.h"
+#include "mc_crash.h"
 #include "mc_display.h"
 #include "mc_frontlight.h"
 #include "mc_gate_os.h"
@@ -81,6 +82,7 @@ void mc_boot(const mc_board_t *board)
     if (err != MC_OK) {
         MC_LOGE(TAG, "settings unavailable: %s", mc_err_name(err));
     }
+    mc_crash_boot();
 
     if (board && board->panel) {
         err = mc_display_init(board->panel);
@@ -123,7 +125,7 @@ void mc_boot(const mc_board_t *board)
         mc_wasm_app_t a = wasm_apps[i];
         a.module_size = app_counter_wasm_size;
         mc_err_t e = mc_wasm_register(&a);
-        mc_shell_app_t sa = {.manifest = a.manifest, .main = mc_wasm_app_main};
+        mc_shell_app_t sa = {.manifest = a.manifest, .main = mc_wasm_app_main, .kill = mc_wasm_terminate};
         if (e == MC_OK) {
             e = mc_shell_register(&sa);
         }

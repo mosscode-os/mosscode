@@ -11,7 +11,7 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 | L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings`, `apps/app_counter` | Uhr, Beispiel-App, Notizen, Einstellungen (C, nutzen nur `mc_gate.h`); Zähler als WebAssembly-App aus dem SDK |
 | L5 Shell, WASM | `mc_shell`, `mc_wasm` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
-| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht |
+| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Absturzbuch und abgesicherter Modus |
 | L2 Treiber | `mc_drv_ssd1677`, `mc_drv_ft6336`, `mc_drv_rx8130`, `mc_drv_ioe`, `mc_drv_pm1` | E-Paper (OTP-Waveforms), Touch, RTC, IO-Expander, Power-IC; nur Gerät, ungetestet |
 | L1 Board | `mc_board` | Pins und Adressen des PaperMono, System-I2C-Bus (Owner) |
 | L0 | `mc_base`, `mc_fonts`, ESP-IDF, LVGL, WAMR | Typen, Log, Locks; Schriften (IBM Plex) mit Umlauten; LVGL 9.6 und WAMR 2.4.6 als Submodule in `third_party/` |
