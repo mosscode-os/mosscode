@@ -40,6 +40,9 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_STORE_INSTALLED] = {"store_installed", MC_CAP_INSTALL},
     [MC_OP_STORE_INSTALL] = {"store_install", MC_CAP_INSTALL},
     [MC_OP_STORE_REMOVE] = {"store_remove", MC_CAP_INSTALL},
+    [MC_OP_POWER_INFO] = {"power_info", 0},
+    [MC_OP_POWER_SET_IDLE] = {"power_set_idle", MC_CAP_SYSTEM},
+    [MC_OP_POWER_SLEEP] = {"power_sleep", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -271,6 +274,30 @@ mc_err_t mc_gate_devmode_set(mc_app_t *app, bool on)
 {
     ENTER(app, MC_OP_DEVMODE_SET);
     return s_ops.devmode_set ? s_ops.devmode_set(on) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_power_info(mc_app_t *app, mc_power_info_t *out)
+{
+    ENTER(app, MC_OP_POWER_INFO);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.power_info ? s_ops.power_info(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_power_set_idle(mc_app_t *app, uint32_t seconds)
+{
+    ENTER(app, MC_OP_POWER_SET_IDLE);
+    if (seconds > 24u * 3600u) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.power_set_idle ? s_ops.power_set_idle(seconds) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_power_sleep(mc_app_t *app)
+{
+    ENTER(app, MC_OP_POWER_SLEEP);
+    return s_ops.power_sleep ? s_ops.power_sleep() : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_store_load(mc_app_t *app, mc_store_info_t *out)

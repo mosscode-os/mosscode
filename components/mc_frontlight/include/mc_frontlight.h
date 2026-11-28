@@ -24,6 +24,9 @@ mc_err_t mc_frontlight_init(const mc_frontlight_backend_t *backend);
 mc_err_t mc_frontlight_set(bool on, int level);
 void mc_frontlight_get(bool *on, int *level);
 
+/** Switches the light off while the device sleeps, without changing the stored state. */
+void mc_frontlight_suspend(bool suspend);
+
 #ifdef __cplusplus
 }
 #endif

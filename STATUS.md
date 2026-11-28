@@ -1,7 +1,8 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.13.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.2.
+- Version 0.14.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.3.
+- Energie: Dienst `mc_power` (L3): Ruhezustand nach Untätigkeit (Standard 2 min, 1/2/5/15 min oder nie, gespeichert) oder auf Wunsch; Ruhebildschirm der Shell (Uhrzeit, Datum, Akku), Frontlicht aus, Aufwecken per Touch oder Taste, der Weck-Tipp wird verschluckt. Akku in der Statusleiste. Gerät: Light Sleep mit GPIO-Wecken (Touch-INT, Tasten), Akkuspannung vom M5PM1 – ungetestet. Simulator: Taste `s`, Klick weckt. Gate `power_info` (frei), `power_set_idle`/`power_sleep` (SYSTEM); Einstellungen-Abschnitt „Energie“.
 - Store: Store-App (`apps/app_store`, Capability `INSTALL`) mit Katalog, Details, Rechte-Dialog (kritische Rechte zuerst), „Meine Apps“, Installieren, Aktualisieren (alte Version in `.prev/`), Entfernen (mit Daten und Einstellungen, `mc_settings_erase_owner`). Katalog `/sd/store/index.json` signiert, älterer Katalog abgelehnt, Paket gegen Hash, Signatur und `app.json` geprüft. IDs `os.*` sind für das System reserviert. Gate: `store_load/entry/installed/install/remove`.
 - Der Zähler ist nicht mehr eingebettet, sondern die erste Store-App (`org.mosscode.counter`). Host-Build erzeugt einen Demo-Katalog in `build-host/demo-sd/`; die Simulator-Demo installiert daraus.
 - Apps von der SD-Karte: Dateisystem-Dienst `mc_fs` (L3, Pfade `/sd/...`, nur `[A-Za-z0-9._-]`, kein `..`; Gerät: SDMMC 4 Bit, FAT mit langen Namen; Host: Ordner), Paketformat `mc_spore` (L0: ZIP ohne Kompression, `app.json`, Katalog), `mc_crypto` (L0: SHA-256, Ed25519 über Monocypher 4.0.2), strenger JSON-Leser in `mc_base`. Paketdienst `mc_pkg` (L5) prüft beim Boot `/sd/apps/<id>/app.spore` + `app.sig`, meldet Apps über Hooks bei WASM-Host und Shell an, vergleicht beim Start den Modul-Hash. Entwicklermodus in den Einstellungen (Gate `devmode_get/set`, SYSTEM). Shell und WASM-Host können Apps wieder abmelden; Launcher baut sich neu auf.
@@ -82,6 +83,9 @@
 - Neue Capability `INSTALL` für den Store statt `SYSTEM`: Installieren ist ein eigenes, kritisches Recht.
 - WASM-Apps bekommen mindestens 16 KiB Task-Stack (Interpreter), unabhängig von `stack_kib` im Manifest.
 - L0-Helfer dürfen sich gegenseitig nutzen (`same_layer = 0 3`), z. B. `mc_spore` → `mc_crypto`.
+
+- Im Ruhezustand stehen alle Tasks still, auch Hintergrund-Apps. Ob Hintergrund-Apps (MeshCore) das Gerät wach halten oder periodisch wecken dürfen, entscheiden wir nach den Strommessungen.
+- Light Sleep statt Deep Sleep: Apps laufen nach dem Aufwecken weiter, ohne Neustart.
 
 ## Bekannte Probleme
 - Gerätetreiber ungetestet: Ausrichtung des E-Papers (flip_x/flip_y/gray_flip_y), Touch-Achsen, aus der flachen PinMap erschlossene IOE-Pins.

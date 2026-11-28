@@ -3,7 +3,9 @@
  * checked on hardware (wave 1).
  */
 #include "board_papermono.h"
+#include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mc_board.h"
@@ -35,6 +37,7 @@ static bool s_has_ioe, s_has_pm1, s_has_touch;
 
 static mc_display_panel_t s_panel;
 static mc_frontlight_backend_t s_light;
+static mc_power_backend_t s_power;
 static mc_board_t s_board;
 
 /* ---- E-paper ------------------------------------------------------------- */
@@ -122,6 +125,47 @@ static bool touch_init(void)
     return mc_ft6336_init(&s_touch, mc_board_i2c_bus(), MC_BOARD_ADDR_TOUCH) == MC_OK;
 }
 
+/* ---- power ----------------------------------------------------------------- */
+
+/* Light sleep: RAM, PSRAM and the E-paper picture stay. Wakes on a touch
+ * (FT6336 INT, low) or one of the two keys (low when pressed). */
+static bool power_sleep(void *ctx, uint32_t max_ms)
+{
+    (void)ctx;
+    static const int pins[] = {MC_BOARD_TOUCH_INT, MC_BOARD_KEY_A, MC_BOARD_KEY_B};
+    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
+        gpio_wakeup_enable(pins[i], GPIO_INTR_LOW_LEVEL);
+    }
+    esp_sleep_enable_gpio_wakeup();
+    if (max_ms != UINT32_MAX) {
+        esp_sleep_enable_timer_wakeup((uint64_t)max_ms * 1000u);
+    }
+    esp_light_sleep_start();
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+    for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
+        gpio_wakeup_disable(pins[i]);
+    }
+    return cause == ESP_SLEEP_WAKEUP_GPIO;
+}
+
+static int power_battery_mv(void *ctx)
+{
+    (void)ctx;
+    uint16_t mv = 0;
+    return s_has_pm1 && mc_pm1_battery_mv(&s_pm1, &mv) == MC_OK ? (int)mv : -1;
+}
+
+static void keys_init(void)
+{
+    gpio_config_t io = {
+        .pin_bit_mask = (1ULL << MC_BOARD_KEY_A) | (1ULL << MC_BOARD_KEY_B) | (1ULL << MC_BOARD_TOUCH_INT),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    gpio_config(&io);
+}
+
 /* microSD: power on, mount if a card is in (detect pin low). */
 static void sd_init(void)
 {
@@ -174,6 +218,9 @@ const mc_board_t *mc_board_papermono_init(void)
         s_light = (mc_frontlight_backend_t){.apply = frontlight_apply};
         s_board.frontlight = &s_light;
     }
+    keys_init();
+    s_power = (mc_power_backend_t){.sleep = power_sleep, .battery_mv = power_battery_mv};
+    s_board.power = &s_power;
     return &s_board;
 }
 

@@ -12,16 +12,26 @@ typedef struct {
 static mc_lock_t s_lock = MC_LOCK_INIT;
 static mc_frontlight_backend_t s_backend;
 static stored_t s_state = {.on = 0, .level = 50};
+static bool s_suspended;
 
 static void apply(void)
 {
     mc_lock(&s_lock);
     stored_t st = s_state;
+    bool off = s_suspended;
     mc_frontlight_backend_t b = s_backend;
     mc_unlock(&s_lock);
     if (b.apply) {
-        b.apply(b.ctx, st.on ? st.level : 0);
+        b.apply(b.ctx, st.on && !off ? st.level : 0);
     }
+}
+
+void mc_frontlight_suspend(bool suspend)
+{
+    mc_lock(&s_lock);
+    s_suspended = suspend;
+    mc_unlock(&s_lock);
+    apply();
 }
 
 mc_err_t mc_frontlight_init(const mc_frontlight_backend_t *backend)

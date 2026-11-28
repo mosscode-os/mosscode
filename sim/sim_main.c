@@ -5,7 +5,7 @@
  *
  * Mouse: tap apps, the bell (marks notifications read) and the arrow in the
  * status bar (back home). Keys: 1 = open the clock, f = full refresh,
- * r = colored refresh frames on/off,
+ * r = colored refresh frames on/off, s = standby (a click wakes it up),
  * q/Esc = quit.
  *
  * Options: --scale P  window size in percent of 480x800 (default 100)
@@ -33,11 +33,61 @@
 #include "mc_crypto.h"
 #include "mc_display.h"
 #include "mc_fs.h"
+#include "mc_power.h"
 #include "mc_shell.h"
 #include "mc_tasks.h"
 #include "sdl_panel.h"
 
 static sim_panel_t s_panel;
+
+/* ---- power: standby until a click, a fixed battery ----------------------- */
+
+static SDL_mutex *s_wake_lock;
+static SDL_cond *s_wake_cond;
+static bool s_asleep, s_woken; /* under s_wake_lock */
+
+static bool sim_sleep(void *ctx, uint32_t max_ms)
+{
+    (void)ctx;
+    SDL_LockMutex(s_wake_lock);
+    s_woken = false;
+    s_asleep = true;
+    while (!s_woken) {
+        int rc = SDL_CondWaitTimeout(s_wake_cond, s_wake_lock, max_ms == UINT32_MAX ? 1000 : max_ms);
+        if (rc == SDL_MUTEX_TIMEDOUT && max_ms != UINT32_MAX) {
+            break;
+        }
+    }
+    bool woken = s_woken;
+    s_asleep = false;
+    SDL_UnlockMutex(s_wake_lock);
+    return woken;
+}
+
+/* Wakes the device if it sleeps; true if it did (the event is used up). */
+static bool sim_wake(void)
+{
+    SDL_LockMutex(s_wake_lock);
+    bool asleep = s_asleep;
+    if (asleep) {
+        s_woken = true;
+        SDL_CondSignal(s_wake_cond);
+    }
+    SDL_UnlockMutex(s_wake_lock);
+    return asleep;
+}
+
+static int sim_battery_mv(void *ctx)
+{
+    (void)ctx;
+    return 3920; /* about 64 % */
+}
+
+static int sim_charging(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
 
 /* PaperMono: 3.97" diagonal at 480 x 800 -> about 235 pixels per inch. */
 enum { PANEL_PPI = 235 };
@@ -139,6 +189,7 @@ static void type(const char *text)
 static void run_demo(bool headless)
 {
     (void)headless;
+    mc_power_set_idle_timeout_s(0); /* the demo never goes to standby by itself */
     pump(400);
     shot(); /* 1 home */
 
@@ -197,6 +248,18 @@ static void run_demo(bool headless)
     mc_tasks_wait_idle(1000);
     pump(400);
     shot(); /* 13 home with notifications and frontlight */
+
+    mc_power_sleep_now();
+    for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
+        SDL_Delay(10);
+    }
+    pump(400);
+    shot(); /* 14 standby */
+    sim_wake();
+    for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
+        SDL_Delay(10);
+    }
+    pump(400);
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }
@@ -214,6 +277,10 @@ static void run_interactive(void)
                 sim_panel_present(&s_panel);
                 break;
             case SDL_MOUSEBUTTONDOWN:
+                if (sim_wake()) {
+                    break; /* the click only wakes the device */
+                }
+                /* fall through */
             case SDL_MOUSEBUTTONUP:
                 mc_display_pointer(ev.button.x, ev.button.y, ev.type == SDL_MOUSEBUTTONDOWN);
                 break;
@@ -222,7 +289,14 @@ static void run_interactive(void)
                 break;
             case SDL_KEYDOWN:
                 if (ev.key.keysym.sym == SDLK_q || ev.key.keysym.sym == SDLK_ESCAPE) {
+                    sim_wake();
                     return;
+                }
+                if (sim_wake()) {
+                    break; /* any key wakes the device, like its buttons */
+                }
+                if (ev.key.keysym.sym == SDLK_s) {
+                    mc_power_sleep_now();
                 }
                 if (ev.key.keysym.sym == SDLK_1) {
                     mc_shell_open(app_clock_manifest.id);
@@ -333,8 +407,14 @@ int main(int argc, char **argv)
         fprintf(stderr, "cannot use %s as SD card\n", sd);
         return 2;
     }
-    const mc_board_t board = {
-        .panel = &panel, .frontlight = &light, .catalog_keys = key, .catalog_key_count = key_count};
+    s_wake_lock = SDL_CreateMutex();
+    s_wake_cond = SDL_CreateCond();
+    const mc_power_backend_t power = {.sleep = sim_sleep, .battery_mv = sim_battery_mv, .charging = sim_charging};
+    const mc_board_t board = {.panel = &panel,
+                              .frontlight = &light,
+                              .power = &power,
+                              .catalog_keys = key,
+                              .catalog_key_count = key_count};
     mc_boot(&board);
     if (!mc_display_ready()) {
         fprintf(stderr, "display did not start\n");

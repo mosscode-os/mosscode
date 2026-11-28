@@ -91,8 +91,12 @@ mc_err_t mc_display_ui_start_task(void);
 /** Renders all pending LVGL changes right away (takes the UI lock itself). */
 void mc_display_ui_render_now(void);
 
-/** Pointer input (touch, or the mouse in the simulator), in screen pixels. */
+/** Pointer input (touch, or the mouse in the simulator), in screen pixels.
+ *  A press counts as user activity (power service). */
 void mc_display_pointer(int x, int y, bool pressed);
+
+/** Ignores the current touch until the finger lifts (after it woke the device). */
+void mc_display_pointer_suppress(void);
 
 void mc_display_clear(mc_gray_t gray);
 void mc_display_set_pixel(int x, int y, mc_gray_t gray);

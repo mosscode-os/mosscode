@@ -11,7 +11,7 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 | L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings`, `apps/app_store` | Uhr, Beispiel-App, Notizen, Einstellungen, Store (C, nutzen nur `mc_gate.h`); WebAssembly-Apps kommen von der SD-Karte |
 | L5 Shell, WASM, Pakete | `mc_shell`, `mc_wasm`, `mc_pkg` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab; `mc_pkg` findet, prüft und meldet signierte Apps von der SD-Karte an |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
-| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Absturzbuch und abgesicherter Modus |
+| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_power`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Ruhezustand und Akku, Absturzbuch und abgesicherter Modus |
 | L2 Treiber | `mc_drv_ssd1677`, `mc_drv_ft6336`, `mc_drv_rx8130`, `mc_drv_ioe`, `mc_drv_pm1` | E-Paper (OTP-Waveforms), Touch, RTC, IO-Expander, Power-IC; nur Gerät, ungetestet |
 | L1 Board | `mc_board` | Pins und Adressen des PaperMono, System-I2C-Bus (Owner) |
 | L0 | `mc_base`, `mc_fonts`, `mc_crypto`, `mc_spore`, ESP-IDF, LVGL, WAMR, Monocypher | Typen, Log, Locks, JSON-Leser; Schriften (IBM Plex) mit Umlauten; SHA-256 und Ed25519; Paketformat `.spore`; LVGL 9.6, WAMR 2.4.6 und Monocypher 4.0.2 als Submodule in `third_party/` |
@@ -98,7 +98,7 @@ Den offiziellen Katalog baut [mosscode-os/spores](https://github.com/mosscode-os
 `mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper und der Maus als Touch. Die Oberfläche zeichnet LVGL. Das Frontlicht erscheint als warmer Schimmer. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern). Diese Rahmen gibt es nur im Simulator; Taste `r` schaltet sie aus.
 
 ```sh
-./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Uhr, f Voll-Refresh, r Refresh-Rahmen, q Ende
+./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Uhr, f Voll-Refresh, r Refresh-Rahmen, s Ruhezustand, q Ende
 ./build-host/mc_sim --demo --sd build-host/demo-sd --catalog-key build-host/demo-catalog.key.pub
                                # vorgegebener Ablauf mit simulierten Taps, installiert den Zähler aus dem Demo-Katalog
 ./build-host/mc_sim --real-size                  # echte Größe (3,97", 235 ppi)

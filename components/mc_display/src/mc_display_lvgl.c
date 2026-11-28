@@ -7,6 +7,7 @@
 #include "mc_lock.h"
 #include "mc_log.h"
 #include "mc_mutex.h"
+#include "mc_power.h"
 #include "mc_tasks.h"
 
 #ifdef ESP_PLATFORM
@@ -24,6 +25,7 @@ static mc_lock_t s_pointer_lock = MC_LOCK_INIT;
 static struct {
     int x, y;
     bool pressed;
+    bool suppress; /* ignore the finger until it lifts (it just woke the device) */
 } s_pointer;
 
 /* ---- LVGL heap (LV_STDLIB_CUSTOM) on top of mc_mem ---------------------- */
@@ -374,7 +376,21 @@ void mc_display_pointer(int x, int y, bool pressed)
     mc_lock(&s_pointer_lock);
     s_pointer.x = x;
     s_pointer.y = y;
-    s_pointer.pressed = pressed;
+    if (!pressed) {
+        s_pointer.suppress = false;
+    }
+    s_pointer.pressed = pressed && !s_pointer.suppress;
+    mc_unlock(&s_pointer_lock);
+    if (pressed) {
+        mc_power_activity();
+    }
+}
+
+void mc_display_pointer_suppress(void)
+{
+    mc_lock(&s_pointer_lock);
+    s_pointer.suppress = true;
+    s_pointer.pressed = false;
     mc_unlock(&s_pointer_lock);
 }
 

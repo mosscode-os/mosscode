@@ -1,0 +1,94 @@
+#include <stdatomic.h>
+
+#include "mc_power.h"
+#include "mc_sem.h"
+#include "mc_tasks.h"
+#include "mc_test.h"
+
+static mc_sem_t s_wake;
+static atomic_int s_sleeps, s_events_sleep, s_events_wake;
+
+static bool fake_sleep(void *ctx, uint32_t max_ms)
+{
+    (void)ctx;
+    (void)max_ms;
+    atomic_fetch_add(&s_sleeps, 1);
+    mc_sem_take(&s_wake, MC_SEM_FOREVER); /* until the test "taps" */
+    return true;
+}
+
+static int fake_mv(void *ctx)
+{
+    (void)ctx;
+    return 3850;
+}
+
+static void listener(void *ctx, bool sleeping)
+{
+    (void)ctx;
+    atomic_fetch_add(sleeping ? &s_events_sleep : &s_events_wake, 1);
+}
+
+static bool wait_for(atomic_int *v, int want, int ms)
+{
+    for (int t = 0; t < ms; t += 10) {
+        if (atomic_load(v) >= want) {
+            return true;
+        }
+        mc_tasks_sleep_ms(10);
+    }
+    return atomic_load(v) >= want;
+}
+
+/* Runs last: starts the power task. */
+void test_power(void)
+{
+    CHECK_EQ(mc_power_percent_from_mv(3000), 0);
+    CHECK_EQ(mc_power_percent_from_mv(4300), 100);
+    CHECK_EQ(mc_power_percent_from_mv(3850), 50);
+    CHECK_EQ(mc_power_percent_from_mv(3875), 55);
+    for (int mv = 3200; mv < 4300; mv += 10) {
+        CHECK(mc_power_percent_from_mv(mv) <= mc_power_percent_from_mv(mv + 10));
+    }
+
+    CHECK_EQ(mc_power_sleep_now(), MC_ERR_NOT_SUPPORTED); /* not started */
+    mc_sem_init(&s_wake);
+    mc_power_backend_t b = {.sleep = fake_sleep, .battery_mv = fake_mv};
+    CHECK_EQ(mc_power_init(&b), MC_OK);
+    CHECK_EQ(mc_power_init(&b), MC_ERR_INVALID_STATE);
+    mc_power_set_listener(listener, NULL);
+    mc_power_battery_t bat;
+    CHECK_EQ(mc_power_battery(&bat), MC_OK);
+    CHECK_EQ(bat.mv, 3850);
+    CHECK_EQ(bat.percent, 50);
+    CHECK_EQ(bat.charging, -1);
+
+    /* never: no standby however long it is idle */
+    CHECK_EQ(mc_power_set_idle_timeout_s(0), MC_OK);
+    mc_tasks_sleep_ms(500);
+    CHECK_EQ(atomic_load(&s_sleeps), 0);
+    CHECK_EQ(mc_power_set_idle_timeout_s(100000), MC_ERR_INVALID_ARG);
+
+    /* after the timeout: listener, then sleep until woken */
+    CHECK_EQ(mc_power_set_idle_timeout_s(1), MC_OK);
+    CHECK_EQ(mc_power_idle_timeout_s(), 1);
+    for (int i = 0; i < 4; i++) { /* activity keeps it awake */
+        mc_tasks_sleep_ms(400);
+        mc_power_activity();
+    }
+    CHECK_EQ(atomic_load(&s_sleeps), 0);
+    CHECK(wait_for(&s_sleeps, 1, 3000));
+    CHECK_EQ(atomic_load(&s_events_sleep), 1);
+    CHECK(mc_power_sleeping());
+    mc_sem_give(&s_wake);
+    CHECK(wait_for(&s_events_wake, 1, 2000));
+    mc_tasks_sleep_ms(50);
+    CHECK(!mc_power_sleeping());
+
+    /* on request, right away */
+    CHECK_EQ(mc_power_set_idle_timeout_s(0), MC_OK);
+    CHECK_EQ(mc_power_sleep_now(), MC_OK);
+    CHECK(wait_for(&s_sleeps, 2, 2000));
+    mc_sem_give(&s_wake);
+    CHECK(wait_for(&s_events_wake, 2, 2000));
+}

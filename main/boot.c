@@ -67,6 +67,17 @@ static mc_err_t sysinfo(mc_sysinfo_t *out)
     return MC_OK;
 }
 
+static mc_err_t power_info(mc_power_info_t *out)
+{
+    mc_power_battery_t b;
+    mc_power_battery(&b);
+    out->battery_percent = (int16_t)b.percent;
+    out->battery_mv = (int16_t)b.mv;
+    out->charging = (int8_t)b.charging;
+    out->idle_s = mc_power_idle_timeout_s();
+    return MC_OK;
+}
+
 static mc_err_t devmode_get(bool *on)
 {
     *on = mc_pkg_dev_mode();
@@ -129,6 +140,10 @@ void mc_boot(const mc_board_t *board)
         MC_LOGI(TAG, "no display panel yet");
     }
     mc_frontlight_init(board ? board->frontlight : NULL);
+    err = mc_power_init(board ? board->power : NULL);
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "power service: %s", mc_err_name(err));
+    }
 
     mc_gate_ops_t ops = {
         .kv_get = mc_settings_get,
@@ -147,6 +162,9 @@ void mc_boot(const mc_board_t *board)
         .store_installed = mc_pkg_store_installed,
         .store_install = mc_pkg_store_install,
         .store_remove = mc_pkg_store_remove,
+        .power_info = power_info,
+        .power_set_idle = mc_power_set_idle_timeout_s,
+        .power_sleep = mc_power_sleep_now,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {

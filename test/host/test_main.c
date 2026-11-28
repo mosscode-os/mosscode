@@ -36,7 +36,8 @@ int main(void)
     RUN(test_wasm_lifecycle);
 #endif
 
-    RUN(test_display_async); /* last: changes how the display refreshes */
+    RUN(test_display_async); /* changes how the display refreshes */
+    RUN(test_power);         /* last: starts the power task */
 
     if (mc_test_failures) {
         printf("%d check(s) failed\n", mc_test_failures);

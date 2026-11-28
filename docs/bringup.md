@@ -42,6 +42,19 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 - [ ] Zeit stellen (noch keine Oberfläche: per `mc_clock_set` im Code oder später NTP), Gerät aus- und einschalten: Zeit bleibt.
 - [ ] Wochentag stimmt (RTC zählt ab Sonntag, das OS ab Montag).
 
+## 7. microSD (`mc_fs`, SDMMC 4 Bit)
+
+- [ ] Karte (FAT32) einstecken: Log `microSD …, … MiB` und `/sd -> /sdcard`. Ohne Karte: `no microSD card`.
+- [ ] Inhalt von `spores/dist/` nach `/store/` auf der Karte kopieren: Store zeigt den Katalog, Zähler lässt sich installieren und starten.
+
+## 8. Ruhezustand und Akku (`mc_power`)
+
+- [ ] Statusleiste zeigt den Akku (Spannung vom M5PM1, Prozent aus der Li-Ion-Kurve); mit Netzteil-Messung vergleichen.
+- [ ] Einstellungen → „Jetzt in den Ruhezustand“: Ruhebildschirm erscheint (Voll-Refresh), Frontlicht geht aus.
+- [ ] Antippen weckt das Gerät, ebenso beide Tasten; der Tipp löst nichts auf der Seite darunter aus.
+- [ ] Stromaufnahme im Ruhezustand und im Betrieb messen (Ziel festlegen, Akku-Strategie entscheiden).
+- [ ] Nach 2 Minuten ohne Berührung geht das Gerät von selbst in den Ruhezustand.
+
 ## Aus der Doku erschlossen, unbedingt prüfen
 
 | Was | Annahme | Quelle |
@@ -51,3 +64,5 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 | Gray-Modus-Spiegelung | RAM X läuft im Graumodus rückwärts | Kommentar im M5-Beispiel |
 | M5PM1 Schlafmodus | I2C-Schlaf abgeschaltet (Register 0x09) | M5PM1-Bibliothek |
 | IP2315 (Lader) | nicht dauerhaft am Bus lassen, PYG11 bleibt aus | M5Stack-Doku |
+| Wecken aus Light Sleep | FT6336-INT (GPIO 4) und Tasten (GPIO 2, 3) sind low-aktiv, Pull-ups intern; der Touch-Controller meldet im Ruhezustand eine Berührung per INT | Schaltplan, FT6336-Datenblatt (Modus „Monitor“) |
+| Ladezustand | nicht auslesbar (Lader IP2315 nicht angebunden), Anzeige ohne „lädt“ | M5Stack-Doku |

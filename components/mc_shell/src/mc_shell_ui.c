@@ -9,6 +9,7 @@
 #include "mc_display.h"
 #include "mc_log.h"
 #include "mc_notify.h"
+#include "mc_power.h"
 #include "mc_shell_internal.h"
 
 enum { BAR_H = 48, NOTIFY_SHOWN = 4, TILE_W = 212, TILE_H = 140, KB_H = 280 };
@@ -21,6 +22,10 @@ static lv_obj_t *s_title;
 static lv_obj_t *s_badge;
 static lv_obj_t *s_clock;
 static int s_clock_minute = -1;
+static lv_obj_t *s_battery;
+static int s_battery_shown = -2;  /* percent * 2 + charging, to skip unchanged texts */
+static uint32_t s_battery_ticks;
+static lv_obj_t *s_standby;       /* standby screen on the top layer while the device sleeps */
 static lv_obj_t *s_home;
 static lv_obj_t *s_app_area;
 static lv_obj_t *s_notify_box;
@@ -187,10 +192,39 @@ void mc_shell_ui_apps_changed(void)
     atomic_store(&s_apps_dirty, true);
 }
 
+/* Battery in the status bar; read once a minute (each UI tick is 250 ms). */
+static void update_battery(bool now)
+{
+    if (!now && ++s_battery_ticks < 240) {
+        return;
+    }
+    s_battery_ticks = 0;
+    mc_power_battery_t b;
+    mc_power_battery(&b);
+    int key = b.percent < 0 ? -1 : b.percent * 2 + (b.charging == 1);
+    if (key == s_battery_shown) {
+        return;
+    }
+    s_battery_shown = key;
+    if (b.percent < 0) {
+        lv_obj_set_hidden(s_battery, true);
+        return;
+    }
+    const char *sym = b.charging == 1 ? LV_SYMBOL_CHARGE
+                      : b.percent >= 90 ? LV_SYMBOL_BATTERY_FULL
+                      : b.percent >= 65 ? LV_SYMBOL_BATTERY_3
+                      : b.percent >= 40 ? LV_SYMBOL_BATTERY_2
+                      : b.percent >= 15 ? LV_SYMBOL_BATTERY_1
+                                        : LV_SYMBOL_BATTERY_EMPTY;
+    lv_label_set_text_fmt(s_battery, "%s %d%%", sym, b.percent);
+    lv_obj_set_hidden(s_battery, false);
+}
+
 static void ui_timer(lv_timer_t *t)
 {
     (void)t;
     update_clock();
+    update_battery(false);
     if (atomic_exchange(&s_apps_dirty, false)) {
         mc_shell_ui_apps_changed_locked();
     }
@@ -257,6 +291,11 @@ static void build_status_bar(lv_obj_t *scr)
     lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(right, 20, 0);
     lv_obj_align(right, LV_ALIGN_RIGHT_MID, -16, 0);
+
+    s_battery = lv_label_create(right);
+    lv_obj_set_style_text_color(s_battery, lv_color_white(), 0);
+    lv_label_set_text(s_battery, "");
+    update_battery(true);
 
     s_badge = lv_label_create(right);
     lv_label_set_text(s_badge, "");
@@ -367,6 +406,72 @@ static void build_home(lv_obj_t *scr)
     lv_obj_set_hidden(s_app_area, true);
 }
 
+/* ---- standby -------------------------------------------------------------- */
+
+static void standby_build_locked(void)
+{
+    s_standby = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_standby);
+    lv_obj_set_size(s_standby, MC_DISPLAY_W, MC_DISPLAY_H);
+    lv_obj_set_style_bg_color(s_standby, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(s_standby, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_font(s_standby, &mc_font_20, 0); /* the top layer does not inherit the screen font */
+    lv_obj_set_style_text_color(s_standby, lv_color_black(), 0);
+    lv_obj_set_flex_flow(s_standby, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s_standby, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s_standby, 16, 0);
+    lv_obj_set_clickable(s_standby, true); /* takes every touch while it shows */
+
+    lv_obj_t *name = lv_label_create(s_standby);
+    lv_obj_set_style_text_font(name, &mc_font_28, 0);
+    lv_label_set_text(name, "Mosscode");
+
+    mc_datetime_t now;
+    if (mc_clock_now(&now) == MC_OK) {
+        lv_obj_t *t = lv_label_create(s_standby);
+        lv_obj_set_style_text_font(t, &mc_font_mono_48, 0);
+        lv_label_set_text_fmt(t, "%02d:%02d", now.hour, now.minute);
+        lv_obj_t *d = lv_label_create(s_standby);
+        lv_label_set_text_fmt(d, "%s, %d.%d.%d", mc_clock_weekday_name(now.weekday), now.day, now.month, now.year);
+    }
+    mc_power_battery_t b;
+    mc_power_battery(&b);
+    if (b.percent >= 0) {
+        lv_obj_t *l = lv_label_create(s_standby);
+        lv_label_set_text_fmt(l, "Akku %d %%%s", b.percent, b.charging == 1 ? ", lädt" : "");
+    }
+    lv_obj_t *hint = lv_label_create(s_standby);
+    lv_obj_set_style_pad_top(hint, 40, 0);
+    lv_label_set_text(hint, "Ruhezustand – zum Aufwecken tippen");
+}
+
+/* Power listener (power task): standby screen before sleeping, the old
+ * screen again after waking. Both show with a full refresh. */
+static void on_power(void *ctx, bool sleeping)
+{
+    (void)ctx;
+    if (sleeping) {
+        mc_display_ui_lock();
+        mc_shell_keyboard_hide_locked();
+        standby_build_locked();
+        mc_display_ui_unlock();
+        mc_display_ui_render_now(); /* the whole screen changes: full refresh */
+        mc_display_refresh_idle(10000);
+        return;
+    }
+    mc_display_pointer_suppress(); /* the touch that woke the device is no tap */
+    mc_display_ui_lock();
+    if (s_standby) {
+        lv_obj_delete(s_standby);
+        s_standby = NULL;
+    }
+    s_clock_minute = -1; /* time and battery may have changed */
+    update_clock();
+    update_battery(true);
+    mc_display_ui_unlock();
+    mc_display_ui_render_now();
+}
+
 mc_err_t mc_shell_ui_start(void)
 {
     if (!mc_display_ready()) {
@@ -387,6 +492,7 @@ mc_err_t mc_shell_ui_start(void)
     mc_display_ui_unlock();
 
     mc_notify_set_listener(on_notify_change, NULL);
+    mc_power_set_listener(on_power, NULL);
     atomic_store(&s_notify_dirty, true); /* catch posts made before the listener was set */
     return MC_OK;
 }

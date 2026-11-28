@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 2 /* 0.2: developer mode, app store */
+#define MC_GATE_ABI_MINOR 3 /* 0.2: developer mode, app store; 0.3: power */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -76,6 +76,20 @@ typedef struct {
 
 /* System information. Needs SYSTEM. */
 mc_err_t mc_gate_sysinfo(mc_app_t *app, mc_sysinfo_t *out);
+
+/* Power: battery and standby. Reading needs no capability. */
+typedef struct {
+    int16_t battery_percent; /* 0..100, -1 unknown */
+    int16_t battery_mv;      /* -1 unknown */
+    int8_t charging;         /* 1, 0, -1 unknown */
+    uint32_t idle_s;         /* standby after this many seconds without touch, 0 = never */
+} mc_power_info_t;
+
+mc_err_t mc_gate_power_info(mc_app_t *app, mc_power_info_t *out);
+/* Standby timeout in seconds (0 = never, at most a day). Needs SYSTEM. */
+mc_err_t mc_gate_power_set_idle(mc_app_t *app, uint32_t seconds);
+/* Goes to standby now. Needs SYSTEM. */
+mc_err_t mc_gate_power_sleep(mc_app_t *app);
 
 /* Developer mode: unsigned apps from the microSD card load too. Switching it
  * reloads the apps on the card. Needs SYSTEM. */

@@ -1,4 +1,4 @@
-/* Settings: frontlight, display, apps (developer mode), system information. */
+/* Settings: frontlight, display, energy, apps (developer mode), system information. */
 #include <stdio.h>
 
 #include "app_settings.h"
@@ -15,9 +15,17 @@ const mc_app_manifest_t app_settings_manifest = {
 
 enum { INFO_INTERVAL_MS = 30000 };
 
+/* Standby choices: seconds and their text. */
+static const struct {
+    uint32_t s;
+    const char *text;
+} IDLE[] = {{60, "1 Minute"}, {120, "2 Minuten"}, {300, "5 Minuten"}, {900, "15 Minuten"}, {0, "Nie"}};
+#define IDLE_N (sizeof(IDLE) / sizeof(IDLE[0]))
+
 typedef struct {
     mc_app_t *app;
     mc_ui_id_t light_on, level_text, level, refresh, devmode, version, uptime, apps, notes;
+    mc_ui_id_t idle_text, idle_items[IDLE_N], sleep, battery;
     bool on;
     int brightness;
 } page_t;
@@ -27,6 +35,34 @@ static void show_level(page_t *p)
     char t[40];
     snprintf(t, sizeof(t), "Helligkeit: %d %%", p->brightness);
     mc_gate_ui_set_text(p->app, p->level_text, t);
+}
+
+static void show_power(page_t *p)
+{
+    mc_power_info_t pi;
+    if (mc_gate_power_info(p->app, &pi) != MC_OK) {
+        return;
+    }
+    char t[64];
+    const char *idle = NULL;
+    for (size_t i = 0; i < IDLE_N; i++) {
+        if (IDLE[i].s == pi.idle_s) {
+            idle = IDLE[i].text;
+        }
+    }
+    if (idle) {
+        snprintf(t, sizeof(t), "Ruhezustand nach: %s", idle);
+    } else {
+        snprintf(t, sizeof(t), "Ruhezustand nach: %u s", (unsigned)pi.idle_s);
+    }
+    mc_gate_ui_set_text(p->app, p->idle_text, t);
+    if (pi.battery_percent < 0) {
+        snprintf(t, sizeof(t), "Akku: unbekannt");
+    } else {
+        snprintf(t, sizeof(t), "Akku: %d %% (%d,%02d V)%s", pi.battery_percent, pi.battery_mv / 1000,
+                 pi.battery_mv % 1000 / 10, pi.charging == 1 ? ", lädt" : "");
+    }
+    mc_gate_ui_set_text(p->app, p->battery, t);
 }
 
 static void show_info(page_t *p)
@@ -45,6 +81,7 @@ static void show_info(page_t *p)
     mc_gate_ui_set_text(p->app, p->apps, t);
     snprintf(t, sizeof(t), "Mitteilungen: %u", (unsigned)si.notifications);
     mc_gate_ui_set_text(p->app, p->notes, t);
+    show_power(p);
 }
 
 static mc_err_t build(page_t *p)
@@ -63,12 +100,23 @@ static mc_err_t build(page_t *p)
     ADD(MC_UI_HEADING, "Anzeige", NULL);
     ADD(MC_UI_TEXT, "Das E-Paper baut sich nach 10 Teilaktualisierungen selbst neu auf. Bei Schlieren hilft:", NULL);
     ADD(MC_UI_BUTTON, "Bildschirm neu aufbauen", &p->refresh);
+    ADD(MC_UI_HEADING, "Energie", NULL);
+    ADD(MC_UI_TEXT, "", &p->idle_text);
+    mc_ui_id_t list;
+    ADD(MC_UI_LIST, NULL, &list);
+    for (size_t i = 0; i < IDLE_N; i++) {
+        if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, IDLE[i].text, &p->idle_items[i])) != MC_OK) {
+            return err;
+        }
+    }
+    ADD(MC_UI_BUTTON, "Jetzt in den Ruhezustand", &p->sleep);
     ADD(MC_UI_HEADING, "Apps", NULL);
     ADD(MC_UI_SWITCH, "Entwicklermodus", &p->devmode);
     ADD(MC_UI_TEXT, "Lädt auch Apps ohne Signatur von der SD-Karte. Nur für eigene Apps einschalten.", NULL);
     ADD(MC_UI_HEADING, "Über dieses Gerät", NULL);
     ADD(MC_UI_TEXT, "", &p->version);
     ADD(MC_UI_TEXT, "", &p->uptime);
+    ADD(MC_UI_TEXT, "", &p->battery);
     ADD(MC_UI_TEXT, "", &p->apps);
     ADD(MC_UI_TEXT, "", &p->notes);
 #undef ADD
@@ -125,6 +173,14 @@ mc_err_t app_settings_main(mc_app_t *app)
         case MC_UI_EV_CLICK:
             if (ev.id == p.refresh) {
                 mc_gate_display_full_refresh(app);
+            } else if (ev.id == p.sleep) {
+                mc_gate_power_sleep(app);
+            }
+            for (size_t i = 0; i < IDLE_N; i++) {
+                if (ev.id == p.idle_items[i]) {
+                    mc_gate_power_set_idle(app, IDLE[i].s);
+                    show_power(&p);
+                }
             }
             break;
         default:
