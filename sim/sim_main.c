@@ -183,6 +183,8 @@ enum {
     READER_FIRST_BOOK_Y = 140,
     MSG_ADVERT_Y = 160, MSG_FIRST_CONTACT_Y = 270, MSG_INPUT_Y = 170, MSG_CHAT_BACK_Y = 266,
     MSG_CHANNEL_INPUT_Y = 345,
+    STORE_THIRD_ITEM_Y = 310, STORE_RADIOLOG_INSTALL_Y = 373, STORE_RADIOLOG_CONFIRM_Y = 237,
+    TILE_ROW5_Y = 720, /* Funkbuch */
 };
 
 /* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
@@ -266,7 +268,7 @@ static void run_demo(bool headless)
     tap(BACK_X, BACK_Y);
 
     tap(TILE1_X, TILE_ROW3_Y); /* Store again: the reader */
-    tap(240, STORE_SECOND_ITEM_Y);
+    tap(240, STORE_THIRD_ITEM_Y);  /* sorted by id: counter, radiolog, reader */
     shot(); /* 12 reader details */
     tap(240, STORE_READER_INSTALL_Y);
     shot(); /* 13 reader rights */
@@ -303,25 +305,40 @@ static void run_demo(bool headless)
     shot(); /* 19 channel with its key */
     tap(BACK_X, BACK_Y);
 
+    tap(TILE1_X, TILE_ROW3_Y); /* Store: the radio log uses the mesh imports */
+    tap(240, STORE_SECOND_ITEM_Y);
+    shot(); /* 20 radiolog details */
+    tap(240, STORE_RADIOLOG_INSTALL_Y);
+    shot(); /* 21 radiolog rights */
+    tap(240, STORE_RADIOLOG_CONFIRM_Y);
+    mc_tasks_wait_idle(1000);
+    tap(BACK_X, BACK_Y);
+    pump(400);
+    shot(); /* 22 home with Funkbuch */
+    tap(TILE1_X, TILE_ROW5_Y);
+    pump(2500);
+    shot(); /* 23 Funkbuch */
+    tap(BACK_X, BACK_Y);
+
     tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
     tap(420, SET_LIGHT_Y);     /* light on */
     tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 20 settings with frontlight */
+    shot(); /* 24 settings with frontlight */
     swipe(240, 700, 320);
     sim_panel_poll(&s_panel);
-    shot(); /* 21 settings: radio */
+    shot(); /* 25 settings: radio */
     tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 22 home with notifications and frontlight */
+    shot(); /* 26 home with notifications and frontlight */
 
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
     pump(400);
-    shot(); /* 23 standby */
+    shot(); /* 27 standby */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
@@ -333,7 +350,7 @@ static void run_demo(bool headless)
         SDL_Delay(10);
     }
     pump(600);
-    shot(); /* 24 timer rings */
+    shot(); /* 28 timer rings */
     tap(240, 400); /* tap: stop */
     pump(400);
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");

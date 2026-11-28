@@ -65,7 +65,7 @@ tools/fonts/gen_fonts.sh
 
 Store-Apps laufen als WebAssembly in WAMR (schneller Interpreter). Sie werden mit dem [SDK](https://github.com/mosscode-os/sdk) gebaut, importieren nur die Funktionen aus `mosscode.h` und können außerhalb ihres Speichers nichts lesen oder schreiben. Jeder Zeiger wird gegen ihren Speicher geprüft, jeder Aufruf gegen ihre Capabilities, ihr Speicher gegen die Quote aus dem Manifest. Strukturen kopiert der Host byteweise (keine Zeiger darin, gleiches Layout auf wasm32 und im OS); ihre Größen sind Teil des Gate-ABI und auf beiden Seiten mit `_Static_assert` festgehalten. Seit Gate-ABI 0.8 erreichen WebAssembly-Apps auch Frontlicht, Voll-Refresh, Systeminfo, Akku, Wecker und Timer, den Mesh-Knoten und die Funkeinstellungen (lesen). Die Sandbox-Tests in `test/wasm` werden mit clang gebaut, wenn es vorhanden ist; `imports.c` prüft jeden Import auf Zeiger und Rechte.
 
-Die erste Store-App ist der Zähler aus `sdk/examples/counter`.
+Die erste Store-App ist der Zähler aus `sdk/examples/counter`. Der Demo-Katalog (`test/store/`) enthält außerdem den Leser und das Funkbuch (`sdk/examples/radiolog`), das die Mesh- und Funk-Importe nutzt.
 
 ## Apps auf der SD-Karte
 
