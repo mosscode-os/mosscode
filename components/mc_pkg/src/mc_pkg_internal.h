@@ -6,6 +6,10 @@
 #include "mc_fs.h"
 
 #define PKG_CHUNK 4096
+#define PKG_CATALOG_MAX 64              /* entries kept from the catalog */
+#define PKG_CATALOG_BYTES (128u * 1024u) /* largest index.json */
+#define PKG_STORE_DIR "/sd/store"
+#define PKG_DATA_DIR "/sd/data"
 #define PKG_QUOTA (512u * 1024u) /* table, catalog and buffers (PSRAM) */
 
 typedef struct {
@@ -32,6 +36,9 @@ typedef struct {
     uint8_t keys[MC_PKG_MAX_KEYS][MC_ED25519_PK_LEN];
     size_t key_count;
     mc_pkg_hooks_t hooks;
+    /* last loaded catalog (under mutex) */
+    mc_spore_catalog_t cat;
+    mc_spore_catalog_entry_t *entries; /* PKG_CATALOG_MAX */
 } pkg_state_t;
 
 extern pkg_state_t g_pkg;
@@ -48,6 +55,12 @@ mc_err_t pkg_check_spore(pkg_t *p, const char *spore, bool verified);
 mc_err_t pkg_make_manifest(pkg_t *p);
 /* "/sd/apps/<id>[/<file>]"; false if too long. */
 bool pkg_path(char out[MC_FS_PATH_MAX], const char *id, const char *file);
+
+/* Checks /sd/apps/<id> and fills p. */
+mc_err_t pkg_check_dir(const char *id, pkg_t *p);
+
+/* Copies a checked package into its slot; the manifest then points into the slot. */
+void pkg_copy(pkg_t *dst, const pkg_t *src);
 
 /* Callers hold g_pkg.mutex. */
 pkg_t *pkg_find_locked(const char *id);

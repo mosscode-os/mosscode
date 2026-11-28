@@ -8,7 +8,7 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
-| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings`, `apps/app_counter` | Uhr, Beispiel-App, Notizen, Einstellungen (C, nutzen nur `mc_gate.h`); Zähler als WebAssembly-App aus dem SDK |
+| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings`, `apps/app_store` | Uhr, Beispiel-App, Notizen, Einstellungen, Store (C, nutzen nur `mc_gate.h`); WebAssembly-Apps kommen von der SD-Karte |
 | L5 Shell, WASM, Pakete | `mc_shell`, `mc_wasm`, `mc_pkg` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab; `mc_pkg` findet, prüft und meldet signierte Apps von der SD-Karte an |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
 | L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Absturzbuch und abgesicherter Modus |
@@ -65,7 +65,7 @@ tools/fonts/gen_fonts.sh
 
 Store-Apps laufen als WebAssembly in WAMR (schneller Interpreter). Sie werden mit dem [SDK](https://github.com/mosscode-os/sdk) gebaut, importieren nur die Funktionen aus `mosscode.h` und können außerhalb ihres Speichers nichts lesen oder schreiben. Jeder Zeiger wird gegen ihren Speicher geprüft, jeder Aufruf gegen ihre Capabilities, ihr Speicher gegen die Quote aus dem Manifest. Die Sandbox-Tests in `test/wasm` werden mit clang gebaut, wenn es vorhanden ist.
 
-Der Zähler (`apps/app_counter/counter.wasm`, aus `sdk/examples/counter`) ist eingebettet, bis es den Store gibt.
+Die erste Store-App ist der Zähler aus `sdk/examples/counter`.
 
 ## Apps auf der SD-Karte
 
@@ -83,13 +83,24 @@ Das Werkzeug `spore` (`tools/spore`, wird im Host-Build mitgebaut) nutzt denselb
 
 Das Gerät vertraut den Schlüsseln in [main/mc_catalog_keys.h](main/mc_catalog_keys.h).
 
+## Store
+
+Die Store-App liest den signierten Katalog `/sd/store/index.json` (+ `index.json.sig`) und zeigt die Apps seitenweise. Vor dem Installieren stehen die Rechte als Sätze da, kritische zuerst. Installieren kopiert das Paket aus `/sd/store/` nach `/sd/apps/<id>/`, prüft dabei SHA-256 und Signatur und vergleicht `app.json` im Paket mit dem Katalog (`id`, `version`, `caps`). Ein Update behält die alte Version in `.prev/`. Entfernen löscht App, Dateien unter `/sd/data/<id>/` und ihre Einstellungen (außer „Daten behalten“). Ein Katalog, der älter ist als der zuletzt geladene, wird abgelehnt. IDs, die mit `os.` beginnen, gehören dem System.
+
+Den offiziellen Katalog baut [mosscode-os/spores](https://github.com/mosscode-os/spores). Für den Simulator entsteht beim Host-Build ein Demo-Katalog mit dem Zähler in `build-host/demo-sd/` (Schlüssel nur im Build-Ordner):
+
+```sh
+./build-host/mc_sim --sd build-host/demo-sd --catalog-key build-host/demo-catalog.key.pub
+```
+
 ## Simulator
 
 `mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper und der Maus als Touch. Die Oberfläche zeichnet LVGL. Das Frontlicht erscheint als warmer Schimmer. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern). Diese Rahmen gibt es nur im Simulator; Taste `r` schaltet sie aus.
 
 ```sh
 ./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Uhr, f Voll-Refresh, r Refresh-Rahmen, q Ende
-./build-host/mc_sim --demo     # vorgegebener Ablauf mit simulierten Taps
+./build-host/mc_sim --demo --sd build-host/demo-sd --catalog-key build-host/demo-catalog.key.pub
+                               # vorgegebener Ablauf mit simulierten Taps, installiert den Zähler aus dem Demo-Katalog
 ./build-host/mc_sim --real-size                  # echte Größe (3,97", 235 ppi)
 ./build-host/mc_sim --real-size --monitor-ppi 90 # falls SDL die Pixeldichte des Monitors falsch meldet
 ./build-host/mc_sim --demo --headless --shots DIR   # ohne Fenster, Bilder der Schritte

@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 1
+#define MC_GATE_ABI_MINOR 2 /* 0.2: developer mode, app store */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -29,6 +29,7 @@ extern "C" {
 #define MC_ICON_CALL      "\xEF\x82\x95"
 #define MC_ICON_DIRECTORY "\xEF\x81\xBB"
 #define MC_ICON_REFRESH   "\xEF\x80\xA1"
+#define MC_ICON_DOWNLOAD  "\xEF\x80\x99"
 
 typedef struct {
     const char *id;       /**< reverse DNS, e.g. "de.example.weather" */
@@ -80,6 +81,51 @@ mc_err_t mc_gate_sysinfo(mc_app_t *app, mc_sysinfo_t *out);
  * reloads the apps on the card. Needs SYSTEM. */
 mc_err_t mc_gate_devmode_get(mc_app_t *app, bool *on);
 mc_err_t mc_gate_devmode_set(mc_app_t *app, bool on);
+
+/* ---- App store --------------------------------------------------------
+ * The catalog is a signed index.json on the microSD card (/sd/store/, later
+ * downloaded). Installing checks hash and signature of the package and that
+ * its app.json names the same id, version and capabilities as the catalog.
+ * All calls need INSTALL and may take seconds (they read the card).
+ */
+typedef enum {
+    MC_STORE_AVAILABLE = 0, /* not installed */
+    MC_STORE_INSTALLED,     /* this version is installed */
+    MC_STORE_UPDATE,        /* an older version is installed */
+    MC_STORE_NEEDS_OS,      /* needs a newer OS */
+} mc_store_state_t;
+
+typedef struct {
+    char id[MC_APP_ID_MAX];
+    char name[32];
+    char version[16];     /* in the catalog (for installed apps: installed) */
+    char installed[16];   /* installed version, "" if none */
+    char category[24];
+    char description[200];
+    mc_caps_t caps;
+    mc_caps_t new_caps;   /* capabilities an update adds */
+    uint32_t size_kib;
+    uint8_t state;        /* mc_store_state_t */
+    bool verified;        /* installed: signed by a trusted catalog key */
+} mc_store_entry_t;
+
+typedef struct {
+    char name[32];
+    int64_t timestamp;    /* seconds since 1970 */
+    uint32_t count;       /* entries */
+} mc_store_info_t;
+
+/* Reads the catalog from the card and checks its signature. MC_ERR_DENIED if
+ * it is unsigned, signed by an unknown key or older than the last one. */
+mc_err_t mc_gate_store_load(mc_app_t *app, mc_store_info_t *out);
+/* Catalog entry @p i (0..count-1), with the state on this device. */
+mc_err_t mc_gate_store_entry(mc_app_t *app, uint32_t i, mc_store_entry_t *out);
+/* Installed app @p i, also those not in the catalog. MC_ERR_NOT_FOUND past the end. */
+mc_err_t mc_gate_store_installed(mc_app_t *app, uint32_t i, mc_store_entry_t *out);
+/* Installs or updates an app from the catalog. MC_ERR_INVALID_STATE while it runs. */
+mc_err_t mc_gate_store_install(mc_app_t *app, const char *id);
+/* Removes an installed app, with its data unless @p keep_data. */
+mc_err_t mc_gate_store_remove(mc_app_t *app, const char *id, bool keep_data);
 
 /* Notification in the status bar. Needs NOTIFY. */
 mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text);

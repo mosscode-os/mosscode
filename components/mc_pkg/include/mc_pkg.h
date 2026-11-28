@@ -78,6 +78,15 @@ mc_err_t mc_pkg_info(size_t i, mc_pkg_info_t *out);
 /** Looks up an installed package by id. */
 mc_err_t mc_pkg_find(const char *app_id, mc_pkg_info_t *out);
 
+/* App store (see mc_gate.h: mc_gate_store_*). Catalog in /sd/store/index.json
+ * with index.json.sig; the packages it names lie next to it (the last part
+ * of their url), until there is a download. */
+mc_err_t mc_pkg_store_load(mc_store_info_t *out);
+mc_err_t mc_pkg_store_entry(uint32_t i, mc_store_entry_t *out);
+mc_err_t mc_pkg_store_installed(uint32_t i, mc_store_entry_t *out);
+mc_err_t mc_pkg_store_install(const char *id);
+mc_err_t mc_pkg_store_remove(const char *id, bool keep_data);
+
 /** Developer mode (stored): also load unsigned apps. Rescans when it changes. */
 bool mc_pkg_dev_mode(void);
 mc_err_t mc_pkg_set_dev_mode(bool on);

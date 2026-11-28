@@ -104,8 +104,9 @@ enum {
     SET_LIGHT_Y = 112, SET_SLIDER_Y = 204,
     HELLO_SWITCH_Y = 154, HELLO_SEND_Y = 196,
     NOTES_INPUT_Y = 132, NOTES_FIRST_ITEM_Y = 230,
-    TILE_ROW3_Y = 446, /* Zähler (WebAssembly) */
+    TILE_ROW3_Y = 446, /* Store / Zähler (WebAssembly, from the store) */
     COUNTER_PLUS_Y = 250, COUNTER_RESET_Y = 370,
+    STORE_FIRST_ITEM_Y = 190, STORE_INSTALL_Y = 321, STORE_CONFIRM_Y = 211, STORE_DETAIL_BACK_Y = 560,
 };
 
 /* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
@@ -168,22 +169,34 @@ static void run_demo(bool headless)
     shot(); /* 6 notes */
     tap(BACK_X, BACK_Y);
 
-    tap(TILE1_X, TILE_ROW3_Y); /* Zähler, a WebAssembly app */
+    tap(TILE1_X, TILE_ROW3_Y); /* Store */
+    shot(); /* 7 store */
+    tap(240, STORE_FIRST_ITEM_Y); /* Zähler */
+    shot(); /* 8 details */
+    tap(240, STORE_INSTALL_Y);
+    shot(); /* 9 rights */
+    tap(240, STORE_CONFIRM_Y);
+    mc_tasks_sleep_ms(300);
+    pump(400);
+    shot(); /* 10 installed */
+    tap(BACK_X, BACK_Y);
+
+    tap(TILE2_X, TILE_ROW3_Y); /* Zähler, a WebAssembly app from the card */
     for (int i = 0; i < 12; i++) {
         tap(240, COUNTER_PLUS_Y);
     }
-    shot(); /* 7 counter */
+    shot(); /* 11 counter */
     tap(BACK_X, BACK_Y);
 
     tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
     tap(420, SET_LIGHT_Y);     /* light on */
     tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 8 settings with frontlight */
+    shot(); /* 12 settings with frontlight */
     tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 9 home with notifications and frontlight */
+    shot(); /* 13 home with notifications and frontlight */
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }

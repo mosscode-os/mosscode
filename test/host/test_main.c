@@ -26,6 +26,7 @@ int main(void)
 #endif
     RUN(test_fs);
     RUN(test_pkg);
+    RUN(test_store);
     RUN(test_fs_cleanup);
     RUN(test_notify);
     RUN(test_shell);

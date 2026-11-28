@@ -74,3 +74,21 @@ mc_err_t mc_settings_port_erase(const char *ns, const char *key)
     nvs_close(h);
     return map_err(e);
 }
+
+mc_err_t mc_settings_port_erase_all(const char *ns)
+{
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(ns, NVS_READWRITE, &h);
+    if (e == ESP_ERR_NVS_NOT_FOUND) {
+        return MC_OK; /* namespace never written */
+    }
+    if (e != ESP_OK) {
+        return map_err(e);
+    }
+    e = nvs_erase_all(h);
+    if (e == ESP_OK) {
+        e = nvs_commit(h);
+    }
+    nvs_close(h);
+    return map_err(e);
+}

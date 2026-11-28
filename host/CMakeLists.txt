@@ -52,12 +52,12 @@ target_link_libraries(vmlib PUBLIC m Threads::Threads)
 foreach(c mc_base mc_crypto mc_spore mc_fonts mc_mem mc_tasks mc_settings mc_fs mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
-foreach(a app_hello app_settings app_clock app_notes app_counter)
+foreach(a app_hello app_settings app_clock app_notes app_store)
   add_subdirectory(${MC_ROOT}/apps/${a} ${a})
 endforeach()
 
 # Everything the boot sequence links (apps first, base last).
-set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_counter mc_pkg mc_wasm mc_shell mc_gate mc_notify
+set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store mc_pkg mc_wasm mc_shell mc_gate mc_notify
     mc_clock mc_frontlight mc_crash mc_display mc_fs mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c host_main.c)
@@ -101,7 +101,18 @@ if(MC_BUILD_SIM)
   target_include_directories(mc_sim PRIVATE ${MC_ROOT}/main ${MC_ROOT}/sim)
   target_compile_definitions(mc_sim PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
   target_link_libraries(mc_sim PRIVATE ${MC_OS_LIBS} SDL2::SDL2)
-  add_test(NAME sim_demo COMMAND mc_sim --demo --headless)
+  # Demo store on a simulated card: the counter, in a catalog signed with a
+  # key made in the build directory (never in the repo).
+  set(MC_DEMO_SD ${CMAKE_BINARY_DIR}/demo-sd)
+  set(MC_DEMO_KEY ${CMAKE_BINARY_DIR}/demo-catalog.key)
+  add_custom_command(OUTPUT ${MC_DEMO_SD}/store/index.json
+    COMMAND ${CMAKE_COMMAND} -DSPORE=$<TARGET_FILE:spore> -DKEY=${MC_DEMO_KEY} -DSD=${MC_DEMO_SD}
+            -DAPPS=${MC_ROOT}/test/store -P ${MC_ROOT}/host/demo_store.cmake
+    DEPENDS spore ${MC_ROOT}/host/demo_store.cmake ${MC_ROOT}/test/store/counter/app.json
+            ${MC_ROOT}/test/store/counter/app.wasm)
+  add_custom_target(demo_store ALL DEPENDS ${MC_DEMO_SD}/store/index.json)
+  add_test(NAME sim_demo COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:mc_sim> -DSD=${MC_DEMO_SD}
+           -DKEY=${MC_DEMO_KEY}.pub -P ${MC_ROOT}/host/run_demo.cmake)
 endif()
 
 # Sandbox tests: small WebAssembly modules, built with clang if it has the

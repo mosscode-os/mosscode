@@ -1,7 +1,9 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.12.1. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) und Welle 5 (Apps von SD) host-only vorgezogen.
+- Version 0.13.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.2.
+- Store: Store-App (`apps/app_store`, Capability `INSTALL`) mit Katalog, Details, Rechte-Dialog (kritische Rechte zuerst), „Meine Apps“, Installieren, Aktualisieren (alte Version in `.prev/`), Entfernen (mit Daten und Einstellungen, `mc_settings_erase_owner`). Katalog `/sd/store/index.json` signiert, älterer Katalog abgelehnt, Paket gegen Hash, Signatur und `app.json` geprüft. IDs `os.*` sind für das System reserviert. Gate: `store_load/entry/installed/install/remove`.
+- Der Zähler ist nicht mehr eingebettet, sondern die erste Store-App (`org.mosscode.counter`). Host-Build erzeugt einen Demo-Katalog in `build-host/demo-sd/`; die Simulator-Demo installiert daraus.
 - Apps von der SD-Karte: Dateisystem-Dienst `mc_fs` (L3, Pfade `/sd/...`, nur `[A-Za-z0-9._-]`, kein `..`; Gerät: SDMMC 4 Bit, FAT mit langen Namen; Host: Ordner), Paketformat `mc_spore` (L0: ZIP ohne Kompression, `app.json`, Katalog), `mc_crypto` (L0: SHA-256, Ed25519 über Monocypher 4.0.2), strenger JSON-Leser in `mc_base`. Paketdienst `mc_pkg` (L5) prüft beim Boot `/sd/apps/<id>/app.spore` + `app.sig`, meldet Apps über Hooks bei WASM-Host und Shell an, vergleicht beim Start den Modul-Hash. Entwicklermodus in den Einstellungen (Gate `devmode_get/set`, SYSTEM). Shell und WASM-Host können Apps wieder abmelden; Launcher baut sich neu auf.
 - Werkzeug `spore` (`tools/spore`): keygen, pack, sign, verify, index, info. Simulator: `--sd DIR`, `--catalog-key FILE`.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
@@ -18,7 +20,7 @@
 - Dienste `mc_clock` (Laufzeit, Ortszeit Europe/Berlin; Gerät: unbekannt bis RTC/NTP) und `mc_frontlight` (an/aus, 1..100 %, gespeichert; Backend vom Board).
 - Gate: `time_local`, `frontlight_set/get` (FRONTLIGHT), `sysinfo` (SYSTEM); Widgets Regler und große Anzeige.
 - Apps: Uhr (Minuten- oder Sekundentakt), Hallo, Notizen (Eingabe über OS-Tastatur, Abhaken, gespeichert), Einstellungen (Frontlicht, Bildschirm neu aufbauen, Systeminfo).
-- WebAssembly-Apps: `mc_wasm` (L5) mit WAMR 2.4.6 (Submodul, schneller Interpreter, kein AOT/WASI). Importe aus Modul `env` werden auf das Gate abgebildet; Zeiger geprüft (ungültig → `MC_ERR_INVALID_ARG`, kein Absturz), Speicher der Laufzeit über `mc_mem` (Quote `os.wasm`), linearer Speicher gegen die PSRAM-Quote der App geprüft. Sandbox-Tests (Zeiger, Rechte, Trap, Speicher, defektes Modul). Zähler-App aus dem SDK eingebettet.
+- WebAssembly-Apps: `mc_wasm` (L5) mit WAMR 2.4.6 (Submodul, schneller Interpreter, kein AOT/WASI). Importe aus Modul `env` werden auf das Gate abgebildet; Zeiger geprüft (ungültig → `MC_ERR_INVALID_ARG`, kein Absturz), Speicher der Laufzeit über `mc_mem` (Quote `os.wasm`), linearer Speicher gegen die PSRAM-Quote der App geprüft. Sandbox-Tests (Zeiger, Rechte, Trap, Speicher, defektes Modul).
 - App-Lebenszyklus (Welle 4 vorgezogen): `mc_shell_stop` mit Frist (3 s); WASM-Apps werden danach beendet (`mc_wasm_terminate`), C-Apps gemeldet. Absturzbuch `mc_crash` (Boot-Zähler, letzte 2 Abstürze je App); 2 Abstürze in 3 Boots = abgesicherter Modus (kein Hintergrund). WASM-Trap oder erzwungenes Ende = Absturz; auf dem Gerät Zuordnung über den Core Dump beim nächsten Boot.
 - Welle-1-Vorbereitung: `mc_board` (Pins, I2C-Bus) und Treiber für SSD1677 (OTP-Waveforms nach M5-Beispiel, Teil-Refresh s/w mit Punktraster, Voll-Refresh 4 Graustufen), FT6336G, RX8130, M5IOE1, M5PM1; Board-Verdrahtung in `main/board_papermono.c`, UI-Task. Bauen ohne Warnung, **ungetestet** – Checkliste `docs/bringup.md`.
 - Refresh-Planer kennt `partial_gray` des Panels; PaperMono und Simulator: Teilaktualisierung nur s/w, Grau als 2×2-Punktraster bis zum nächsten Voll-Refresh.
@@ -31,7 +33,8 @@
 - CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`).
 
 ## Offene Aufgaben
-- Store (Welle 5): Katalog laden, Installieren, Updates, Deinstallieren, Store-App.
+- Store: Download von Katalog und Paketen (braucht WLAN/NET, Welle 2), Suche, Kategorien, Rollback auf `.prev` anbieten.
+- Gate-Importe für WASM: Dateien unter `/sd/data/<id>/` (`fs_read/write`, SD), Frontlicht, Systeminfo, Voll-Refresh.
 - Flash-Volume (LittleFS auf `storage`) in `mc_fs`; braucht die Komponente `joltwallet/littlefs` (neue Abhängigkeit).
 - SD-Karte im laufenden Betrieb wechseln (TF_DET), bisher nur beim Boot.
 - Frontlicht, Systeminfo und Voll-Refresh auch als WASM-Importe.
@@ -75,6 +78,8 @@
 - Strenger eigener JSON-Leser statt cJSON: keine doppelten Schlüssel, kein ungültiges UTF-8, keine Escapes in Schlüsseln, Tiefe begrenzt; eine Quelle für Gerät und Host.
 - Das `spore`-Werkzeug liegt im OS-Repo (nicht im SDK), weil es denselben Formatcode nutzt wie das Gerät.
 - Der geheime Schlüssel des offiziellen Katalogs liegt nur außerhalb der Repos; das Gerät vertraut dem öffentlichen Schlüssel in `main/mc_catalog_keys.h`.
+- Pakete liegen im Store-Ordner neben dem Katalog (letzter Teil der URL), bis es einen Download gibt.
+- Neue Capability `INSTALL` für den Store statt `SYSTEM`: Installieren ist ein eigenes, kritisches Recht.
 - WASM-Apps bekommen mindestens 16 KiB Task-Stack (Interpreter), unabhängig von `stack_kib` im Manifest.
 - L0-Helfer dürfen sich gegenseitig nutzen (`same_layer = 0 3`), z. B. `mc_spore` → `mc_crypto`.
 

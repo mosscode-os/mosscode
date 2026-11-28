@@ -120,7 +120,7 @@ static int cmd_keygen(const char *path)
     if (getrandom(seed, sizeof(seed), 0) != (ssize_t)sizeof(seed)) {
         return die("no random numbers%s", "");
     }
-    char hex[65];
+    char hex[66]; /* 64 digits, newline, NUL */
     mc_hex_encode(seed, sizeof(seed), hex);
     mc_ed25519_keypair(seed, sk, pk);
     strcat(hex, "\n");
@@ -178,6 +178,8 @@ static int cmd_pack(const char *dir, const char *out)
     snprintf(path, sizeof(path), "%s/%s", dir, m.entry);
     uint8_t *wasm = read_all(path, &wlen);
     if (!wasm || wlen < 8 || memcmp(wasm, "\0asm", 4) != 0) {
+        free(json);
+        free(wasm);
         return die("%s: missing or not a WebAssembly module", path);
     }
 
@@ -231,11 +233,15 @@ static int cmd_pack(const char *dir, const char *out)
         snprintf(def, sizeof(def), "%s-%s.spore", m.id, m.version);
         out = def;
     }
-    if (write_all(out, pkg, len, false)) {
-        return 1;
+    int rc = write_all(out, pkg, len, false);
+    if (!rc) {
+        printf("%s (%zu bytes)\n", out, len);
     }
-    printf("%s (%zu bytes)\n", out, len);
-    return 0;
+    for (size_t i = 0; i < n; i++) {
+        free((void *)files[i].data);
+    }
+    free(pkg);
+    return rc;
 }
 
 /* ---- sign / verify ---------------------------------------------------------- */
@@ -253,6 +259,7 @@ static int cmd_sign(const char *key, const char *file)
     }
     char hex[130];
     sign_hash(sk, data, len, hex);
+    free(data);
     memset(sk, 0, sizeof(sk));
     strcat(hex, "\n");
     char path[1024];
@@ -283,7 +290,10 @@ static int cmd_verify(const char *pub, const char *file, const char *sig_path)
     hex[slen] = '\0';
     uint8_t sig[64], hash[32];
     mc_sha256(data, len, hash);
-    if (mc_hex_decode(hex, sig, sizeof(sig)) != MC_OK || !mc_ed25519_verify(sig, pk, hash, sizeof(hash))) {
+    free(data);
+    bool ok = mc_hex_decode(hex, sig, sizeof(sig)) == MC_OK && mc_ed25519_verify(sig, pk, hash, sizeof(hash));
+    free(hex);
+    if (!ok) {
         printf("INVALID %s\n", file);
         return 1;
     }
@@ -422,6 +432,7 @@ static int cmd_info(const char *file)
     uint8_t hash[32];
     char hex[65];
     mc_sha256(pkg, len, hash);
+    free(pkg);
     mc_hex_encode(hash, 32, hex);
     printf("id:       %s\nname:     %s\nversion:  %s\nos_min:   %s\nentry:    %s\npsram:    %u KiB\ncaps:    ", m.id,
            m.name, m.version, m.os_min, m.entry, (unsigned)m.psram_kib);

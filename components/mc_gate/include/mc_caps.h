@@ -28,7 +28,8 @@ typedef uint32_t mc_caps_t;
 #define MC_CAP_EPD_REFRESH (1u << 12) /**< may trigger a full refresh */
 #define MC_CAP_CANVAS      (1u << 13) /**< own pixel buffer instead of widget tree */
 #define MC_CAP_SYSTEM      (1u << 14)
-#define MC_CAP_COUNT       15
+#define MC_CAP_INSTALL     (1u << 15) /**< install, update and remove apps (store) */
+#define MC_CAP_COUNT       16
 #define MC_CAP_ALL         ((1u << MC_CAP_COUNT) - 1u)
 
 /** Name of a single capability bit, e.g. "NOTIFY". NULL if not exactly one known bit. */

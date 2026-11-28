@@ -1,0 +1,427 @@
+/* App store: signed catalog, install, update and remove. */
+#include <stdio.h>
+#include <string.h>
+
+#include "mc_fs.h"
+#include "mc_json.h"
+#include "mc_log.h"
+#include "mc_pkg_internal.h"
+#include "mc_settings.h"
+
+static const char *TAG = "mc_pkg";
+static const char *OWNER = "os.pkg";
+
+/* Capability mask of a list of names; false if a name is unknown (newer OS). */
+static bool caps_of(const char (*names)[MC_SPORE_CAP_MAX], size_t n, mc_caps_t *out)
+{
+    const char *p[MC_SPORE_MAX_CAPS];
+    for (size_t i = 0; i < n; i++) {
+        p[i] = names[i];
+    }
+    return mc_caps_parse(p, n, out, NULL) == MC_OK;
+}
+
+static mc_err_t verify_hash_sig(const uint8_t hash[MC_SHA256_LEN], const uint8_t sig[MC_ED25519_SIG_LEN])
+{
+    return pkg_key_trusted_sig(sig, hash, MC_SHA256_LEN) ? MC_OK : MC_ERR_DENIED;
+}
+
+mc_err_t mc_pkg_store_load(mc_store_info_t *out)
+{
+    if (!g_pkg.ready || !out) {
+        return g_pkg.ready ? MC_ERR_INVALID_ARG : MC_ERR_INVALID_STATE;
+    }
+    memset(out, 0, sizeof(*out));
+    const char *path = PKG_STORE_DIR "/index.json";
+    mc_fs_stat_t st;
+    mc_err_t err = mc_fs_stat(path, &st);
+    if (err != MC_OK) {
+        return err;
+    }
+    if (st.size > PKG_CATALOG_BYTES) {
+        return MC_ERR_NO_MEM;
+    }
+    char *json = pkg_alloc(st.size ? st.size : 1);
+    size_t ntoks = st.size / 2 + 16;
+    void *toks = pkg_alloc(ntoks * sizeof(mc_json_tok_t));
+    mc_spore_catalog_entry_t *entries = pkg_alloc(sizeof(*entries) * PKG_CATALOG_MAX);
+    size_t len = 0;
+    uint8_t sig[MC_ED25519_SIG_LEN], hash[MC_SHA256_LEN];
+    mc_spore_catalog_t cat;
+    if (!json || !toks || !entries) {
+        err = MC_ERR_NO_MEM;
+        goto out;
+    }
+    err = mc_fs_read_file(path, json, st.size, &len);
+    if (err == MC_OK) {
+        err = pkg_read_sig(PKG_STORE_DIR "/index.json.sig", sig);
+    }
+    if (err == MC_OK) {
+        mc_sha256(json, len, hash);
+        err = verify_hash_sig(hash, sig);
+        if (err != MC_OK) {
+            MC_LOGE(TAG, "catalog: signature invalid or key unknown");
+        }
+    }
+    if (err == MC_OK) {
+        err = mc_spore_catalog_parse(json, len, &cat, entries, PKG_CATALOG_MAX, toks, ntoks * sizeof(mc_json_tok_t));
+    }
+    if (err == MC_OK) {
+        /* A catalog older than the last one could bring back fixed versions. */
+        int64_t last = 0;
+        size_t l = sizeof(last);
+        if (mc_settings_get(OWNER, "catalog_ts", &last, &l) == MC_OK && l == sizeof(last) && cat.timestamp < last) {
+            MC_LOGE(TAG, "catalog from %lld is older than the last one (%lld)", (long long)cat.timestamp,
+                    (long long)last);
+            err = MC_ERR_DENIED;
+        } else if (cat.timestamp != last) {
+            mc_settings_set(OWNER, "catalog_ts", &cat.timestamp, sizeof(cat.timestamp));
+        }
+    }
+    if (err == MC_OK) {
+        mc_mutex_lock(&g_pkg.mutex);
+        pkg_free(g_pkg.entries);
+        g_pkg.entries = entries;
+        g_pkg.cat = cat;
+        entries = NULL;
+        mc_mutex_unlock(&g_pkg.mutex);
+        snprintf(out->name, sizeof(out->name), "%s", cat.name);
+        out->timestamp = cat.timestamp;
+        out->count = (uint32_t)cat.count;
+        MC_LOGI(TAG, "catalog %s: %u apps", cat.name, (unsigned)cat.count);
+    }
+out:
+    pkg_free(json);
+    pkg_free(toks);
+    pkg_free(entries);
+    return err;
+}
+
+/* Caller holds the mutex. */
+static void fill_from_catalog(const mc_spore_catalog_entry_t *e, mc_store_entry_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    snprintf(out->id, sizeof(out->id), "%s", e->id);
+    snprintf(out->name, sizeof(out->name), "%s", e->name);
+    snprintf(out->version, sizeof(out->version), "%s", e->version);
+    snprintf(out->category, sizeof(out->category), "%s", e->category);
+    snprintf(out->description, sizeof(out->description), "%s", e->description);
+    out->size_kib = e->size_kib;
+    bool known = caps_of(e->caps, e->cap_count, &out->caps);
+    const pkg_t *p = pkg_find_locked(e->id);
+    if (!known || !mc_spore_abi_ok(e->os_min, MC_GATE_ABI_MAJOR, MC_GATE_ABI_MINOR)) {
+        out->state = MC_STORE_NEEDS_OS;
+    } else if (!p) {
+        out->state = MC_STORE_AVAILABLE;
+        out->new_caps = out->caps;
+    } else {
+        out->state = mc_spore_version_cmp(e->version, p->sm.version) > 0 ? MC_STORE_UPDATE : MC_STORE_INSTALLED;
+        out->new_caps = out->caps & ~p->m.caps;
+    }
+    if (p) {
+        snprintf(out->installed, sizeof(out->installed), "%s", p->sm.version);
+        out->verified = p->verified;
+    }
+}
+
+mc_err_t mc_pkg_store_entry(uint32_t i, mc_store_entry_t *out)
+{
+    if (!g_pkg.ready || !out) {
+        return g_pkg.ready ? MC_ERR_INVALID_ARG : MC_ERR_INVALID_STATE;
+    }
+    mc_err_t err = MC_ERR_NOT_FOUND;
+    mc_mutex_lock(&g_pkg.mutex);
+    if (g_pkg.entries && i < g_pkg.cat.count) {
+        fill_from_catalog(&g_pkg.entries[i], out);
+        err = MC_OK;
+    }
+    mc_mutex_unlock(&g_pkg.mutex);
+    return err;
+}
+
+static const mc_spore_catalog_entry_t *catalog_find_locked(const char *id)
+{
+    for (size_t i = 0; g_pkg.entries && i < g_pkg.cat.count; i++) {
+        if (strcmp(g_pkg.entries[i].id, id) == 0) {
+            return &g_pkg.entries[i];
+        }
+    }
+    return NULL;
+}
+
+mc_err_t mc_pkg_store_installed(uint32_t i, mc_store_entry_t *out)
+{
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_pkg_info_t info;
+    mc_err_t err = mc_pkg_info(i, &info);
+    if (err != MC_OK) {
+        return err;
+    }
+    mc_mutex_lock(&g_pkg.mutex);
+    const pkg_t *p = pkg_find_locked(info.id);
+    const mc_spore_catalog_entry_t *e = catalog_find_locked(info.id);
+    if (!p) {
+        err = MC_ERR_NOT_FOUND; /* removed meanwhile */
+    } else if (e) {
+        fill_from_catalog(e, out);
+    } else {
+        memset(out, 0, sizeof(*out));
+        snprintf(out->id, sizeof(out->id), "%s", p->sm.id);
+        snprintf(out->name, sizeof(out->name), "%s", p->sm.name);
+        snprintf(out->version, sizeof(out->version), "%s", p->sm.version);
+        snprintf(out->installed, sizeof(out->installed), "%s", p->sm.version);
+        snprintf(out->category, sizeof(out->category), "%s", p->sm.category);
+        snprintf(out->description, sizeof(out->description), "%s", p->sm.description);
+        out->caps = p->m.caps;
+        out->size_kib = (p->pkg_size + 1023) / 1024;
+        out->state = p->state == MC_PKG_READY ? MC_STORE_INSTALLED : MC_STORE_NEEDS_OS;
+        out->verified = p->verified;
+    }
+    if (p && e) {
+        /* sizes and description of the installed package */
+        snprintf(out->description, sizeof(out->description), "%s", p->sm.description);
+    }
+    mc_mutex_unlock(&g_pkg.mutex);
+    return err;
+}
+
+/* Copies @p src to @p dst (committed only if its hash matches @p want and
+ * its signature is valid). */
+static mc_err_t copy_checked(const char *src, const char *dst, uint32_t size, const uint8_t want[MC_SHA256_LEN],
+                             const uint8_t sig[MC_ED25519_SIG_LEN])
+{
+    uint8_t *buf = pkg_alloc(PKG_CHUNK);
+    if (!buf) {
+        return MC_ERR_NO_MEM;
+    }
+    mc_fs_writer_t *w = NULL;
+    mc_err_t err = mc_fs_writer_open(dst, &w);
+    mc_sha256_t h;
+    mc_sha256_init(&h);
+    for (uint32_t off = 0; err == MC_OK && off < size;) {
+        size_t n = size - off < PKG_CHUNK ? size - off : PKG_CHUNK;
+        err = pkg_read_exact((void *)src, off, buf, n);
+        if (err == MC_OK) {
+            mc_sha256_update(&h, buf, n);
+            err = mc_fs_writer_append(w, buf, n);
+            off += (uint32_t)n;
+        }
+    }
+    pkg_free(buf);
+    uint8_t got[MC_SHA256_LEN];
+    mc_sha256_final(&h, got);
+    if (err == MC_OK && !mc_crypto_equal(got, want, sizeof(got))) {
+        MC_LOGE(TAG, "%s: SHA-256 differs from the catalog", src);
+        err = MC_ERR_DENIED;
+    }
+    if (err == MC_OK && verify_hash_sig(got, sig) != MC_OK) {
+        MC_LOGE(TAG, "%s: signature invalid", src);
+        err = MC_ERR_DENIED;
+    }
+    if (!w) {
+        return err;
+    }
+    if (err != MC_OK) {
+        mc_fs_writer_abort(w);
+        return err;
+    }
+    return mc_fs_writer_commit(w);
+}
+
+static bool file_exists(const char *path)
+{
+    mc_fs_stat_t st;
+    return mc_fs_stat(path, &st) == MC_OK;
+}
+
+/* Puts the checked new.spore/new.sig in place; the old version goes to .prev. */
+static mc_err_t swap_in(const char *id)
+{
+    char a[MC_FS_PATH_MAX], b[MC_FS_PATH_MAX];
+    mc_err_t err = MC_OK;
+    pkg_path(a, id, "app.spore");
+    if (file_exists(a)) {
+        pkg_path(b, id, ".prev");
+        err = mc_fs_remove_tree(b);
+        if (err == MC_OK) {
+            err = mc_fs_mkdir(b);
+        }
+        pkg_path(b, id, ".prev/app.spore");
+        if (err == MC_OK) {
+            err = mc_fs_rename(a, b);
+        }
+        pkg_path(a, id, "app.sig");
+        pkg_path(b, id, ".prev/app.sig");
+        if (err == MC_OK && file_exists(a)) {
+            err = mc_fs_rename(a, b);
+        }
+    }
+    pkg_path(a, id, "app.sig");
+    mc_fs_remove_tree(a); /* an unsigned developer package */
+    pkg_path(a, id, "new.spore");
+    pkg_path(b, id, "app.spore");
+    if (err == MC_OK) {
+        err = mc_fs_rename(a, b);
+    }
+    pkg_path(a, id, "new.sig");
+    pkg_path(b, id, "app.sig");
+    if (err == MC_OK) {
+        err = mc_fs_rename(a, b);
+    }
+    return err;
+}
+
+/* Registers whatever is in /sd/apps/<id> now. Caller holds the mutex. */
+static mc_err_t activate_dir_locked(const char *id)
+{
+    pkg_t *tmp = pkg_alloc(sizeof(*tmp));
+    if (!tmp) {
+        return MC_ERR_NO_MEM;
+    }
+    mc_err_t err = pkg_check_dir(id, tmp);
+    pkg_t *slot = err == MC_OK ? pkg_free_slot_locked() : NULL;
+    if (err == MC_OK && !slot) {
+        err = MC_ERR_FULL;
+    }
+    if (err == MC_OK) {
+        pkg_copy(slot, tmp);
+        err = pkg_activate_locked(slot);
+    }
+    pkg_free(tmp);
+    return err;
+}
+
+mc_err_t mc_pkg_store_install(const char *id)
+{
+    if (!g_pkg.ready || !mc_app_id_valid(id) || strncmp(id, "os.", 3) == 0) {
+        return g_pkg.ready ? MC_ERR_INVALID_ARG : MC_ERR_INVALID_STATE;
+    }
+    char src[MC_FS_PATH_MAX], dst[MC_FS_PATH_MAX];
+    mc_spore_catalog_entry_t e;
+    pkg_t *tmp = pkg_alloc(sizeof(*tmp));
+    if (!tmp) {
+        return MC_ERR_NO_MEM;
+    }
+    mc_mutex_lock(&g_pkg.mutex);
+    mc_err_t err = MC_OK;
+    bool had_old = false;
+    const mc_spore_catalog_entry_t *ce = catalog_find_locked(id);
+    mc_caps_t caps = 0;
+    if (!ce) {
+        err = MC_ERR_NOT_FOUND;
+        goto out;
+    }
+    e = *ce;
+    if (!caps_of(e.caps, e.cap_count, &caps) || !mc_spore_abi_ok(e.os_min, MC_GATE_ABI_MAJOR, MC_GATE_ABI_MINOR)) {
+        err = MC_ERR_NOT_SUPPORTED; /* needs a newer OS */
+        goto out;
+    }
+    pkg_t *old = pkg_find_locked(id);
+    if (old && mc_spore_version_cmp(e.version, old->sm.version) <= 0) {
+        err = MC_ERR_INVALID_STATE; /* nothing newer */
+        goto out;
+    }
+    /* The package lies next to the catalog under the last part of its url. */
+    const char *base = strrchr(e.url, '/');
+    base = base ? base + 1 : e.url;
+    if (snprintf(src, sizeof(src), "%s/%s", PKG_STORE_DIR, base) >= (int)sizeof(src) || !mc_fs_path_valid(src)) {
+        err = MC_ERR_INVALID_ARG;
+        goto out;
+    }
+    mc_fs_stat_t st;
+    err = mc_fs_stat(src, &st);
+    if (err != MC_OK || st.is_dir || st.size > MC_PKG_MAX_SIZE) {
+        MC_LOGE(TAG, "%s: package %s not on the card", id, base);
+        err = err != MC_OK ? err : MC_ERR_INVALID_ARG;
+        goto out;
+    }
+    if (old) {
+        err = pkg_deactivate_locked(old); /* MC_ERR_INVALID_STATE while it runs */
+        if (err != MC_OK) {
+            goto out;
+        }
+        had_old = true;
+    }
+
+    pkg_path(dst, id, NULL);
+    err = mc_fs_mkdir(dst);
+    pkg_path(dst, id, "new.spore");
+    if (err == MC_OK) {
+        err = copy_checked(src, dst, st.size, e.sha256, e.sig);
+    }
+    if (err == MC_OK) {
+        char hex[2 * MC_ED25519_SIG_LEN + 1];
+        mc_hex_encode(e.sig, sizeof(e.sig), hex);
+        pkg_path(dst, id, "new.sig");
+        err = mc_fs_write_file(dst, hex, 2 * MC_ED25519_SIG_LEN);
+    }
+    /* What counts is the app.json in the signed package: it must say what
+     * the catalog promised. */
+    if (err == MC_OK) {
+        pkg_path(dst, id, "new.spore");
+        err = pkg_check_spore(tmp, dst, true);
+    }
+    if (err == MC_OK && (strcmp(tmp->sm.id, e.id) != 0 || strcmp(tmp->sm.version, e.version) != 0 ||
+                         !mc_spore_same_caps(tmp->sm.caps, tmp->sm.cap_count, e.caps, e.cap_count))) {
+        MC_LOGE(TAG, "%s: app.json does not match the catalog", id);
+        err = MC_ERR_INVALID_ARG;
+    }
+    if (err == MC_OK) {
+        err = swap_in(id);
+    }
+    if (err != MC_OK) {
+        pkg_path(dst, id, "new.spore");
+        mc_fs_remove_tree(dst);
+        pkg_path(dst, id, "new.sig");
+        mc_fs_remove_tree(dst);
+        if (!had_old) {
+            pkg_path(dst, id, NULL);
+            mc_fs_remove(dst); /* only if empty */
+        }
+    }
+    /* New version, or the old one again after an error. */
+    if (err == MC_OK || had_old) {
+        mc_err_t aerr = activate_dir_locked(id);
+        if (err == MC_OK) {
+            err = aerr;
+        }
+    }
+    if (err == MC_OK) {
+        MC_LOGI(TAG, "%s %s installed", id, e.version);
+    }
+out:
+    mc_mutex_unlock(&g_pkg.mutex);
+    pkg_free(tmp);
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "%s: not installed: %s", id, mc_err_name(err));
+    }
+    return err;
+}
+
+mc_err_t mc_pkg_store_remove(const char *id, bool keep_data)
+{
+    if (!g_pkg.ready || !mc_app_id_valid(id)) {
+        return g_pkg.ready ? MC_ERR_INVALID_ARG : MC_ERR_INVALID_STATE;
+    }
+    char path[MC_FS_PATH_MAX];
+    mc_mutex_lock(&g_pkg.mutex);
+    pkg_t *p = pkg_find_locked(id);
+    mc_err_t err = p ? pkg_deactivate_locked(p) : MC_ERR_NOT_FOUND;
+    if (err == MC_OK) {
+        pkg_path(path, id, NULL);
+        err = mc_fs_remove_tree(path);
+    }
+    if (err == MC_OK && !keep_data) {
+        if (snprintf(path, sizeof(path), "%s/%s", PKG_DATA_DIR, id) < (int)sizeof(path)) {
+            mc_fs_remove_tree(path);
+        }
+        mc_settings_erase_owner(id);
+    }
+    mc_mutex_unlock(&g_pkg.mutex);
+    if (err == MC_OK) {
+        MC_LOGI(TAG, "%s removed%s", id, keep_data ? " (data kept)" : "");
+    }
+    return err;
+}

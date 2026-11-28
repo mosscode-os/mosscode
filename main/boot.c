@@ -3,10 +3,10 @@
 #include <string.h>
 
 #include "app_clock.h"
-#include "app_counter.h"
 #include "app_hello.h"
 #include "app_notes.h"
 #include "app_settings.h"
+#include "app_store.h"
 #include "mc_boot.h"
 #include "mc_clock.h"
 #include "mc_crash.h"
@@ -103,6 +103,7 @@ static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_hello_manifest, .main = app_hello_main},
     {.manifest = &app_notes_manifest, .main = app_notes_main},
     {.manifest = &app_settings_manifest, .main = app_settings_main},
+    {.manifest = &app_store_manifest, .main = app_store_main},
 };
 
 void mc_boot(const mc_board_t *board)
@@ -141,6 +142,11 @@ void mc_boot(const mc_board_t *board)
         .sysinfo = sysinfo,
         .devmode_get = devmode_get,
         .devmode_set = mc_pkg_set_dev_mode,
+        .store_load = mc_pkg_store_load,
+        .store_entry = mc_pkg_store_entry,
+        .store_installed = mc_pkg_store_installed,
+        .store_install = mc_pkg_store_install,
+        .store_remove = mc_pkg_store_remove,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {
@@ -153,23 +159,8 @@ void mc_boot(const mc_board_t *board)
             MC_LOGE(TAG, "cannot register %s: %s", s_builtin_apps[i].manifest->id, mc_err_name(err));
         }
     }
-    /* WebAssembly apps; the counter is embedded until there is an app store. */
-    static const mc_wasm_app_t wasm_apps[] = {
-        {.manifest = &app_counter_manifest, .module = app_counter_wasm, .module_size = 0},
-    };
+    /* WebAssembly apps come from the microSD card (store or developer mode). */
     err = mc_wasm_init();
-    for (size_t i = 0; err == MC_OK && i < sizeof(wasm_apps) / sizeof(wasm_apps[0]); i++) {
-        mc_wasm_app_t a = wasm_apps[i];
-        a.module_size = app_counter_wasm_size;
-        mc_err_t e = mc_wasm_register(&a);
-        mc_shell_app_t sa = {.manifest = a.manifest, .main = mc_wasm_app_main, .kill = mc_wasm_terminate};
-        if (e == MC_OK) {
-            e = mc_shell_register(&sa);
-        }
-        if (e != MC_OK) {
-            MC_LOGE(TAG, "cannot register %s: %s", a.manifest->id, mc_err_name(e));
-        }
-    }
     if (err != MC_OK) {
         MC_LOGE(TAG, "WebAssembly runtime unavailable: %s", mc_err_name(err));
     } else {

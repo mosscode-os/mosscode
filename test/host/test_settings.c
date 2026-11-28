@@ -41,6 +41,18 @@ void test_settings(void)
     CHECK_EQ(mc_settings_erase("test.a", "k"), MC_OK);
     CHECK_EQ(mc_settings_erase("test.a", "k"), MC_ERR_NOT_FOUND);
 
+    /* erase everything of one owner, others stay */
+    CHECK_EQ(mc_settings_set("test.a", "k1", &w, sizeof(w)), MC_OK);
+    CHECK_EQ(mc_settings_set("test.a", "k2", &w, sizeof(w)), MC_OK);
+    CHECK_EQ(mc_settings_set("test.b", "k1", &w, sizeof(w)), MC_OK);
+    CHECK_EQ(mc_settings_erase_owner("test.a"), MC_OK);
+    len = sizeof(v);
+    CHECK_EQ(mc_settings_get("test.a", "k1", &v, &len), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_settings_get("test.a", "k2", &v, &len), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_settings_get("test.b", "k1", &v, &len), MC_OK);
+    CHECK_EQ(mc_settings_erase_owner("test.none"), MC_OK);
+    CHECK_EQ(mc_settings_erase("test.b", "k1"), MC_OK);
+
     /* argument checks */
     CHECK_EQ(mc_settings_set("test.a", "sixteen_chars_xx", &w, sizeof(w)), MC_ERR_INVALID_ARG);
     CHECK_EQ(mc_settings_set("test.a", "", &w, sizeof(w)), MC_ERR_INVALID_ARG);

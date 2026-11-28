@@ -68,3 +68,16 @@ mc_err_t mc_settings_erase(const char *owner, const char *key)
     mc_settings_namespace(owner, ns);
     return mc_settings_port_erase(ns, key);
 }
+
+mc_err_t mc_settings_erase_owner(const char *owner)
+{
+    if (!mc_app_id_valid(owner)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!s_ready) {
+        return MC_ERR_INVALID_STATE;
+    }
+    char ns[MC_SETTINGS_NS_LEN];
+    mc_settings_namespace(owner, ns);
+    return mc_settings_port_erase_all(ns);
+}

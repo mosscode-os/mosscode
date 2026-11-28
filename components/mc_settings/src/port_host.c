@@ -93,3 +93,26 @@ mc_err_t mc_settings_port_erase(const char *ns, const char *key)
     free(old);
     return old ? MC_OK : MC_ERR_NOT_FOUND;
 }
+
+mc_err_t mc_settings_port_erase_all(const char *ns)
+{
+    item_t *gone = NULL;
+    mc_lock(&s_lock);
+    for (item_t **pp = &s_items; *pp;) {
+        if (strcmp((*pp)->ns, ns) == 0) {
+            item_t *it = *pp;
+            *pp = it->next;
+            it->next = gone;
+            gone = it;
+        } else {
+            pp = &(*pp)->next;
+        }
+    }
+    mc_unlock(&s_lock);
+    while (gone) {
+        item_t *next = gone->next;
+        free(gone);
+        gone = next;
+    }
+    return MC_OK;
+}

@@ -6,7 +6,7 @@
 
 static const char *const s_names[MC_CAP_COUNT] = {
     "LORA_TX", "LORA_RX", "NFC",     "NET",        "BT",          "SD",     "SECRETS", "NOTIFY",
-    "BACKGROUND", "SENSORS", "AUDIO", "FRONTLIGHT", "EPD_REFRESH", "CANVAS", "SYSTEM",
+    "BACKGROUND", "SENSORS", "AUDIO", "FRONTLIGHT", "EPD_REFRESH", "CANVAS", "SYSTEM", "INSTALL",
 };
 
 const char *mc_cap_name(mc_caps_t cap)

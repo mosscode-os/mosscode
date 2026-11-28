@@ -25,6 +25,11 @@ typedef struct {
     mc_err_t (*sysinfo)(mc_sysinfo_t *out);
     mc_err_t (*devmode_get)(bool *on);
     mc_err_t (*devmode_set)(bool on);
+    mc_err_t (*store_load)(mc_store_info_t *out);
+    mc_err_t (*store_entry)(uint32_t i, mc_store_entry_t *out);
+    mc_err_t (*store_installed)(uint32_t i, mc_store_entry_t *out);
+    mc_err_t (*store_install)(const char *id);
+    mc_err_t (*store_remove)(const char *id, bool keep_data);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -61,6 +66,11 @@ typedef enum {
     MC_OP_UI_GET_TEXT,
     MC_OP_DEVMODE_GET,
     MC_OP_DEVMODE_SET,
+    MC_OP_STORE_LOAD,
+    MC_OP_STORE_ENTRY,
+    MC_OP_STORE_INSTALLED,
+    MC_OP_STORE_INSTALL,
+    MC_OP_STORE_REMOVE,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

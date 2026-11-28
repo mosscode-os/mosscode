@@ -127,6 +127,21 @@ void test_gate(void)
     CHECK_EQ(mc_gate_sysinfo(app, &si), MC_ERR_DENIED);
     mc_datetime_t dt;
     CHECK_EQ(mc_gate_time_local(app, &dt), MC_ERR_NOT_SUPPORTED); /* no cap needed, but no op in the test table */
+    /* developer mode and store need SYSTEM and INSTALL */
+    CHECK_EQ(mc_gate_devmode_get(app, &on), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_devmode_set(app, true), MC_ERR_DENIED);
+    mc_store_info_t sinfo;
+    mc_store_entry_t sentry;
+    CHECK_EQ(mc_gate_store_load(app, &sinfo), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_store_entry(app, 0, &sentry), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_store_installed(app, 0, &sentry), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_store_install(app, "de.x"), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_store_remove(app, "de.x", false), MC_ERR_DENIED);
+    mc_gate_app_close(app);
+    static const mc_app_manifest_t store = {.id = "test.store", .name = "S", .caps = MC_CAP_INSTALL, .psram_kib = 4};
+    CHECK_EQ(mc_gate_app_open(&store, &app), MC_OK);
+    CHECK_EQ(mc_gate_store_load(app, &sinfo), MC_ERR_NOT_SUPPORTED); /* no op in the test table */
+    CHECK_EQ(mc_gate_store_install(app, "Bad Id"), MC_ERR_INVALID_ARG);
     mc_gate_app_close(app);
 }
 

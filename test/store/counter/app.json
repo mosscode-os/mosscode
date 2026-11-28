@@ -1,0 +1,12 @@
+{
+  "id": "org.mosscode.counter",
+  "name": "Zähler",
+  "version": "1.0.0",
+  "os_min": "0.1",
+  "entry": "app.wasm",
+  "caps": ["NOTIFY"],
+  "psram_kib": 80,
+  "icon": "list",
+  "category": "Werkzeuge",
+  "description": "Zählt mit zwei Tasten und merkt sich den Stand. Meldet jeden Zehner."
+}

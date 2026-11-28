@@ -205,7 +205,7 @@ bool pkg_path(char out[MC_FS_PATH_MAX], const char *id, const char *file)
     return n > 0 && n < MC_FS_PATH_MAX;
 }
 
-static mc_err_t check_dir(const char *id, pkg_t *p)
+mc_err_t pkg_check_dir(const char *id, pkg_t *p)
 {
     char base[MC_FS_PATH_MAX];
     char path[MC_FS_PATH_MAX];
@@ -213,6 +213,10 @@ static mc_err_t check_dir(const char *id, pkg_t *p)
     mc_fs_stat_t st;
     mc_err_t err;
     memset(p, 0, sizeof(*p));
+    if (strncmp(id, "os.", 3) == 0) {
+        MC_LOGE(TAG, "%s: ids starting with \"os.\" belong to the system", id);
+        return MC_ERR_DENIED;
+    }
     if (!pkg_path(base, id, NULL) || !pkg_path(path, id, "app.spore") || !pkg_path(sig, id, "app.sig")) {
         return MC_ERR_INVALID_ARG;
     }
@@ -297,6 +301,14 @@ static mc_err_t load_module(const char *app_id, void *buf, size_t size)
 }
 
 /* ---- table ------------------------------------------------------------- */
+
+void pkg_copy(pkg_t *dst, const pkg_t *src)
+{
+    *dst = *src;
+    dst->m.id = dst->sm.id;
+    dst->m.name = dst->sm.name;
+    dst->m.version = dst->sm.version;
+}
 
 pkg_t *pkg_find_locked(const char *id)
 {
@@ -403,7 +415,7 @@ mc_err_t mc_pkg_scan(void)
         if (pkg_find_locked(list.ids[i])) {
             continue; /* still running */
         }
-        if (check_dir(list.ids[i], tmp) != MC_OK) {
+        if (pkg_check_dir(list.ids[i], tmp) != MC_OK) {
             continue;
         }
         pkg_t *slot = pkg_free_slot_locked();
@@ -411,7 +423,7 @@ mc_err_t mc_pkg_scan(void)
             MC_LOGE(TAG, "more than %d apps, %s skipped", MC_PKG_MAX, list.ids[i]);
             break;
         }
-        *slot = *tmp;
+        pkg_copy(slot, tmp);
         pkg_activate_locked(slot);
     }
     mc_mutex_unlock(&g_pkg.mutex);

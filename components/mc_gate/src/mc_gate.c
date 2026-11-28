@@ -35,6 +35,11 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_UI_GET_TEXT] = {"ui_get_text", 0},
     [MC_OP_DEVMODE_GET] = {"devmode_get", MC_CAP_SYSTEM},
     [MC_OP_DEVMODE_SET] = {"devmode_set", MC_CAP_SYSTEM},
+    [MC_OP_STORE_LOAD] = {"store_load", MC_CAP_INSTALL},
+    [MC_OP_STORE_ENTRY] = {"store_entry", MC_CAP_INSTALL},
+    [MC_OP_STORE_INSTALLED] = {"store_installed", MC_CAP_INSTALL},
+    [MC_OP_STORE_INSTALL] = {"store_install", MC_CAP_INSTALL},
+    [MC_OP_STORE_REMOVE] = {"store_remove", MC_CAP_INSTALL},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -266,6 +271,51 @@ mc_err_t mc_gate_devmode_set(mc_app_t *app, bool on)
 {
     ENTER(app, MC_OP_DEVMODE_SET);
     return s_ops.devmode_set ? s_ops.devmode_set(on) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_store_load(mc_app_t *app, mc_store_info_t *out)
+{
+    ENTER(app, MC_OP_STORE_LOAD);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.store_load ? s_ops.store_load(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_store_entry(mc_app_t *app, uint32_t i, mc_store_entry_t *out)
+{
+    ENTER(app, MC_OP_STORE_ENTRY);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.store_entry ? s_ops.store_entry(i, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_store_installed(mc_app_t *app, uint32_t i, mc_store_entry_t *out)
+{
+    ENTER(app, MC_OP_STORE_INSTALLED);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.store_installed ? s_ops.store_installed(i, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_store_install(mc_app_t *app, const char *id)
+{
+    ENTER(app, MC_OP_STORE_INSTALL);
+    if (!mc_app_id_valid(id)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.store_install ? s_ops.store_install(id) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_store_remove(mc_app_t *app, const char *id, bool keep_data)
+{
+    ENTER(app, MC_OP_STORE_REMOVE);
+    if (!mc_app_id_valid(id)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.store_remove ? s_ops.store_remove(id, keep_data) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_ui_add(mc_app_t *app, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id)

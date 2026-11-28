@@ -27,6 +27,9 @@ mc_err_t mc_settings_get(const char *owner, const char *key, void *buf, size_t *
 mc_err_t mc_settings_set(const char *owner, const char *key, const void *buf, size_t len);
 mc_err_t mc_settings_erase(const char *owner, const char *key);
 
+/** Erases every value of @p owner (e.g. when an app is uninstalled). MC_OK if there was none. */
+mc_err_t mc_settings_erase_owner(const char *owner);
+
 /** NVS namespace used for @p owner. */
 void mc_settings_namespace(const char *owner, char out[MC_SETTINGS_NS_LEN]);
 
