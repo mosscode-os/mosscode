@@ -15,6 +15,7 @@
 #include "mc_gate_os.h"
 #include "mc_log.h"
 #include "mc_notify.h"
+#include "mc_pkg.h"
 #include "mc_settings.h"
 #include "mc_shell.h"
 #include "mc_wasm.h"
@@ -66,6 +67,37 @@ static mc_err_t sysinfo(mc_sysinfo_t *out)
     return MC_OK;
 }
 
+static mc_err_t devmode_get(bool *on)
+{
+    *on = mc_pkg_dev_mode();
+    return MC_OK;
+}
+
+/* Package manager hooks: a package becomes a WebAssembly app in the shell. */
+static mc_err_t pkg_add(const mc_app_manifest_t *m, uint32_t module_size, mc_pkg_load_t load)
+{
+    mc_wasm_app_t wa = {.manifest = m, .module_size = module_size, .load = load};
+    mc_err_t err = mc_wasm_register(&wa);
+    if (err != MC_OK) {
+        return err;
+    }
+    mc_shell_app_t sa = {.manifest = m, .main = mc_wasm_app_main, .kill = mc_wasm_terminate};
+    err = mc_shell_register(&sa);
+    if (err != MC_OK) {
+        mc_wasm_unregister(m->id);
+    }
+    return err;
+}
+
+static mc_err_t pkg_remove(const char *app_id)
+{
+    mc_err_t err = mc_shell_unregister(app_id);
+    if (err == MC_OK || err == MC_ERR_NOT_FOUND) {
+        mc_wasm_unregister(app_id);
+    }
+    return err == MC_ERR_NOT_FOUND ? MC_OK : err;
+}
+
 static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_clock_manifest, .main = app_clock_main},
     {.manifest = &app_hello_manifest, .main = app_hello_main},
@@ -104,6 +136,8 @@ void mc_boot(const mc_board_t *board)
         .frontlight_set = mc_frontlight_set,
         .frontlight_get = frontlight_get,
         .sysinfo = sysinfo,
+        .devmode_get = devmode_get,
+        .devmode_set = mc_pkg_set_dev_mode,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {
@@ -135,6 +169,20 @@ void mc_boot(const mc_board_t *board)
     }
     if (err != MC_OK) {
         MC_LOGE(TAG, "WebAssembly runtime unavailable: %s", mc_err_name(err));
+    } else {
+        /* Apps on the microSD card (needs the runtime). */
+        mc_pkg_config_t pc = {
+            .keys = board ? board->catalog_keys : NULL,
+            .key_count = board ? board->catalog_key_count : 0,
+            .hooks = {.add = pkg_add, .remove = pkg_remove},
+        };
+        err = mc_pkg_init(&pc);
+        if (err == MC_OK) {
+            err = mc_pkg_scan();
+        }
+        if (err != MC_OK) {
+            MC_LOGE(TAG, "apps on the card unavailable: %s", mc_err_name(err));
+        }
     }
 
     if (mc_display_ready()) {

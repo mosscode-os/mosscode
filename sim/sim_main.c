@@ -17,6 +17,9 @@
  *          --screenshot FILE.bmp  save the panel at the end
  *          --shots DIR  save numbered pictures at the steps of the demo
  *          --clean    pictures without the colored refresh frames
+ *          --sd DIR   use the directory DIR as microSD card (/sd)
+ *          --catalog-key FILE  trust the catalog key in FILE (64 hex digits,
+ *                     as written by "spore keygen")
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +28,9 @@
 #include "app_clock.h"
 #include "app_hello.h"
 #include "mc_boot.h"
+#include "mc_crypto.h"
 #include "mc_display.h"
+#include "mc_fs.h"
 #include "mc_shell.h"
 #include "mc_tasks.h"
 #include "sdl_panel.h"
@@ -226,7 +231,7 @@ int main(int argc, char **argv)
 {
     int scale = 100, monitor_ppi = 0;
     bool demo = false, headless = false, real_size = false;
-    const char *shot = NULL;
+    const char *shot = NULL, *sd = NULL, *key_file = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
             scale = atoi(argv[++i]);
@@ -244,8 +249,12 @@ int main(int argc, char **argv)
             s_shots = argv[++i];
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             shot = argv[++i];
+        } else if (strcmp(argv[i], "--sd") == 0 && i + 1 < argc) {
+            sd = argv[++i];
+        } else if (strcmp(argv[i], "--catalog-key") == 0 && i + 1 < argc) {
+            key_file = argv[++i];
         } else {
-            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--sd DIR] [--catalog-key FILE]\n", argv[0]);
             return 2;
         }
     }
@@ -275,7 +284,29 @@ int main(int argc, char **argv)
     /* Like the PaperMono: partial refreshes are black and white only. */
     const mc_display_panel_t panel = {.ctx = &s_panel, .refresh = sim_panel_refresh, .partial_gray = false};
     const mc_frontlight_backend_t light = {.ctx = &s_panel, .apply = sim_panel_frontlight};
-    const mc_board_t board = {.panel = &panel, .frontlight = &light};
+    static uint8_t key[1][32];
+    size_t key_count = 0;
+    if (key_file) {
+        char hex[80] = "";
+        FILE *f = fopen(key_file, "r");
+        if (!f || !fgets(hex, sizeof(hex), f)) {
+            fprintf(stderr, "cannot read %s\n", key_file);
+            return 2;
+        }
+        fclose(f);
+        hex[strcspn(hex, "\r\n ")] = '\0';
+        if (mc_hex_decode(hex, key[0], 32) != MC_OK) {
+            fprintf(stderr, "%s: expected 64 hex digits\n", key_file);
+            return 2;
+        }
+        key_count = 1;
+    }
+    if (sd && mc_fs_mount("sd", sd) != MC_OK) {
+        fprintf(stderr, "cannot use %s as SD card\n", sd);
+        return 2;
+    }
+    const mc_board_t board = {
+        .panel = &panel, .frontlight = &light, .catalog_keys = key, .catalog_key_count = key_count};
     mc_boot(&board);
     if (!mc_display_ready()) {
         fprintf(stderr, "display did not start\n");

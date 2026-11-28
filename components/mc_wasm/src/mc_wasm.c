@@ -243,7 +243,8 @@ mc_err_t mc_wasm_init(void)
 
 mc_err_t mc_wasm_register(const mc_wasm_app_t *app)
 {
-    if (!app || !app->manifest || !app->module || app->module_size < 8 || !mc_app_id_valid(app->manifest->id)) {
+    if (!app || !app->manifest || (!app->module && !app->load) || app->module_size < 8 ||
+        app->module_size > UINT32_MAX / 2 || !mc_app_id_valid(app->manifest->id)) {
         return MC_ERR_INVALID_ARG;
     }
     mc_err_t err = MC_ERR_FULL;
@@ -263,13 +264,37 @@ mc_err_t mc_wasm_register(const mc_wasm_app_t *app)
     return err;
 }
 
-static const mc_wasm_app_t *find(const char *id)
+mc_err_t mc_wasm_unregister(const char *app_id)
 {
-    const mc_wasm_app_t *found = NULL;
+    mc_err_t err = MC_ERR_NOT_FOUND;
+    mc_lock(&s_lock);
+    for (size_t i = 0; app_id && i < MC_WASM_MAX_APPS; i++) {
+        if (s_apps[i].manifest && strcmp(s_apps[i].manifest->id, app_id) == 0) {
+            err = MC_OK;
+            for (size_t k = 0; k < MC_WASM_MAX_APPS; k++) {
+                if (s_running[k].inst && strcmp(s_running[k].id, app_id) == 0) {
+                    err = MC_ERR_INVALID_STATE;
+                }
+            }
+            if (err == MC_OK) {
+                memset(&s_apps[i], 0, sizeof(s_apps[i]));
+            }
+            break;
+        }
+    }
+    mc_unlock(&s_lock);
+    return err;
+}
+
+/* Copy of the registration, so a concurrent unregister cannot change it. */
+static bool find(const char *id, mc_wasm_app_t *out)
+{
+    bool found = false;
     mc_lock(&s_lock);
     for (size_t i = 0; id && i < MC_WASM_MAX_APPS; i++) {
         if (s_apps[i].manifest && strcmp(s_apps[i].manifest->id, id) == 0) {
-            found = &s_apps[i];
+            *out = s_apps[i];
+            found = true;
             break;
         }
     }
@@ -300,17 +325,27 @@ mc_err_t mc_wasm_app_main(mc_app_t *app)
     if (!s_ready) {
         return MC_ERR_INVALID_STATE;
     }
-    const mc_wasm_app_t *wa = find(mc_gate_app_id(app));
-    if (!wa) {
+    mc_wasm_app_t reg;
+    if (!find(mc_gate_app_id(app), &reg)) {
         return MC_ERR_NOT_FOUND;
     }
+    const mc_wasm_app_t *wa = &reg;
 
     /* WAMR may modify the module buffer, so it runs on a copy (app quota). */
     uint8_t *copy = mc_gate_mem_alloc(app, MC_GATE_MEM_PSRAM, wa->module_size);
     if (!copy) {
         return MC_ERR_QUOTA;
     }
-    memcpy(copy, wa->module, wa->module_size);
+    if (wa->module) {
+        memcpy(copy, wa->module, wa->module_size);
+    } else {
+        mc_err_t lerr = wa->load(wa->manifest->id, copy, wa->module_size);
+        if (lerr != MC_OK) {
+            MC_LOGE(TAG, "%s: module not loaded: %s", wa->manifest->id, mc_err_name(lerr));
+            mc_gate_mem_free(app, copy);
+            return lerr;
+        }
+    }
 
     char error[128] = "";
     mc_err_t err = MC_OK;

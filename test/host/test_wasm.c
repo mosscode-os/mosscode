@@ -32,6 +32,18 @@ static mc_err_t run(const char *id, const uint8_t *module, size_t size)
     return err;
 }
 
+static bool s_load_fail;
+
+static mc_err_t load_sandbox(const char *id, void *buf, size_t size)
+{
+    (void)id;
+    if (s_load_fail || size != test_wasm_sandbox_size) {
+        return MC_ERR_DENIED;
+    }
+    memcpy(buf, test_wasm_sandbox, size);
+    return MC_OK;
+}
+
 /* Runs after test_gate (the gate is sealed, the settings store is ready). */
 void test_wasm(void)
 {
@@ -55,6 +67,21 @@ void test_wasm(void)
     mc_app_manifest_t dup = {.id = "test.wasm.sandbox", .name = "x", .psram_kib = 80};
     mc_wasm_app_t wa = {.manifest = &dup, .module = test_wasm_sandbox, .module_size = test_wasm_sandbox_size};
     CHECK_EQ(mc_wasm_register(&wa), MC_ERR_INVALID_STATE);
+
+    /* module loaded on start (from the card), refused when the loader fails */
+    static mc_app_manifest_t lm = {.id = "test.wasm.loaded", .name = "x", .psram_kib = 80};
+    mc_wasm_app_t lw = {.manifest = &lm, .module_size = test_wasm_sandbox_size, .load = load_sandbox};
+    CHECK_EQ(mc_wasm_register(&lw), MC_OK);
+    CHECK_EQ(mc_gate_app_open(&lm, &app), MC_OK);
+    CHECK_EQ(mc_wasm_app_main(app), MC_OK);
+    s_load_fail = true;
+    CHECK_EQ(mc_wasm_app_main(app), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_app_mem_used(app, MC_GATE_MEM_PSRAM), 0); /* the buffer was freed */
+    mc_gate_app_close(app);
+    CHECK_EQ(mc_wasm_unregister("test.wasm.loaded"), MC_OK);
+    CHECK_EQ(mc_wasm_unregister("test.wasm.loaded"), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_wasm_register(&lw), MC_OK); /* the slot is free again */
+    CHECK_EQ(mc_wasm_unregister("test.wasm.loaded"), MC_OK);
 }
 
 /* Apps run by the shell: forced stop after the quit timeout, crash booking

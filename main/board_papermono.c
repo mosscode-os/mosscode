@@ -8,7 +8,9 @@
 #include "freertos/task.h"
 #include "mc_board.h"
 #include "mc_clock.h"
+#include "mc_catalog_keys.h"
 #include "mc_display.h"
+#include "mc_fs.h"
 #include "mc_ft6336.h"
 #include "mc_ioe.h"
 #include "mc_log.h"
@@ -120,6 +122,19 @@ static bool touch_init(void)
     return mc_ft6336_init(&s_touch, mc_board_i2c_bus(), MC_BOARD_ADDR_TOUCH) == MC_OK;
 }
 
+/* microSD: power on, mount if a card is in (detect pin low). */
+static void sd_init(void)
+{
+    bool level = true;
+    if (mc_ioe_input(&s_ioe, MC_IOE_TF_DET, true, &level) != MC_OK || level) {
+        MC_LOGI(TAG, "no microSD card");
+        return;
+    }
+    mc_ioe_output(&s_ioe, MC_IOE_TF_PWR, true);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    mc_fs_mount_sd();
+}
+
 /* ---- board ---------------------------------------------------------------- */
 
 const mc_board_t *mc_board_papermono_init(void)
@@ -142,7 +157,11 @@ const mc_board_t *mc_board_papermono_init(void)
         }
     }
 
+    s_board.catalog_keys = mc_catalog_keys;
+    s_board.catalog_key_count = MC_CATALOG_KEY_COUNT;
+
     if (s_has_ioe) {
+        sd_init();
         s_has_touch = touch_init();
         if (epd_init()) {
             s_panel = (mc_display_panel_t){.refresh = epd_refresh, .partial_gray = false};

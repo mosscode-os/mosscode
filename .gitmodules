@@ -6,3 +6,7 @@
 	path = third_party/wamr
 	url = https://github.com/bytecodealliance/wasm-micro-runtime.git
 	shallow = true
+[submodule "third_party/monocypher"]
+	path = third_party/monocypher
+	url = https://github.com/LoupVaillant/Monocypher.git
+	shallow = true

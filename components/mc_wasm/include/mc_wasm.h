@@ -13,12 +13,19 @@
 extern "C" {
 #endif
 
-#define MC_WASM_MAX_APPS 16
+#define MC_WASM_MAX_APPS 32
+
+/**
+ * Fills @p buf with the @p size module bytes of app @p app_id (e.g. from the
+ * SD card) and checks them; anything but MC_OK refuses the start.
+ */
+typedef mc_err_t (*mc_wasm_load_t)(const char *app_id, void *buf, size_t size);
 
 typedef struct {
     const mc_app_manifest_t *manifest; /* psram_kib must cover module and linear memory */
-    const uint8_t *module;             /* .wasm bytes, must stay valid */
+    const uint8_t *module;             /* .wasm bytes that stay valid, or NULL to use load */
     size_t module_size;
+    mc_wasm_load_t load;               /* used when module is NULL */
 } mc_wasm_app_t;
 
 /** Starts the runtime. Call once before registering apps. */
@@ -26,6 +33,9 @@ mc_err_t mc_wasm_init(void);
 
 /** Makes a module known under the id of its manifest. */
 mc_err_t mc_wasm_register(const mc_wasm_app_t *app);
+
+/** Forgets a module. MC_ERR_INVALID_STATE while it runs. */
+mc_err_t mc_wasm_unregister(const char *app_id);
 
 /**
  * Main function for the shell: loads the module of the app's id, runs its

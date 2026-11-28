@@ -49,17 +49,25 @@ add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_compile_options(vmlib PRIVATE -w -fno-sanitize=all)
 target_link_libraries(vmlib PUBLIC m Threads::Threads)
 
-foreach(c mc_base mc_fonts mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm)
+foreach(c mc_base mc_crypto mc_spore mc_fonts mc_mem mc_tasks mc_settings mc_fs mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
 foreach(a app_hello app_settings app_clock app_notes app_counter)
   add_subdirectory(${MC_ROOT}/apps/${a} ${a})
 endforeach()
 
+# Everything the boot sequence links (apps first, base last).
+set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_counter mc_pkg mc_wasm mc_shell mc_gate mc_notify
+    mc_clock mc_frontlight mc_crash mc_display mc_fs mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
+
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
 target_compile_definitions(mc_host_boot PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
-target_link_libraries(mc_host_boot PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_crash mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
+target_link_libraries(mc_host_boot PRIVATE ${MC_OS_LIBS})
+
+# spore: package tool (same format code as the OS).
+add_executable(spore ${MC_ROOT}/tools/spore/spore.c)
+target_link_libraries(spore PRIVATE mc_spore mc_gate mc_crypto mc_base)
 
 enable_testing()
 add_executable(mc_tests
@@ -74,9 +82,14 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_shell.c
   ${MC_ROOT}/test/host/test_services.c
   ${MC_ROOT}/test/host/test_crash.c
-  ${MC_ROOT}/test/host/test_gate.c)
+  ${MC_ROOT}/test/host/test_gate.c
+  ${MC_ROOT}/test/host/test_json.c
+  ${MC_ROOT}/test/host/test_spore.c
+  ${MC_ROOT}/test/host/test_fs.c
+  ${MC_ROOT}/test/host/test_pkg.c
+  ${MC_ROOT}/test/host/test_pkg_util.c)
 target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host)
-target_link_libraries(mc_tests PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_crash mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes)
+target_link_libraries(mc_tests PRIVATE ${MC_OS_LIBS})
 add_test(NAME unit COMMAND mc_tests)
 add_test(NAME host_boot COMMAND mc_host_boot)
 
@@ -87,7 +100,7 @@ if(MC_BUILD_SIM)
   add_executable(mc_sim ${MC_ROOT}/sim/sim_main.c ${MC_ROOT}/sim/sdl_panel.c ${MC_ROOT}/main/boot.c)
   target_include_directories(mc_sim PRIVATE ${MC_ROOT}/main ${MC_ROOT}/sim)
   target_compile_definitions(mc_sim PRIVATE MC_OS_VERSION="${MC_OS_VERSION}")
-  target_link_libraries(mc_sim PRIVATE mc_wasm app_counter mc_shell mc_gate mc_notify mc_clock mc_frontlight mc_crash mc_display mc_settings mc_tasks mc_mem mc_base app_hello app_settings app_clock app_notes SDL2::SDL2)
+  target_link_libraries(mc_sim PRIVATE ${MC_OS_LIBS} SDL2::SDL2)
   add_test(NAME sim_demo COMMAND mc_sim --demo --headless)
 endif()
 

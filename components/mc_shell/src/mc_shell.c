@@ -40,25 +40,71 @@ mc_err_t mc_shell_register(const mc_shell_app_t *app)
     mc_err_t err = MC_ERR_FULL;
     mc_shell_entry_t *e = NULL;
     mc_lock(&s_lock);
-    if (find_locked(app->manifest->id)) {
+    bool taken = find_locked(app->manifest->id) != NULL;
+    for (size_t i = 0; i < MC_SHELL_MAX_APPS && !taken; i++) {
+        mc_shell_entry_t *r = &s_apps[i];
+        taken = r->reserved && strcmp(r->app.manifest->id, app->manifest->id) == 0;
+    }
+    if (taken) {
         err = MC_ERR_INVALID_STATE;
     } else {
         for (size_t i = 0; i < MC_SHELL_MAX_APPS; i++) {
-            if (!s_apps[i].used) {
+            if (!s_apps[i].used && !s_apps[i].reserved) {
                 e = &s_apps[i];
-                memset(e, 0, sizeof(*e));
+                e->reserved = true;
                 e->app = *app;
+                e->running = false;
+                e->ctx = NULL;
+                e->stop_run = e->run;
+                e->killed = false;
+                e->ui = NULL;
+                e->ev_head = 0;
+                e->ev_count = 0;
                 break;
             }
         }
     }
     mc_unlock(&s_lock);
     if (e) {
-        mc_sem_init(&e->ev_sem);
+        /* The semaphore of a reused slot stays; it is only emptied. */
+        if (!e->sem_ready) {
+            mc_sem_init(&e->ev_sem);
+            e->sem_ready = true;
+        } else {
+            mc_sem_reset(&e->ev_sem);
+        }
         mc_lock(&s_lock);
+        e->reserved = false;
         e->used = true; /* visible only once the semaphore is ready */
         mc_unlock(&s_lock);
+        mc_shell_ui_apps_changed();
         err = MC_OK;
+    }
+    return err;
+}
+
+mc_err_t mc_shell_unregister(const char *app_id)
+{
+    bool ui = mc_display_ready();
+    if (ui) {
+        mc_display_ui_lock(); /* nobody may hold a tile of this entry */
+    }
+    mc_err_t err = MC_ERR_NOT_FOUND;
+    mc_lock(&s_lock);
+    mc_shell_entry_t *e = find_locked(app_id);
+    if (e) {
+        err = e->running ? MC_ERR_INVALID_STATE : MC_OK;
+        if (err == MC_OK) {
+            e->used = false;
+        }
+    }
+    mc_unlock(&s_lock);
+    if (err == MC_OK && ui) {
+        mc_shell_appui_destroy_locked(e);
+        mc_shell_ui_apps_changed_locked();
+    }
+    if (ui) {
+        mc_display_ui_unlock();
     }
     return err;
 }

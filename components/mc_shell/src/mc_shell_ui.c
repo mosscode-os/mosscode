@@ -15,6 +15,8 @@ enum { BAR_H = 48, NOTIFY_SHOWN = 4, TILE_W = 212, TILE_H = 140, KB_H = 280 };
 
 static bool s_started;
 static atomic_bool s_notify_dirty;
+static atomic_bool s_apps_dirty;
+static lv_obj_t *s_grid; /* app tiles on the home screen */
 static lv_obj_t *s_title;
 static lv_obj_t *s_badge;
 static lv_obj_t *s_clock;
@@ -180,10 +182,18 @@ static void update_clock(void)
     }
 }
 
+void mc_shell_ui_apps_changed(void)
+{
+    atomic_store(&s_apps_dirty, true);
+}
+
 static void ui_timer(lv_timer_t *t)
 {
     (void)t;
     update_clock();
+    if (atomic_exchange(&s_apps_dirty, false)) {
+        mc_shell_ui_apps_changed_locked();
+    }
     if (atomic_exchange(&s_notify_dirty, false)) {
         update_notifications();
     }
@@ -303,6 +313,26 @@ static void add_tile(lv_obj_t *parent, mc_shell_entry_t *e)
     lv_label_set_text(lv_label_create(tile), name);
 }
 
+static void fill_grid(void)
+{
+    for (size_t i = 0;; i++) {
+        mc_shell_entry_t *e = mc_shell_entry(i);
+        if (!e) {
+            break;
+        }
+        add_tile(s_grid, e);
+    }
+}
+
+void mc_shell_ui_apps_changed_locked(void)
+{
+    if (!s_grid) {
+        return;
+    }
+    lv_obj_clean(s_grid);
+    fill_grid();
+}
+
 static void build_home(lv_obj_t *scr)
 {
     s_home = content_area(scr);
@@ -310,19 +340,13 @@ static void build_home(lv_obj_t *scr)
     lv_obj_set_style_pad_row(s_home, 16, 0);
     lv_obj_set_flex_flow(s_home, LV_FLEX_FLOW_COLUMN);
 
-    lv_obj_t *grid = lv_obj_create(s_home);
-    lv_obj_remove_style_all(grid);
-    lv_obj_set_size(grid, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_column(grid, 16, 0);
-    lv_obj_set_style_pad_row(grid, 16, 0);
-    for (size_t i = 0;; i++) {
-        mc_shell_entry_t *e = mc_shell_entry(i);
-        if (!e) {
-            break;
-        }
-        add_tile(grid, e);
-    }
+    s_grid = lv_obj_create(s_home);
+    lv_obj_remove_style_all(s_grid);
+    lv_obj_set_size(s_grid, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(s_grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_column(s_grid, 16, 0);
+    lv_obj_set_style_pad_row(s_grid, 16, 0);
+    fill_grid();
 
     lv_obj_t *line = lv_obj_create(s_home);
     lv_obj_remove_style_all(line);

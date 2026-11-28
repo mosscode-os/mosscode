@@ -55,6 +55,21 @@ void test_shell(void)
     CHECK(mc_tasks_wait_idle(2000));
     CHECK_EQ(atomic_load(&s_ran), 2);
 
+    /* unregister: not while it runs, then the slot can be used again */
+    atomic_store(&s_release, 0);
+    CHECK_EQ(mc_shell_launch("test.shell"), MC_OK);
+    CHECK_EQ(mc_shell_unregister("test.shell"), MC_ERR_INVALID_STATE);
+    atomic_store(&s_release, 1);
+    CHECK(mc_tasks_wait_idle(2000));
+    CHECK_EQ(mc_shell_unregister("test.shell"), MC_OK);
+    CHECK_EQ(mc_shell_unregister("test.shell"), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_shell_app_count(), 0);
+    CHECK_EQ(mc_shell_launch("test.shell"), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_shell_register(&app), MC_OK);
+    CHECK_EQ(mc_shell_launch("test.shell"), MC_OK);
+    CHECK(mc_tasks_wait_idle(2000));
+    CHECK_EQ(atomic_load(&s_ran), 4);
+
     /* home screen, then a notification shows up after the UI timer ran */
     CHECK_EQ(mc_shell_ui_start(), MC_OK);
     CHECK_EQ(mc_shell_ui_start(), MC_ERR_INVALID_STATE);

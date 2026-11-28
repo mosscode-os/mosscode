@@ -5,6 +5,8 @@ int mc_test_failures;
 int main(void)
 {
     RUN(test_base);
+    RUN(test_json);
+    RUN(test_spore);
     RUN(test_sem);
     RUN(test_caps);
     RUN(test_mem);
@@ -22,6 +24,9 @@ int main(void)
 #ifdef MC_TEST_WASM
     RUN(test_wasm);
 #endif
+    RUN(test_fs);
+    RUN(test_pkg);
+    RUN(test_fs_cleanup);
     RUN(test_notify);
     RUN(test_shell);
     RUN(test_shell_app_ui);

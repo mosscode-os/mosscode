@@ -9,12 +9,12 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
 | L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings`, `apps/app_counter` | Uhr, Beispiel-App, Notizen, Einstellungen (C, nutzen nur `mc_gate.h`); Zähler als WebAssembly-App aus dem SDK |
-| L5 Shell, WASM | `mc_shell`, `mc_wasm` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab |
+| L5 Shell, WASM, Pakete | `mc_shell`, `mc_wasm`, `mc_pkg` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab; `mc_pkg` findet, prüft und meldet signierte Apps von der SD-Karte an |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
-| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Absturzbuch und abgesicherter Modus |
+| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Absturzbuch und abgesicherter Modus |
 | L2 Treiber | `mc_drv_ssd1677`, `mc_drv_ft6336`, `mc_drv_rx8130`, `mc_drv_ioe`, `mc_drv_pm1` | E-Paper (OTP-Waveforms), Touch, RTC, IO-Expander, Power-IC; nur Gerät, ungetestet |
 | L1 Board | `mc_board` | Pins und Adressen des PaperMono, System-I2C-Bus (Owner) |
-| L0 | `mc_base`, `mc_fonts`, ESP-IDF, LVGL, WAMR | Typen, Log, Locks; Schriften (IBM Plex) mit Umlauten; LVGL 9.6 und WAMR 2.4.6 als Submodule in `third_party/` |
+| L0 | `mc_base`, `mc_fonts`, `mc_crypto`, `mc_spore`, ESP-IDF, LVGL, WAMR, Monocypher | Typen, Log, Locks, JSON-Leser; Schriften (IBM Plex) mit Umlauten; SHA-256 und Ed25519; Paketformat `.spore`; LVGL 9.6, WAMR 2.4.6 und Monocypher 4.0.2 als Submodule in `third_party/` |
 
 `main/` ist der Boot; `main/board_papermono.c` verbindet auf dem Gerät die Treiber mit den Diensten (Checkliste: [docs/bringup.md](docs/bringup.md)). Der Boot startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
 
@@ -22,7 +22,7 @@ Die Regeln stehen in [layers.conf](layers.conf). [tools/check_layers.py](tools/c
 
 ## Klonen
 
-LVGL und WAMR sind Git-Submodule:
+LVGL, WAMR und Monocypher sind Git-Submodule:
 
 ```sh
 git clone --recurse-submodules https://github.com/mosscode-os/mosscode.git
@@ -65,7 +65,23 @@ tools/fonts/gen_fonts.sh
 
 Store-Apps laufen als WebAssembly in WAMR (schneller Interpreter). Sie werden mit dem [SDK](https://github.com/mosscode-os/sdk) gebaut, importieren nur die Funktionen aus `mosscode.h` und können außerhalb ihres Speichers nichts lesen oder schreiben. Jeder Zeiger wird gegen ihren Speicher geprüft, jeder Aufruf gegen ihre Capabilities, ihr Speicher gegen die Quote aus dem Manifest. Die Sandbox-Tests in `test/wasm` werden mit clang gebaut, wenn es vorhanden ist.
 
-Der Zähler (`apps/app_counter/counter.wasm`, aus `sdk/examples/counter`) ist eingebettet, bis es SD-Karte und Store gibt.
+Der Zähler (`apps/app_counter/counter.wasm`, aus `sdk/examples/counter`) ist eingebettet, bis es den Store gibt.
+
+## Apps auf der SD-Karte
+
+Installierte Apps liegen gepackt auf der microSD: `/sd/apps/<id>/app.spore` (ZIP ohne Kompression mit `app.json` und Modul) und `app.sig` (Ed25519-Signatur über den SHA-256 des Pakets, hex). Beim Boot prüft `mc_pkg` Signatur, Paket und Manifest und meldet die App an; beim Start liest es das Modul neu und vergleicht es mit dem geprüften Hash. Apps mit zu neuem `os_min` erscheinen als „braucht Update“ und starten nicht. Im Entwicklermodus (Einstellungen → Apps) laden auch Pakete ohne gültige Signatur und entpackte Apps (`app.json` + Modul im Ordner).
+
+Das Werkzeug `spore` (`tools/spore`, wird im Host-Build mitgebaut) nutzt denselben Formatcode wie das OS:
+
+```sh
+./build-host/spore keygen KEY                  # Schlüsselpaar KEY / KEY.pub (nie ins Repo)
+./build-host/spore pack APPDIR                 # -> <id>-<version>.spore
+./build-host/spore sign KEY PAKET              # -> PAKET.sig
+./build-host/spore index --name N --key KEY --url-base URL --out DIR PAKETE...   # signierter Katalog
+./build-host/mc_sim --sd DIR --catalog-key KEY.pub   # Ordner als SD-Karte, Schlüssel vertrauen
+```
+
+Das Gerät vertraut den Schlüsseln in [main/mc_catalog_keys.h](main/mc_catalog_keys.h).
 
 ## Simulator
 

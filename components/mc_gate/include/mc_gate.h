@@ -76,6 +76,11 @@ typedef struct {
 /* System information. Needs SYSTEM. */
 mc_err_t mc_gate_sysinfo(mc_app_t *app, mc_sysinfo_t *out);
 
+/* Developer mode: unsigned apps from the microSD card load too. Switching it
+ * reloads the apps on the card. Needs SYSTEM. */
+mc_err_t mc_gate_devmode_get(mc_app_t *app, bool *on);
+mc_err_t mc_gate_devmode_set(mc_app_t *app, bool on);
+
 /* Notification in the status bar. Needs NOTIFY. */
 mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text);
 

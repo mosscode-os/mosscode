@@ -9,6 +9,8 @@ typedef struct mc_shell_appui mc_shell_appui_t;
 
 typedef struct {
     bool used;
+    bool reserved;  /* being registered */
+    bool sem_ready; /* ev_sem initialised; survives unregistering */
     mc_shell_app_t app;
     bool running;
     mc_app_t *ctx;
@@ -24,7 +26,8 @@ typedef struct {
     size_t ev_count;
 } mc_shell_entry_t;
 
-/* Registered app number i (0-based) or NULL; entries never move. */
+/* Registered app number i (0-based) or NULL. Entries never move; an entry is
+ * only reused after mc_shell_unregister(), which holds the UI lock. */
 mc_shell_entry_t *mc_shell_entry(size_t i);
 mc_shell_entry_t *mc_shell_find(const char *app_id);
 
@@ -50,6 +53,11 @@ void mc_shell_keyboard_hide_locked(void);
 
 /* Container for app pages; NULL until the shell UI runs. Under the UI lock. */
 void *mc_shell_app_area(void);
+
+/* The list of apps changed: rebuilds the launcher. Caller holds the UI lock. */
+void mc_shell_ui_apps_changed_locked(void);
+/* Same from any thread without the UI lock: the UI timer rebuilds it. */
+void mc_shell_ui_apps_changed(void);
 
 /* Gate UI ops (mc_shell_appui.c). */
 void mc_shell_appui_fill_ops(mc_gate_ops_t *ops);

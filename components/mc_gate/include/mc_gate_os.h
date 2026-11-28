@@ -23,6 +23,8 @@ typedef struct {
     mc_err_t (*frontlight_set)(bool on, int level);
     mc_err_t (*frontlight_get)(bool *on, int *level);
     mc_err_t (*sysinfo)(mc_sysinfo_t *out);
+    mc_err_t (*devmode_get)(bool *on);
+    mc_err_t (*devmode_set)(bool on);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -57,6 +59,8 @@ typedef enum {
     MC_OP_FRONTLIGHT_GET,
     MC_OP_SYSINFO,
     MC_OP_UI_GET_TEXT,
+    MC_OP_DEVMODE_GET,
+    MC_OP_DEVMODE_SET,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

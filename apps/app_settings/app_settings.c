@@ -1,4 +1,4 @@
-/* Settings: frontlight, display, system information. */
+/* Settings: frontlight, display, apps (developer mode), system information. */
 #include <stdio.h>
 
 #include "app_settings.h"
@@ -9,7 +9,7 @@ const mc_app_manifest_t app_settings_manifest = {
     .version = "0.1.0",
     .caps = MC_CAP_FRONTLIGHT | MC_CAP_EPD_REFRESH | MC_CAP_SYSTEM,
     .psram_kib = 4,
-    .stack_kib = 4,
+    .stack_kib = 8, /* switching the developer mode checks the apps on the card */
     .icon = MC_ICON_SETTINGS,
 };
 
@@ -17,7 +17,7 @@ enum { INFO_INTERVAL_MS = 30000 };
 
 typedef struct {
     mc_app_t *app;
-    mc_ui_id_t light_on, level_text, level, refresh, version, uptime, apps, notes;
+    mc_ui_id_t light_on, level_text, level, refresh, devmode, version, uptime, apps, notes;
     bool on;
     int brightness;
 } page_t;
@@ -63,6 +63,9 @@ static mc_err_t build(page_t *p)
     ADD(MC_UI_HEADING, "Anzeige", NULL);
     ADD(MC_UI_TEXT, "Das E-Paper baut sich nach 10 Teilaktualisierungen selbst neu auf. Bei Schlieren hilft:", NULL);
     ADD(MC_UI_BUTTON, "Bildschirm neu aufbauen", &p->refresh);
+    ADD(MC_UI_HEADING, "Apps", NULL);
+    ADD(MC_UI_SWITCH, "Entwicklermodus", &p->devmode);
+    ADD(MC_UI_TEXT, "Lädt auch Apps ohne Signatur von der SD-Karte. Nur für eigene Apps einschalten.", NULL);
     ADD(MC_UI_HEADING, "Über dieses Gerät", NULL);
     ADD(MC_UI_TEXT, "", &p->version);
     ADD(MC_UI_TEXT, "", &p->uptime);
@@ -83,6 +86,9 @@ mc_err_t app_settings_main(mc_app_t *app)
     }
     mc_gate_ui_set_value(app, p.light_on, p.on);
     mc_gate_ui_set_value(app, p.level, p.brightness);
+    bool dev = false;
+    mc_gate_devmode_get(app, &dev);
+    mc_gate_ui_set_value(app, p.devmode, dev);
     show_level(&p);
     show_info(&p);
 
@@ -103,6 +109,11 @@ mc_err_t app_settings_main(mc_app_t *app)
             show_info(&p);
             break;
         case MC_UI_EV_CHANGE:
+            if (ev.id == p.devmode) {
+                mc_gate_devmode_set(app, ev.value != 0);
+                show_info(&p);
+                break;
+            }
             if (ev.id == p.light_on) {
                 p.on = ev.value != 0;
             } else if (ev.id == p.level) {

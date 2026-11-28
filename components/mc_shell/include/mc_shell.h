@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define MC_SHELL_MAX_APPS 16
+#define MC_SHELL_MAX_APPS 32
 
 typedef mc_err_t (*mc_app_main_t)(mc_app_t *app);
 
@@ -28,6 +28,12 @@ typedef struct {
 
 /** Adds a built-in app. MC_ERR_INVALID_STATE if the id is already registered. */
 mc_err_t mc_shell_register(const mc_shell_app_t *app);
+
+/**
+ * Removes an app that does not run (e.g. uninstalled). MC_ERR_INVALID_STATE
+ * while it runs. Not from the UI thread (takes the UI lock).
+ */
+mc_err_t mc_shell_unregister(const char *app_id);
 
 size_t mc_shell_app_count(void);
 

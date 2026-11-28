@@ -33,6 +33,8 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_FRONTLIGHT_GET] = {"frontlight_get", MC_CAP_FRONTLIGHT},
     [MC_OP_SYSINFO] = {"sysinfo", MC_CAP_SYSTEM},
     [MC_OP_UI_GET_TEXT] = {"ui_get_text", 0},
+    [MC_OP_DEVMODE_GET] = {"devmode_get", MC_CAP_SYSTEM},
+    [MC_OP_DEVMODE_SET] = {"devmode_set", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -249,6 +251,21 @@ mc_err_t mc_gate_sysinfo(mc_app_t *app, mc_sysinfo_t *out)
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.sysinfo ? s_ops.sysinfo(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_devmode_get(mc_app_t *app, bool *on)
+{
+    ENTER(app, MC_OP_DEVMODE_GET);
+    if (!on) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.devmode_get ? s_ops.devmode_get(on) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_devmode_set(mc_app_t *app, bool on)
+{
+    ENTER(app, MC_OP_DEVMODE_SET);
+    return s_ops.devmode_set ? s_ops.devmode_set(on) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_ui_add(mc_app_t *app, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id)

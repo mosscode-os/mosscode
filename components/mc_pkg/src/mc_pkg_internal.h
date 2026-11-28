@@ -1,0 +1,56 @@
+#pragma once
+
+#include "mc_mem.h"
+#include "mc_mutex.h"
+#include "mc_pkg.h"
+#include "mc_fs.h"
+
+#define PKG_CHUNK 4096
+#define PKG_QUOTA (512u * 1024u) /* table, catalog and buffers (PSRAM) */
+
+typedef struct {
+    bool used;
+    bool registered; /* known to the shell */
+    mc_spore_manifest_t sm;
+    mc_app_manifest_t m; /* points into sm */
+    char path[MC_FS_PATH_MAX]; /* file that holds the module */
+    uint32_t module_off;
+    uint32_t module_size;
+    uint8_t module_hash[MC_SHA256_LEN];
+    uint32_t pkg_size;
+    mc_pkg_state_t state;
+    bool verified;
+    bool has_prev;
+} pkg_t;
+
+typedef struct {
+    bool ready;
+    bool dev_mode; /* under mutex */
+    mc_mutex_t mutex; /* table, scans and installs */
+    mc_mem_quota_t quota;
+    pkg_t *pkgs; /* MC_PKG_MAX */
+    uint8_t keys[MC_PKG_MAX_KEYS][MC_ED25519_PK_LEN];
+    size_t key_count;
+    mc_pkg_hooks_t hooks;
+} pkg_state_t;
+
+extern pkg_state_t g_pkg;
+
+void *pkg_alloc(size_t size);
+void pkg_free(void *p);
+mc_err_t pkg_read_exact(void *path, uint32_t off, void *buf, size_t len);
+mc_err_t pkg_hash_range(const char *path, uint32_t off, uint32_t len, uint8_t out[MC_SHA256_LEN], uint32_t *crc);
+mc_err_t pkg_read_sig(const char *path, uint8_t sig[MC_ED25519_SIG_LEN]);
+bool pkg_key_trusted_sig(const uint8_t sig[MC_ED25519_SIG_LEN], const void *msg, size_t len);
+bool pkg_verify_file(const char *spore, const char *sig_path);
+/* Checks a package file and fills p (manifest, module location and hash). */
+mc_err_t pkg_check_spore(pkg_t *p, const char *spore, bool verified);
+mc_err_t pkg_make_manifest(pkg_t *p);
+/* "/sd/apps/<id>[/<file>]"; false if too long. */
+bool pkg_path(char out[MC_FS_PATH_MAX], const char *id, const char *file);
+
+/* Callers hold g_pkg.mutex. */
+pkg_t *pkg_find_locked(const char *id);
+pkg_t *pkg_free_slot_locked(void);
+mc_err_t pkg_activate_locked(pkg_t *p);
+mc_err_t pkg_deactivate_locked(pkg_t *p);

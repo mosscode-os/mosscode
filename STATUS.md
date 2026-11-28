@@ -1,7 +1,9 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.11.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
+- Version 0.12.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) und Welle 5 (Apps von SD) host-only vorgezogen.
+- Apps von der SD-Karte: Dateisystem-Dienst `mc_fs` (L3, Pfade `/sd/...`, nur `[A-Za-z0-9._-]`, kein `..`; Gerät: SDMMC 4 Bit, FAT mit langen Namen; Host: Ordner), Paketformat `mc_spore` (L0: ZIP ohne Kompression, `app.json`, Katalog), `mc_crypto` (L0: SHA-256, Ed25519 über Monocypher 4.0.2), strenger JSON-Leser in `mc_base`. Paketdienst `mc_pkg` (L5) prüft beim Boot `/sd/apps/<id>/app.spore` + `app.sig`, meldet Apps über Hooks bei WASM-Host und Shell an, vergleicht beim Start den Modul-Hash. Entwicklermodus in den Einstellungen (Gate `devmode_get/set`, SYSTEM). Shell und WASM-Host können Apps wieder abmelden; Launcher baut sich neu auf.
+- Werkzeug `spore` (`tools/spore`): keygen, pack, sign, verify, index, info. Simulator: `--sd DIR`, `--catalog-key FILE`.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
 - Schichtregeln in `layers.conf`, Prüfskript `tools/check_layers.py` mit Tests; Repo ist ohne Verstöße.
 - Gate-Skelett: Capabilities, App-Kontext, Ops-Tabelle, Quoten, Ablehnung mit Logzeile; Voll-Refresh nur mit `EPD_REFRESH`.
@@ -28,7 +30,9 @@
 - CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`).
 
 ## Offene Aufgaben
-- WASM-Apps von SD-Karte laden (braucht Dateisystem-Dienst und JSON-Manifest), Store (Welle 5).
+- Store (Welle 5): Katalog laden, Installieren, Updates, Deinstallieren, Store-App.
+- Flash-Volume (LittleFS auf `storage`) in `mc_fs`; braucht die Komponente `joltwallet/littlefs` (neue Abhängigkeit).
+- SD-Karte im laufenden Betrieb wechseln (TF_DET), bisher nur beim Boot.
 - Frontlicht, Systeminfo und Voll-Refresh auch als WASM-Importe.
 - Restliche Widgets aus dem Widget-Satz v1: Bild, Tab-Leiste; mehrzeiliges Eingabefeld.
 - WASM-Endlosschleifen ohne OS-Aufruf lassen sich noch nicht beenden (WAMR prüft das Ende-Flag nur nach Aufrufen); Lösung: Instruktionslimit oder Thread-Manager von WAMR.
@@ -63,6 +67,15 @@
 - Textschrift wird am Bildschirm gesetzt und vererbt, weil das Mono-Theme seine Schrift nicht auf alle Widgets anwendet.
 - Listen als Flex-Spalte aus Buttons, weil `lv_list` in LVGL 9.6 veraltet ist.
 - Shell aktualisiert die Oberfläche nur im UI-Thread: Listener setzen ein Flag, ein LVGL-Timer (250 ms) übernimmt. So gibt es keinen Deadlock auf der UI-Sperre.
+
+- Pakete bleiben gepackt auf der SD-Karte (`app.spore`), statt wie im Plan entpackt zu werden: Das Modul liegt unkomprimiert am Stück im ZIP, Signatur und Inhalt bleiben so prüfbar.
+- Signaturen (Pakete und Katalog) sind Ed25519 über den SHA-256 der Datei, als Hex-Text.
+- Monocypher statt mbedTLS: mbedTLS im ESP-IDF kann kein Ed25519.
+- Strenger eigener JSON-Leser statt cJSON: keine doppelten Schlüssel, kein ungültiges UTF-8, keine Escapes in Schlüsseln, Tiefe begrenzt; eine Quelle für Gerät und Host.
+- Das `spore`-Werkzeug liegt im OS-Repo (nicht im SDK), weil es denselben Formatcode nutzt wie das Gerät.
+- Der geheime Schlüssel des offiziellen Katalogs liegt nur außerhalb der Repos; das Gerät vertraut dem öffentlichen Schlüssel in `main/mc_catalog_keys.h`.
+- WASM-Apps bekommen mindestens 16 KiB Task-Stack (Interpreter), unabhängig von `stack_kib` im Manifest.
+- L0-Helfer dürfen sich gegenseitig nutzen (`same_layer = 0 3`), z. B. `mc_spore` → `mc_crypto`.
 
 ## Bekannte Probleme
 - Gerätetreiber ungetestet: Ausrichtung des E-Papers (flip_x/flip_y/gray_flip_y), Touch-Achsen, aus der flachen PinMap erschlossene IOE-Pins.
