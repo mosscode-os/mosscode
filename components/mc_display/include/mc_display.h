@@ -102,9 +102,21 @@ void mc_display_fill_rect(mc_rect_t r, mc_gray_t gray);
 
 /**
  * Sends the changes to the panel. @p force_full asks for a full refresh.
- * @p done (may be NULL) receives the refresh that was used.
+ * @p done (may be NULL) receives the refresh that was used. With the refresh
+ * task running, it only queues the picture and returns (done = NONE).
+ * Call under the UI lock.
  */
 mc_err_t mc_display_flush(bool force_full, mc_refresh_t *done);
+
+/**
+ * Starts the refresh task: from now on the panel refreshes in its own task
+ * and the UI keeps running meanwhile (an E-paper refresh takes 0.3 to 2 s).
+ * Changes made during a refresh are collected into the next one.
+ */
+mc_err_t mc_display_refresh_start_task(void);
+
+/** Waits until no refresh is queued or running. False on timeout. */
+bool mc_display_refresh_idle(uint32_t timeout_ms);
 
 void mc_display_get_stats(mc_display_stats_t *out);
 

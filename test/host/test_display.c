@@ -1,15 +1,23 @@
+#include <stdatomic.h>
+#include <time.h>
+
 #include "mc_display.h"
+#include "mc_tasks.h"
 #include "mc_test.h"
 
+static atomic_int s_delay_ms; /* slow panel for the refresh task test */
 static int s_calls;
 static mc_refresh_t s_mode;
 static mc_rect_t s_area;
-static mc_err_t s_fail_with;
+static _Atomic mc_err_t s_fail_with; /* set by the test, read by the refresh task */
 
 static mc_err_t rec_refresh(void *ctx, mc_refresh_t mode, mc_rect_t area, const uint8_t *fb)
 {
     (void)ctx;
     (void)fb;
+    if (atomic_load(&s_delay_ms)) {
+        mc_tasks_sleep_ms((uint32_t)atomic_load(&s_delay_ms));
+    }
     if (s_fail_with != MC_OK) {
         return s_fail_with;
     }
@@ -159,4 +167,73 @@ void test_display_gray(void)
     CHECK_EQ(mc_display_gray_from_l8(170), MC_GRAY_LIGHT);
     CHECK_EQ(mc_display_gray_from_l8(213), MC_GRAY_WHITE);
     CHECK_EQ(mc_display_gray_from_l8(255), MC_GRAY_WHITE);
+}
+
+static int64_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Changes a pixel whatever it showed before. */
+static void toggle(int x, int y)
+{
+    mc_display_set_pixel(x, y, mc_display_get_pixel(x, y) == MC_GRAY_BLACK ? MC_GRAY_WHITE : MC_GRAY_BLACK);
+}
+
+/* Runs last: from here on the panel refreshes in its own task. */
+void test_display_async(void)
+{
+    CHECK(mc_display_refresh_idle(0));
+    CHECK_EQ(mc_display_refresh_start_task(), MC_OK);
+    CHECK_EQ(mc_display_refresh_start_task(), MC_ERR_INVALID_STATE);
+    atomic_store(&s_delay_ms, 200);
+    mc_display_stats_t before, after;
+    mc_display_get_stats(&before);
+
+    /* the flush returns at once, the refresh follows */
+    mc_display_ui_lock();
+    toggle(10, 10);
+    int64_t t0 = now_ms();
+    mc_refresh_t done = MC_REFRESH_FAST;
+    CHECK_EQ(mc_display_flush(false, &done), MC_OK);
+    CHECK(now_ms() - t0 < 100);
+    CHECK_EQ(done, MC_REFRESH_NONE);
+    mc_display_ui_unlock();
+    mc_tasks_sleep_ms(50); /* the task picked it up and is busy */
+
+    /* two more changes while the panel is busy become one refresh */
+    mc_display_ui_lock();
+    toggle(20, 20);
+    CHECK_EQ(mc_display_flush(false, NULL), MC_OK);
+    toggle(40, 30);
+    CHECK_EQ(mc_display_flush(false, NULL), MC_OK);
+    mc_display_ui_unlock();
+    CHECK(!mc_display_refresh_idle(10));
+    CHECK(mc_display_refresh_idle(3000));
+    mc_display_get_stats(&after);
+    uint32_t n = (after.fast + after.gray + after.full) - (before.fast + before.gray + before.full);
+    CHECK_EQ(n, 2);
+    CHECK_EQ(s_area.x, 20);
+    CHECK_EQ(s_area.y, 20);
+    CHECK_EQ(s_area.w, 21);
+    CHECK_EQ(s_area.h, 11);
+
+    /* a failed refresh is retried with the next change */
+    atomic_store(&s_delay_ms, 0);
+    s_fail_with = MC_ERR_IO;
+    mc_display_ui_lock();
+    toggle(100, 100);
+    CHECK_EQ(mc_display_flush(false, NULL), MC_OK);
+    mc_display_ui_unlock();
+    mc_tasks_sleep_ms(50);
+    s_fail_with = MC_OK;
+    mc_display_ui_lock();
+    toggle(110, 100);
+    CHECK_EQ(mc_display_flush(false, NULL), MC_OK);
+    mc_display_ui_unlock();
+    CHECK(mc_display_refresh_idle(3000));
+    CHECK_EQ(s_area.x, 100);
+    CHECK_EQ(s_area.w, 11);
 }

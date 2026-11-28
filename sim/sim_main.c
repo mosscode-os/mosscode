@@ -17,6 +17,8 @@
  *          --screenshot FILE.bmp  save the panel at the end
  *          --shots DIR  save numbered pictures at the steps of the demo
  *          --clean    pictures without the colored refresh frames
+ *          --epd-ms P,F  duration of a partial and a full refresh in ms
+ *                     (default 400,2000; with --demo 0,0)
  *          --sd DIR   use the directory DIR as microSD card (/sd)
  *          --catalog-key FILE  trust the catalog key in FILE (64 hex digits,
  *                     as written by "spore keygen")
@@ -57,8 +59,11 @@ static void pump(int ms)
     mc_display_get_stats(&before);
     for (int t = 0; t < ms; t += 20) {
         mc_display_ui_step();
+        sim_panel_poll(&s_panel);
         SDL_Delay(20);
     }
+    mc_display_refresh_idle(10000); /* the refreshes run in their own task */
+    sim_panel_poll(&s_panel);
     mc_display_get_stats(&after);
     for (uint32_t i = before.full; i < after.full; i++) printf("refresh: full\n");
     for (uint32_t i = before.gray; i < after.gray; i++) printf("refresh: gray\n");
@@ -231,7 +236,7 @@ int main(int argc, char **argv)
 {
     int scale = 100, monitor_ppi = 0;
     bool demo = false, headless = false, real_size = false;
-    const char *shot = NULL, *sd = NULL, *key_file = NULL;
+    const char *shot = NULL, *sd = NULL, *key_file = NULL, *epd_ms = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
             scale = atoi(argv[++i]);
@@ -249,12 +254,14 @@ int main(int argc, char **argv)
             s_shots = argv[++i];
         } else if (strcmp(argv[i], "--screenshot") == 0 && i + 1 < argc) {
             shot = argv[++i];
+        } else if (strcmp(argv[i], "--epd-ms") == 0 && i + 1 < argc) {
+            epd_ms = argv[++i];
         } else if (strcmp(argv[i], "--sd") == 0 && i + 1 < argc) {
             sd = argv[++i];
         } else if (strcmp(argv[i], "--catalog-key") == 0 && i + 1 < argc) {
             key_file = argv[++i];
         } else {
-            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--sd DIR] [--catalog-key FILE]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--catalog-key FILE]\n", argv[0]);
             return 2;
         }
     }
@@ -279,6 +286,14 @@ int main(int argc, char **argv)
     if (sim_panel_open(&s_panel, win_w, headless) != MC_OK) {
         fprintf(stderr, "cannot open panel: %s\n", SDL_GetError());
         return 1;
+    }
+    /* Refresh times like the PaperMono, so the UI can be judged; the demo
+     * runs without them unless asked. */
+    s_panel.partial_ms = demo ? 0 : 400;
+    s_panel.full_ms = demo ? 0 : 2000;
+    if (epd_ms && sscanf(epd_ms, "%d,%d", &s_panel.partial_ms, &s_panel.full_ms) != 2) {
+        fprintf(stderr, "--epd-ms expects PARTIAL,FULL in milliseconds\n");
+        return 2;
     }
 
     /* Like the PaperMono: partial refreshes are black and white only. */
@@ -320,6 +335,7 @@ int main(int argc, char **argv)
     }
 
     int rc = 0;
+    mc_display_refresh_idle(10000);
     if (shot && sim_panel_save_bmp(&s_panel, shot, !s_clean) != MC_OK) {
         fprintf(stderr, "cannot save %s\n", shot);
         rc = 1;

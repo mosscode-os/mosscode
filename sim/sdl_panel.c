@@ -22,8 +22,8 @@ mc_err_t sim_panel_open(sim_panel_t *p, int win_w, bool headless)
     memset(p, 0, sizeof(*p));
     p->win_w = win_w < 120 ? 120 : win_w;
     p->headless = headless;
-    p->flash_ms = 150;
     p->frames = true;
+    p->lock = SDL_CreateMutex();
     p->pixels = malloc(sizeof(uint32_t) * MC_DISPLAY_W * MC_DISPLAY_H);
     if (!p->pixels) {
         return MC_ERR_NO_MEM;
@@ -57,6 +57,7 @@ void sim_panel_close(sim_panel_t *p)
     if (p->tex) SDL_DestroyTexture(p->tex);
     if (p->ren) SDL_DestroyRenderer(p->ren);
     if (p->win) SDL_DestroyWindow(p->win);
+    if (p->lock) SDL_DestroyMutex(p->lock);
     free(p->pixels);
     memset(p, 0, sizeof(*p));
 }
@@ -107,15 +108,20 @@ static uint32_t *compose(sim_panel_t *p, bool overlay)
         return NULL;
     }
     int level = atomic_load(&p->light);
+    bool inverted = atomic_load(&p->flashing);
+    SDL_LockMutex(p->lock);
     for (size_t i = 0; i < n; i++) {
-        copy[i] = lit(p->pixels[i], level);
+        uint32_t px = inverted ? (0xFF000000u | (~p->pixels[i] & 0x00FFFFFFu)) : p->pixels[i];
+        copy[i] = lit(px, level);
     }
-    if (overlay && p->last_mode != MC_REFRESH_NONE) {
-        mc_rect_t a = p->last_area;
-        if (p->last_mode == MC_REFRESH_FULL) {
+    mc_refresh_t mode = p->last_mode;
+    mc_rect_t a = p->last_area;
+    SDL_UnlockMutex(p->lock);
+    if (overlay && mode != MC_REFRESH_NONE) {
+        if (mode == MC_REFRESH_FULL) {
             a = (mc_rect_t){3, 3, MC_DISPLAY_W - 6, MC_DISPLAY_H - 6};
         }
-        draw_frame(copy, a, mode_color(p->last_mode));
+        draw_frame(copy, a, mode_color(mode));
     }
     return copy;
 }
@@ -129,7 +135,8 @@ void sim_panel_frontlight(void *ctx, int level)
 
 void sim_panel_poll(sim_panel_t *p)
 {
-    if (atomic_exchange(&p->light_dirty, false)) {
+    bool light = atomic_exchange(&p->light_dirty, false);
+    if (atomic_exchange(&p->dirty, false) || light) {
         sim_panel_present(p);
     }
 }
@@ -138,19 +145,16 @@ mc_err_t sim_panel_refresh(void *ctx, mc_refresh_t mode, mc_rect_t a, const uint
 {
     sim_panel_t *p = ctx;
 
-    /* A full refresh flashes: show the inverted picture briefly. */
-    if (mode == MC_REFRESH_FULL && !p->headless) {
-        size_t n = (size_t)MC_DISPLAY_W * MC_DISPLAY_H;
-        uint32_t *inv = malloc(n * sizeof(uint32_t));
-        if (inv) {
-            for (size_t i = 0; i < n; i++) {
-                inv[i] = 0xFF000000u | (~p->pixels[i] & 0x00FFFFFFu);
-            }
-            show(p, inv);
-            SDL_Delay((Uint32)p->flash_ms);
-            free(inv);
-        }
+    /* Like the panel: the new picture appears when the refresh is done. A
+     * full refresh flashes (inverted picture) during its first half. */
+    if (mode == MC_REFRESH_FULL) {
+        atomic_store(&p->flashing, true);
+        atomic_store(&p->dirty, true);
+        SDL_Delay((Uint32)(p->full_ms / 2));
+    } else {
+        SDL_Delay((Uint32)p->partial_ms);
     }
+    SDL_LockMutex(p->lock);
 
     /* A fast refresh drives pixels only to black or white; gray shows as a
      * 2x2 dot pattern (light = 1 of 4 dots black, dark = 3 of 4), like the
@@ -169,8 +173,11 @@ mc_err_t sim_panel_refresh(void *ctx, mc_refresh_t mode, mc_rect_t a, const uint
     }
     p->last_mode = mode;
     p->last_area = a;
-    if (!p->headless) {
-        sim_panel_present(p);
+    SDL_UnlockMutex(p->lock);
+    atomic_store(&p->flashing, false);
+    atomic_store(&p->dirty, true);
+    if (mode == MC_REFRESH_FULL) {
+        SDL_Delay((Uint32)(p->full_ms - p->full_ms / 2));
     }
     return MC_OK;
 }

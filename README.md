@@ -93,6 +93,7 @@ Das Gerät vertraut den Schlüsseln in [main/mc_catalog_keys.h](main/mc_catalog_
 ./build-host/mc_sim --real-size                  # echte Größe (3,97", 235 ppi)
 ./build-host/mc_sim --real-size --monitor-ppi 90 # falls SDL die Pixeldichte des Monitors falsch meldet
 ./build-host/mc_sim --demo --headless --shots DIR   # ohne Fenster, Bilder der Schritte
+./build-host/mc_sim --epd-ms 400,2000             # Dauer von Teil- und Voll-Refresh (Standard; Demo: 0,0)
 ```
 
 Das Panel hat etwa 235 ppi, ein üblicher Monitor 90–110: In 1:1 wirkt das Bild deshalb gut doppelt so groß und gröber als auf dem Gerät. `--scale P` setzt die Fenstergröße in Prozent; skaliert wird geglättet.

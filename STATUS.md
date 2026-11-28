@@ -1,7 +1,7 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.12.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) und Welle 5 (Apps von SD) host-only vorgezogen.
+- Version 0.12.1. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) und Welle 5 (Apps von SD) host-only vorgezogen.
 - Apps von der SD-Karte: Dateisystem-Dienst `mc_fs` (L3, Pfade `/sd/...`, nur `[A-Za-z0-9._-]`, kein `..`; Gerät: SDMMC 4 Bit, FAT mit langen Namen; Host: Ordner), Paketformat `mc_spore` (L0: ZIP ohne Kompression, `app.json`, Katalog), `mc_crypto` (L0: SHA-256, Ed25519 über Monocypher 4.0.2), strenger JSON-Leser in `mc_base`. Paketdienst `mc_pkg` (L5) prüft beim Boot `/sd/apps/<id>/app.spore` + `app.sig`, meldet Apps über Hooks bei WASM-Host und Shell an, vergleicht beim Start den Modul-Hash. Entwicklermodus in den Einstellungen (Gate `devmode_get/set`, SYSTEM). Shell und WASM-Host können Apps wieder abmelden; Launcher baut sich neu auf.
 - Werkzeug `spore` (`tools/spore`): keygen, pack, sign, verify, index, info. Simulator: `--sd DIR`, `--catalog-key FILE`.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
@@ -24,6 +24,7 @@
 - Refresh-Planer kennt `partial_gray` des Panels; PaperMono und Simulator: Teilaktualisierung nur s/w, Grau als 2×2-Punktraster bis zum nächsten Voll-Refresh.
 - Eingabefeld (`MC_UI_INPUT`, max. 80 Zeichen, Puffer `MC_UI_INPUT_BUF`) und `ui_get_text`; OS-Tastatur der Shell mit deutscher QWERTZ-Belegung (ä, ö, ü, ß), ohne Cursor-Blinken und ohne Tasten-Popups (weniger Refreshs).
 - Boot bekommt eine Board-Beschreibung (`mc_board_t`: Panel, Frontlicht); der Simulator zeigt das Frontlicht als warmen Schimmer. Die Demo bedient alle Apps per simulierten Taps.
+- Refresh-Task `epd` (`mc_display_refresh_start_task`, startet im Boot): Flush kopiert das Bild und kehrt sofort zurück, der Task aktualisiert das Panel; Änderungen während eines Refreshs werden zu einem zusammengefasst. Simulator stellt die Dauer nach (`--epd-ms`, Standard 400/2000 ms, Demo 0).
 - Display-Dienst `mc_display` mit Refresh-Planer (fast/gray/full, Voll-Refresh nach 10 Teil-Refreshs oder ab 60 % Fläche).
 - LVGL 9.6.0 (Submodul) im Display-Dienst: L8-Rendering, Reduktion auf 4 Graustufen, Mono-Theme, Montserrat 20, Heap über `mc_mem` (Quote, PSRAM), UI-Lock.
 - SDL2-Simulator `mc_sim` mit LVGL-Oberfläche und Maus als Touch, zeigt die Refresh-Arten farbig an.
@@ -79,6 +80,5 @@
 
 ## Bekannte Probleme
 - Gerätetreiber ungetestet: Ausrichtung des E-Papers (flip_x/flip_y/gray_flip_y), Touch-Achsen, aus der flachen PinMap erschlossene IOE-Pins.
-- E-Paper-Refresh blockiert den UI-Thread (Teil ~0,3–0,5 s, Voll ~2 s) – messen, ggf. eigener Refresh-Task.
 - PSRAM-Modus (Octal) und Pins sind noch nicht auf echter Hardware geprüft; `SPIRAM_IGNORE_NOTFOUND` ist an.
 - `mc_tasks` legt Stacks im internen SRAM an; PSRAM-Stacks für App-Tasks folgen.

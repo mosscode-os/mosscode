@@ -118,6 +118,9 @@ void mc_boot(const mc_board_t *board)
 
     if (board && board->panel) {
         err = mc_display_init(board->panel);
+        if (err == MC_OK) {
+            err = mc_display_refresh_start_task(); /* the UI keeps running while the panel refreshes */
+        }
         if (err != MC_OK) {
             MC_LOGE(TAG, "display unavailable: %s", mc_err_name(err));
         }
