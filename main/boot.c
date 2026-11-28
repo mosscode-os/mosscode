@@ -4,6 +4,7 @@
 
 #include "app_clock.h"
 #include "app_hello.h"
+#include "app_notes.h"
 #include "app_settings.h"
 #include "mc_boot.h"
 #include "mc_clock.h"
@@ -65,6 +66,7 @@ static mc_err_t sysinfo(mc_sysinfo_t *out)
 static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_clock_manifest, .main = app_clock_main},
     {.manifest = &app_hello_manifest, .main = app_hello_main},
+    {.manifest = &app_notes_manifest, .main = app_notes_main},
     {.manifest = &app_settings_manifest, .main = app_settings_main},
 };
 

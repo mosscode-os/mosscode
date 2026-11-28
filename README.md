@@ -8,7 +8,7 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
-| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_settings` | Uhr, Beispiel-App, Einstellungen; nutzen nur `mc_gate.h` |
+| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_notes`, `apps/app_settings` | Uhr, Beispiel-App, Notizen, Einstellungen; nutzen nur `mc_gate.h` |
 | L5 Shell | `mc_shell` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates) |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
 | L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht |

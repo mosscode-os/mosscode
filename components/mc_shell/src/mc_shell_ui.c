@@ -11,7 +11,7 @@
 #include "mc_notify.h"
 #include "mc_shell_internal.h"
 
-enum { BAR_H = 48, NOTIFY_SHOWN = 4, TILE_W = 212, TILE_H = 140 };
+enum { BAR_H = 48, NOTIFY_SHOWN = 4, TILE_W = 212, TILE_H = 140, KB_H = 280 };
 
 static bool s_started;
 static atomic_bool s_notify_dirty;
@@ -23,6 +23,7 @@ static lv_obj_t *s_home;
 static lv_obj_t *s_app_area;
 static lv_obj_t *s_notify_box;
 static mc_shell_entry_t *s_fg;
+static lv_obj_t *s_kb;
 static _Atomic(const char *) s_fg_id;
 
 void *mc_shell_app_area(void)
@@ -47,11 +48,72 @@ static void set_hidden(lv_obj_t *obj, bool hidden)
     }
 }
 
+/* ---- OS keyboard (German QWERTZ) ----------------------------------------- */
+
+#define W(n) ((lv_buttonmatrix_ctrl_t)(n))
+
+static const char *const KB_LOWER[] = {
+    "q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "ü", "\n",
+    "a", "s", "d", "f", "g", "h", "j", "k", "l", "ö", "ä", "\n",
+    "ABC", "y", "x", "c", "v", "b", "n", "m", "ß", LV_SYMBOL_BACKSPACE, "\n",
+    "1#", ",", " ", ".", LV_SYMBOL_OK, ""};
+static const char *const KB_UPPER[] = {
+    "Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P", "Ü", "\n",
+    "A", "S", "D", "F", "G", "H", "J", "K", "L", "Ö", "Ä", "\n",
+    "abc", "Y", "X", "C", "V", "B", "N", "M", "ß", LV_SYMBOL_BACKSPACE, "\n",
+    "1#", ",", " ", ".", LV_SYMBOL_OK, ""};
+/* Rows of letters are 11 units wide; row 3 and 4 use 22 units, so a letter
+ * key has the same width everywhere. */
+static const lv_buttonmatrix_ctrl_t KB_CTRL[] = {
+    W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1),
+    W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1),
+    W(3), W(2), W(2), W(2), W(2), W(2), W(2), W(2), W(2), W(3),
+    W(3), W(2), W(12), W(2), W(3)};
+
+static void set_page_height(int h)
+{
+    lv_obj_set_height(s_app_area, h);
+}
+
+void mc_shell_keyboard_show_locked(void *textarea)
+{
+    if (!s_started) {
+        return;
+    }
+    if (!s_kb) {
+        s_kb = lv_keyboard_create(lv_screen_active());
+        lv_obj_set_size(s_kb, MC_DISPLAY_W, KB_H);
+        lv_obj_align(s_kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+        lv_keyboard_set_popovers(s_kb, false); /* no extra refreshes per key */
+        lv_keyboard_set_map(s_kb, LV_KEYBOARD_MODE_TEXT_LOWER, KB_LOWER, KB_CTRL);
+        lv_keyboard_set_map(s_kb, LV_KEYBOARD_MODE_TEXT_UPPER, KB_UPPER, KB_CTRL);
+    }
+    lv_keyboard_set_mode(s_kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    lv_keyboard_set_textarea(s_kb, textarea);
+    lv_obj_set_hidden(s_kb, false);
+    lv_obj_move_foreground(s_kb);
+    set_page_height(MC_DISPLAY_H - BAR_H - KB_H);
+    lv_obj_scroll_to_view_recursive(textarea, LV_ANIM_OFF);
+}
+
+void mc_shell_keyboard_hide_locked(void)
+{
+    if (!s_kb || lv_obj_is_hidden(s_kb)) {
+        return;
+    }
+    lv_keyboard_set_textarea(s_kb, NULL);
+    lv_obj_set_hidden(s_kb, true);
+    set_page_height(MC_DISPLAY_H - BAR_H);
+}
+
+/* ---- foreground ---------------------------------------------------------- */
+
 void mc_shell_show_locked(mc_shell_entry_t *e)
 {
     if (!s_started) {
         return;
     }
+    mc_shell_keyboard_hide_locked();
     if (s_fg && s_fg != e) {
         set_hidden(mc_shell_appui_page(s_fg), true);
     }

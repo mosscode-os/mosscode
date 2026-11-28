@@ -89,11 +89,39 @@ static void tap(int x, int y)
 /* Layout positions of the demo (480 x 800 panel). */
 enum {
     BACK_X = 60, BACK_Y = 24,
-    TILE1_X = 122, TILE2_X = 350, TILE_ROW1_Y = 134, TILE_ROW2_Y = 290, /* Uhr, Hallo / Einstellungen */
+    TILE1_X = 122, TILE2_X = 350, TILE_ROW1_Y = 134, TILE_ROW2_Y = 290, /* Uhr, Hallo / Notizen, Einstellungen */
     CLOCK_SECONDS_Y = 233,
     SET_LIGHT_Y = 112, SET_SLIDER_Y = 204,
     HELLO_SWITCH_Y = 154, HELLO_SEND_Y = 196,
+    NOTES_INPUT_Y = 132, NOTES_FIRST_ITEM_Y = 230,
 };
+
+/* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
+typedef struct {
+    char c;
+    int x, y;
+} sim_key_t;
+
+static const sim_key_t KEYS[] = {
+    {'q', 25, 557}, {'w', 68, 557}, {'e', 111, 557}, {'r', 154, 557}, {'t', 197, 557}, {'z', 240, 557},
+    {'u', 283, 557}, {'i', 326, 557}, {'o', 369, 557}, {'p', 412, 557},
+    {'a', 25, 626}, {'s', 68, 626}, {'d', 111, 626}, {'f', 154, 626}, {'g', 197, 626}, {'h', 240, 626},
+    {'j', 283, 626}, {'k', 326, 626}, {'l', 369, 626},
+    {'y', 87, 694}, {'x', 131, 694}, {'c', 174, 694}, {'v', 218, 694}, {'b', 262, 694}, {'n', 305, 694},
+    {'m', 349, 694}, {' ', 240, 763}, {'\n', 443, 763}, /* newline = OK key */
+};
+
+static void type(const char *text)
+{
+    for (const char *c = text; *c; c++) {
+        for (size_t k = 0; k < sizeof(KEYS) / sizeof(KEYS[0]); k++) {
+            if (KEYS[k].c == *c) {
+                tap(KEYS[k].x, KEYS[k].y);
+                break;
+            }
+        }
+    }
+}
 
 static void run_demo(bool headless)
 {
@@ -115,15 +143,28 @@ static void run_demo(bool headless)
     shot(); /* 4 hello */
     tap(BACK_X, BACK_Y);
 
-    tap(TILE1_X, TILE_ROW2_Y); /* Einstellungen */
+    tap(TILE1_X, TILE_ROW2_Y); /* Notizen */
+    tap(240, NOTES_INPUT_Y);
+    type("milch\n");
+    tap(240, NOTES_INPUT_Y);
+    type("brot");
+    shot(); /* 5 notes with keyboard */
+    type("\n");
+    tap(240, NOTES_INPUT_Y);
+    type("moos giessen\n");
+    tap(240, NOTES_FIRST_ITEM_Y + 64); /* tick off "brot" */
+    shot(); /* 6 notes */
+    tap(BACK_X, BACK_Y);
+
+    tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
     tap(420, SET_LIGHT_Y);     /* light on */
     tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 5 settings with frontlight */
+    shot(); /* 7 settings with frontlight */
     tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 6 home with notifications and frontlight */
+    shot(); /* 8 home with notifications and frontlight */
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }

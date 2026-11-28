@@ -113,6 +113,17 @@ static mc_err_t ui_main(mc_app_t *app)
     UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BIG, "12:00", &big) == MC_OK);
     UI_CHECK(mc_gate_ui_set_text(app, big, "12:01") == MC_OK);
     UI_CHECK(mc_gate_ui_set_value(app, big, 1) == MC_ERR_INVALID_ARG);
+    mc_ui_id_t input;
+    char buf[16];
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_INPUT, "Platzhalter", &input) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_text(app, input, buf, sizeof(buf)) == MC_OK && buf[0] == '\0');
+    UI_CHECK(mc_gate_ui_set_text(app, input, "Grüße") == MC_OK);
+    UI_CHECK(mc_gate_ui_get_text(app, input, buf, sizeof(buf)) == MC_OK && strcmp(buf, "Grüße") == 0);
+    UI_CHECK(mc_gate_ui_get_text(app, input, buf, 4) == MC_ERR_BUF_TOO_SMALL && strcmp(buf, "Gr") == 0); /* not half an ü */
+    UI_CHECK(mc_gate_ui_get_text(app, input, NULL, 4) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_get_text(app, big, buf, sizeof(buf)) == MC_OK && strcmp(buf, "12:01") == 0);
+    UI_CHECK(mc_gate_ui_get_text(app, slider, buf, sizeof(buf)) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_set_value(app, input, 1) == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_set_text(app, item, "y") == MC_OK);
     UI_CHECK(mc_gate_ui_set_text(app, bar, "y") == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_remove(app, list) == MC_OK);

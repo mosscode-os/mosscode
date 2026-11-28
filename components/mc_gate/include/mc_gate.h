@@ -105,7 +105,14 @@ typedef enum {
     MC_UI_PROGRESS,   /* bar, value 0..100 */
     MC_UI_SLIDER,     /* slider, value 0..100, sends MC_UI_EV_CHANGE when released */
     MC_UI_BIG,        /* very large text, e.g. a clock */
+    MC_UI_INPUT,      /* one-line text input with the OS keyboard; text = placeholder,
+                         sends MC_UI_EV_CHANGE (value = length) when the user confirms */
 } mc_ui_kind_t;
+
+#define MC_UI_INPUT_MAX_CHARS 80 /* characters in an input */
+/* Buffer for the text of an input: every character of the OS fonts takes at
+ * most 3 bytes in UTF-8, plus the NUL. */
+#define MC_UI_INPUT_BUF (MC_UI_INPUT_MAX_CHARS * 3 + 1)
 
 typedef enum {
     MC_UI_EV_CLICK = 1,   /* id = widget */
@@ -127,6 +134,9 @@ mc_err_t mc_gate_ui_set_text(mc_app_t *app, mc_ui_id_t id, const char *text);
 /* Value of a switch (0/1), progress bar or slider (0..100). */
 mc_err_t mc_gate_ui_set_value(mc_app_t *app, mc_ui_id_t id, int32_t value);
 mc_err_t mc_gate_ui_get_value(mc_app_t *app, mc_ui_id_t id, int32_t *out);
+/* Text of an input or a text widget, NUL-terminated UTF-8. MC_ERR_BUF_TOO_SMALL
+ * if it does not fit (the start is copied anyway, cut between characters). */
+mc_err_t mc_gate_ui_get_text(mc_app_t *app, mc_ui_id_t id, char *buf, size_t size);
 /* Removes a widget and its children. */
 mc_err_t mc_gate_ui_remove(mc_app_t *app, mc_ui_id_t id);
 /* Waits for the next event. MC_ERR_TIMEOUT if none came in time. */

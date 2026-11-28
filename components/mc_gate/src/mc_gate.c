@@ -32,6 +32,7 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_FRONTLIGHT_SET] = {"frontlight_set", MC_CAP_FRONTLIGHT},
     [MC_OP_FRONTLIGHT_GET] = {"frontlight_get", MC_CAP_FRONTLIGHT},
     [MC_OP_SYSINFO] = {"sysinfo", MC_CAP_SYSTEM},
+    [MC_OP_UI_GET_TEXT] = {"ui_get_text", 0},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -286,6 +287,16 @@ mc_err_t mc_gate_ui_get_value(mc_app_t *app, mc_ui_id_t id, int32_t *out)
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.ui_get_value ? s_ops.ui_get_value(app->manifest->id, id, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ui_get_text(mc_app_t *app, mc_ui_id_t id, char *buf, size_t size)
+{
+    ENTER(app, MC_OP_UI_GET_TEXT);
+    if (!buf || size == 0) {
+        return MC_ERR_INVALID_ARG;
+    }
+    buf[0] = '\0';
+    return s_ops.ui_get_text ? s_ops.ui_get_text(app->manifest->id, id, buf, size) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_ui_remove(mc_app_t *app, mc_ui_id_t id)

@@ -59,7 +59,17 @@ static void widget_event(lv_event_t *ev)
         if (!w->obj || (w->obj != target && w->input != target)) {
             continue;
         }
-        if (lv_event_get_code(ev) == LV_EVENT_VALUE_CHANGED && w->kind == MC_UI_SWITCH) {
+        lv_event_code_t code = lv_event_get_code(ev);
+        if (w->kind == MC_UI_INPUT) {
+            if (code == LV_EVENT_CLICKED) {
+                mc_shell_keyboard_show_locked(w->obj);
+            } else if (code == LV_EVENT_READY) {
+                mc_shell_keyboard_hide_locked();
+                mc_shell_push_event(e, MC_UI_EV_CHANGE, id, (int32_t)strlen(lv_textarea_get_text(w->obj)));
+            } else if (code == LV_EVENT_CANCEL) {
+                mc_shell_keyboard_hide_locked();
+            }
+        } else if (lv_event_get_code(ev) == LV_EVENT_VALUE_CHANGED && w->kind == MC_UI_SWITCH) {
             mc_shell_push_event(e, MC_UI_EV_CHANGE, id, lv_obj_has_state(w->input, LV_STATE_CHECKED));
         } else if (lv_event_get_code(ev) == LV_EVENT_RELEASED && w->kind == MC_UI_SLIDER) {
             mc_shell_push_event(e, MC_UI_EV_CHANGE, id, lv_slider_get_value(w->input));
@@ -171,6 +181,16 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_RELEASED, e);
         w->input = w->obj;
         break;
+    case MC_UI_INPUT:
+        w->obj = lv_textarea_create(parent);
+        lv_textarea_set_one_line(w->obj, true);
+        lv_textarea_set_max_length(w->obj, MC_UI_INPUT_MAX_CHARS);
+        lv_textarea_set_placeholder_text(w->obj, t);
+        lv_obj_set_width(w->obj, LV_PCT(100));
+        lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_CLICKED, e);
+        lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_READY, e);
+        lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_CANCEL, e);
+        break;
     case MC_UI_BIG:
         w->obj = wrapped_label(parent, t);
         lv_obj_set_style_text_font(w->obj, &mc_font_mono_48, 0);
@@ -192,7 +212,7 @@ static mc_err_t ui_add(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind,
     if (!mc_display_ready() || !mc_shell_app_area()) {
         return MC_ERR_NOT_SUPPORTED;
     }
-    if (kind < MC_UI_TEXT || kind > MC_UI_BIG) {
+    if (kind < MC_UI_TEXT || kind > MC_UI_INPUT) {
         return MC_ERR_INVALID_ARG;
     }
 
@@ -261,6 +281,9 @@ static mc_err_t ui_set_text(const char *app_id, mc_ui_id_t id, const char *text)
         case MC_UI_LIST_ITEM:
             lv_label_set_text(lv_obj_get_child(w->obj, 0), text);
             break;
+        case MC_UI_INPUT:
+            lv_textarea_set_text(w->obj, text);
+            break;
         default:
             err = MC_ERR_INVALID_ARG;
         }
@@ -317,6 +340,53 @@ static mc_err_t ui_get_value(const char *app_id, mc_ui_id_t id, int32_t *out)
     return err;
 }
 
+static mc_err_t ui_get_text(const char *app_id, mc_ui_id_t id, char *buf, size_t size)
+{
+    mc_shell_entry_t *e = running_entry(app_id);
+    if (!e) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_err_t err = MC_OK;
+    const char *text = NULL;
+    mc_display_ui_lock();
+    widget_t *w = widget(e->ui, id);
+    if (!w) {
+        err = MC_ERR_NOT_FOUND;
+    } else {
+        switch (w->kind) {
+        case MC_UI_INPUT:
+            text = lv_textarea_get_text(w->obj);
+            break;
+        case MC_UI_TEXT:
+        case MC_UI_HEADING:
+        case MC_UI_BIG:
+            text = lv_label_get_text(w->obj);
+            break;
+        case MC_UI_BUTTON:
+        case MC_UI_SWITCH:
+        case MC_UI_LIST_ITEM:
+            text = lv_label_get_text(lv_obj_get_child(w->obj, 0));
+            break;
+        default:
+            err = MC_ERR_INVALID_ARG;
+        }
+    }
+    if (text) {
+        size_t n = strlen(text);
+        if (n >= size) {
+            n = size - 1;
+            while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80) {
+                n--; /* do not cut a UTF-8 character in half */
+            }
+            err = MC_ERR_BUF_TOO_SMALL;
+        }
+        memcpy(buf, text, n);
+        buf[n] = '\0';
+    }
+    mc_display_ui_unlock();
+    return err;
+}
+
 /* Forgets a widget and, recursively, its children; caller holds the UI lock. */
 static void forget(mc_shell_appui_t *ui, mc_ui_id_t id)
 {
@@ -367,7 +437,7 @@ void mc_shell_appui_destroy_locked(mc_shell_entry_t *e)
         return;
     }
     if (mc_shell_foreground_locked() == e) {
-        mc_shell_show_locked(NULL);
+        mc_shell_show_locked(NULL); /* also hides the keyboard */
     }
     lv_obj_delete(e->ui->page);
     mc_mem_free(&s_quota, e->ui);
@@ -396,6 +466,7 @@ void mc_shell_appui_fill_ops(mc_gate_ops_t *ops)
     ops->ui_set_text = ui_set_text;
     ops->ui_set_value = ui_set_value;
     ops->ui_get_value = ui_get_value;
+    ops->ui_get_text = ui_get_text;
     ops->ui_remove = ui_remove;
     ops->ui_next_event = ui_next_event;
     ops->app_closed = app_closed;

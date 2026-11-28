@@ -1,7 +1,7 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.7.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
+- Version 0.8.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
 - Schichtregeln in `layers.conf`, Prüfskript `tools/check_layers.py` mit Tests; Repo ist ohne Verstöße.
 - Gate-Skelett: Capabilities, App-Kontext, Ops-Tabelle, Quoten, Ablehnung mit Logzeile; Voll-Refresh nur mit `EPD_REFRESH`.
@@ -15,7 +15,8 @@
 - Startbildschirm als Kachel-Raster mit Symbolen (`icon` im Manifest), Uhrzeit in der Statusleiste.
 - Dienste `mc_clock` (Laufzeit, Ortszeit Europe/Berlin; Gerät: unbekannt bis RTC/NTP) und `mc_frontlight` (an/aus, 1..100 %, gespeichert; Backend vom Board).
 - Gate: `time_local`, `frontlight_set/get` (FRONTLIGHT), `sysinfo` (SYSTEM); Widgets Regler und große Anzeige.
-- Apps: Uhr (Minuten- oder Sekundentakt), Hallo, Einstellungen (Frontlicht, Bildschirm neu aufbauen, Systeminfo).
+- Apps: Uhr (Minuten- oder Sekundentakt), Hallo, Notizen (Eingabe über OS-Tastatur, Abhaken, gespeichert), Einstellungen (Frontlicht, Bildschirm neu aufbauen, Systeminfo).
+- Eingabefeld (`MC_UI_INPUT`, max. 80 Zeichen, Puffer `MC_UI_INPUT_BUF`) und `ui_get_text`; OS-Tastatur der Shell mit deutscher QWERTZ-Belegung (ä, ö, ü, ß), ohne Cursor-Blinken und ohne Tasten-Popups (weniger Refreshs).
 - Boot bekommt eine Board-Beschreibung (`mc_board_t`: Panel, Frontlicht); der Simulator zeigt das Frontlicht als warmen Schimmer. Die Demo bedient alle Apps per simulierten Taps.
 - Display-Dienst `mc_display` mit Refresh-Planer (fast/gray/full, Voll-Refresh nach 10 Teil-Refreshs oder ab 60 % Fläche).
 - LVGL 9.6.0 (Submodul) im Display-Dienst: L8-Rendering, Reduktion auf 4 Graustufen, Mono-Theme, Montserrat 20, Heap über `mc_mem` (Quote, PSRAM), UI-Lock.
@@ -23,7 +24,7 @@
 - CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`).
 
 ## Offene Aufgaben
-- Restliche Widgets aus dem Widget-Satz v1: Eingabefeld mit OS-Tastatur, Bild, Tab-Leiste.
+- Restliche Widgets aus dem Widget-Satz v1: Bild, Tab-Leiste; mehrzeiliges Eingabefeld.
 - Frist beim Beenden durchsetzen (App reagiert nicht auf QUIT), Pausieren ohne BACKGROUND (Welle 4).
 - Uhrzeit auf dem Gerät stellen: RTC-Treiber RX8130 (Welle 1), NTP über WLAN (Welle 2).
 - Einstellungs-App, WLAN-Setup, OTA (Welle 2).

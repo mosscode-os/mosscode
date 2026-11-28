@@ -29,6 +29,7 @@ typedef struct {
     mc_err_t (*ui_set_text)(const char *app_id, mc_ui_id_t id, const char *text);
     mc_err_t (*ui_set_value)(const char *app_id, mc_ui_id_t id, int32_t value);
     mc_err_t (*ui_get_value)(const char *app_id, mc_ui_id_t id, int32_t *out);
+    mc_err_t (*ui_get_text)(const char *app_id, mc_ui_id_t id, char *buf, size_t size);
     mc_err_t (*ui_remove)(const char *app_id, mc_ui_id_t id);
     mc_err_t (*ui_next_event)(const char *app_id, mc_ui_event_t *ev, uint32_t timeout_ms);
 
@@ -55,6 +56,7 @@ typedef enum {
     MC_OP_FRONTLIGHT_SET,
     MC_OP_FRONTLIGHT_GET,
     MC_OP_SYSINFO,
+    MC_OP_UI_GET_TEXT,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

@@ -157,6 +157,7 @@ static void pointer_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 
 static lv_theme_t *s_theme;
 static lv_style_t s_btn, s_btn_pressed, s_track, s_indicator, s_knob, s_switch_knob;
+static lv_style_t s_input, s_input_focused, s_cursor, s_kb, s_key, s_key_pressed;
 
 static void theme_styles_init(void)
 {
@@ -202,6 +203,52 @@ static void theme_styles_init(void)
     lv_style_set_border_width(&s_switch_knob, 2);
     lv_style_set_radius(&s_switch_knob, LV_RADIUS_CIRCLE);
     lv_style_set_pad_all(&s_switch_knob, -3);
+
+    /* Input: white with a line below; the cursor does not blink (blinking
+     * would refresh the E-paper twice a second). */
+    lv_style_init(&s_input);
+    lv_style_set_bg_color(&s_input, lv_color_white());
+    lv_style_set_bg_opa(&s_input, LV_OPA_COVER);
+    lv_style_set_border_width(&s_input, 2);
+    lv_style_set_border_side(&s_input, LV_BORDER_SIDE_BOTTOM);
+    lv_style_set_border_color(&s_input, lv_color_black());
+    lv_style_set_radius(&s_input, 0);
+    lv_style_set_pad_all(&s_input, 8);
+
+    /* Focused: a thicker line instead of the mono theme's frame. */
+    lv_style_init(&s_input_focused);
+    lv_style_set_border_width(&s_input_focused, 4);
+    lv_style_set_border_side(&s_input_focused, LV_BORDER_SIDE_BOTTOM);
+    lv_style_set_outline_width(&s_input_focused, 0);
+
+    lv_style_init(&s_cursor);
+    lv_style_set_anim_duration(&s_cursor, 0);
+    lv_style_set_border_color(&s_cursor, lv_color_black());
+    lv_style_set_border_width(&s_cursor, 2);
+    lv_style_set_border_side(&s_cursor, LV_BORDER_SIDE_LEFT);
+
+    /* Keyboard: light gray keys on white, pressed key black. */
+    lv_style_init(&s_kb);
+    lv_style_set_bg_color(&s_kb, lv_color_white());
+    lv_style_set_bg_opa(&s_kb, LV_OPA_COVER);
+    lv_style_set_border_width(&s_kb, 0);
+    lv_style_set_border_side(&s_kb, LV_BORDER_SIDE_TOP);
+    lv_style_set_radius(&s_kb, 0);
+    lv_style_set_pad_all(&s_kb, 6);
+    lv_style_set_pad_gap(&s_kb, 6);
+
+    lv_style_init(&s_key);
+    lv_style_set_bg_color(&s_key, MC_LIGHT_GRAY);
+    lv_style_set_bg_opa(&s_key, LV_OPA_COVER);
+    lv_style_set_border_width(&s_key, 0);
+    lv_style_set_outline_width(&s_key, 0);
+    lv_style_set_shadow_width(&s_key, 0);
+    lv_style_set_radius(&s_key, 6);
+    lv_style_set_text_color(&s_key, lv_color_black());
+
+    lv_style_init(&s_key_pressed);
+    lv_style_set_bg_color(&s_key_pressed, lv_color_black());
+    lv_style_set_text_color(&s_key_pressed, lv_color_white());
 }
 
 static void theme_apply(lv_theme_t *th, lv_obj_t *obj)
@@ -217,6 +264,14 @@ static void theme_apply(lv_theme_t *th, lv_obj_t *obj)
         lv_obj_add_style(obj, &s_track, 0);
         lv_obj_add_style(obj, &s_indicator, LV_PART_INDICATOR);
         lv_obj_add_style(obj, &s_knob, LV_PART_KNOB);
+    } else if (lv_obj_check_type(obj, &lv_textarea_class)) {
+        lv_obj_add_style(obj, &s_input, 0);
+        lv_obj_add_style(obj, &s_input_focused, LV_STATE_FOCUSED);
+        lv_obj_add_style(obj, &s_cursor, LV_PART_CURSOR);
+    } else if (lv_obj_check_type(obj, &lv_keyboard_class)) {
+        lv_obj_add_style(obj, &s_kb, 0);
+        lv_obj_add_style(obj, &s_key, LV_PART_ITEMS);
+        lv_obj_add_style(obj, &s_key_pressed, LV_PART_ITEMS | LV_STATE_PRESSED);
     } else if (lv_obj_check_type(obj, &lv_switch_class)) {
         lv_obj_add_style(obj, &s_track, 0);
         lv_obj_add_style(obj, &s_indicator, LV_PART_INDICATOR | LV_STATE_CHECKED);
