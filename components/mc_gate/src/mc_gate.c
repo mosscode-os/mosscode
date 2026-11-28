@@ -57,9 +57,15 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_MESH_CONTACT] = {"mesh_contact", MC_CAP_LORA_RX},
     [MC_OP_MESH_MESSAGE] = {"mesh_message", MC_CAP_LORA_RX},
     [MC_OP_MESH_SEND] = {"mesh_send", MC_CAP_LORA_TX},
-    [MC_OP_MESH_SEND_PUBLIC] = {"mesh_send_public", MC_CAP_LORA_TX},
+    [MC_OP_MESH_SEND_CHANNEL] = {"mesh_send_channel", MC_CAP_LORA_TX},
     [MC_OP_MESH_ADVERT] = {"mesh_advert", MC_CAP_LORA_TX},
     [MC_OP_MESH_SET_NAME] = {"mesh_set_name", MC_CAP_LORA_TX},
+    [MC_OP_MESH_CONTACT_REMOVE] = {"mesh_contact_remove", MC_CAP_LORA_TX},
+    [MC_OP_MESH_CHANNEL] = {"mesh_channel", MC_CAP_LORA_RX},
+    [MC_OP_MESH_CHANNEL_ADD] = {"mesh_channel_add", MC_CAP_LORA_TX},
+    [MC_OP_MESH_CHANNEL_REMOVE] = {"mesh_channel_remove", MC_CAP_LORA_TX},
+    [MC_OP_RADIO_GET] = {"radio_get", 0},
+    [MC_OP_RADIO_SET] = {"radio_set", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -335,13 +341,68 @@ mc_err_t mc_gate_mesh_send(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN
     return s_ops.mesh_send ? s_ops.mesh_send(key, text) : MC_ERR_NOT_SUPPORTED;
 }
 
-mc_err_t mc_gate_mesh_send_public(mc_app_t *app, const char *text)
+mc_err_t mc_gate_mesh_send_channel(mc_app_t *app, uint32_t slot, const char *text)
 {
-    ENTER(app, MC_OP_MESH_SEND_PUBLIC);
-    if (!mesh_text_ok(text)) {
+    ENTER(app, MC_OP_MESH_SEND_CHANNEL);
+    if (slot >= MC_GATE_MESH_CHANNELS || !mesh_text_ok(text)) {
         return MC_ERR_INVALID_ARG;
     }
-    return s_ops.mesh_send_public ? s_ops.mesh_send_public(text) : MC_ERR_NOT_SUPPORTED;
+    return s_ops.mesh_send_channel ? s_ops.mesh_send_channel(slot, text) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_contact_remove(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN])
+{
+    ENTER(app, MC_OP_MESH_CONTACT_REMOVE);
+    if (!key) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_contact_remove ? s_ops.mesh_contact_remove(key) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_channel(mc_app_t *app, uint32_t slot, mc_gate_mesh_channel_t *out)
+{
+    ENTER(app, MC_OP_MESH_CHANNEL);
+    if (!out || slot >= MC_GATE_MESH_CHANNELS) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_channel ? s_ops.mesh_channel(slot, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_channel_add(mc_app_t *app, const char *name, const char *psk, uint32_t *slot)
+{
+    ENTER(app, MC_OP_MESH_CHANNEL_ADD);
+    size_t n = name ? strlen(name) : 0;
+    if (n == 0 || n >= 32 || (psk && strlen(psk) >= 48)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_channel_add ? s_ops.mesh_channel_add(name, psk, slot) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_channel_remove(mc_app_t *app, uint32_t slot)
+{
+    ENTER(app, MC_OP_MESH_CHANNEL_REMOVE);
+    if (slot == 0 || slot >= MC_GATE_MESH_CHANNELS) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_channel_remove ? s_ops.mesh_channel_remove(slot) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_radio_get(mc_app_t *app, mc_gate_radio_t *out)
+{
+    ENTER(app, MC_OP_RADIO_GET);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.radio_get ? s_ops.radio_get(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_radio_set(mc_app_t *app, const mc_gate_radio_t *cfg)
+{
+    ENTER(app, MC_OP_RADIO_SET);
+    if (!cfg) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.radio_set ? s_ops.radio_set(cfg) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_mesh_advert(mc_app_t *app)

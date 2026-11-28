@@ -21,6 +21,7 @@ static const char *OWNER = "os.mesh";
 
 #define LOOP_MS 10
 #define CONTACTS_BLOB (32u * 135u)
+#define CHANNELS_BLOB (MC_MESH_CHANNELS * 65u)
 
 static mc_mem_quota_t s_quota;
 static mc_mutex_t s_mutex;
@@ -62,6 +63,13 @@ static bool port_receiving(void *)
 static uint32_t port_airtime(void *, int len)
 {
     return mc_radio_airtime_ms(len);
+}
+
+static uint8_t port_sf(void *)
+{
+    mc_radio_config_t rc;
+    mc_radio_get_config(&rc);
+    return rc.sf;
 }
 
 /* ---- hooks --------------------------------------------------------------- */
@@ -107,8 +115,23 @@ static void save_contacts(void)
     mc_mutex_unlock(&s_mutex);
     if (n) {
         mc_settings_set(OWNER, "contacts", blob, n);
+    } else {
+        mc_settings_erase(OWNER, "contacts");
     }
     mc_mem_free(&s_quota, blob);
+}
+
+static void save_channels(void)
+{
+    uint8_t blob[CHANNELS_BLOB];
+    mc_mutex_lock(&s_mutex);
+    size_t n = s_node->saveChannels(blob, sizeof(blob));
+    mc_mutex_unlock(&s_mutex);
+    if (n) {
+        mc_settings_set(OWNER, "channels", blob, n);
+    } else {
+        mc_settings_erase(OWNER, "channels");
+    }
 }
 
 static void mesh_task(void *)
@@ -144,9 +167,7 @@ extern "C" mc_err_t mc_mesh_init(const mc_mesh_config_t *cfg)
     if (!mem) {
         return MC_ERR_NO_MEM;
     }
-    mc_radio_config_t rc;
-    mc_radio_get_config(&rc);
-    mosscode::RadioPort port = {nullptr, port_recv, port_send, port_send_done, port_receiving, port_airtime, rc.sf};
+    mosscode::RadioPort port = {nullptr, port_recv, port_send, port_send_done, port_receiving, port_airtime, port_sf};
     mosscode::NodeHooks hooks = {nullptr, hook_contacts, hook_message, hook_now, hook_epoch};
     if (cfg && cfg->owner_app) {
         snprintf(s_owner, sizeof(s_owner), "%s", cfg->owner_app);
@@ -185,6 +206,11 @@ extern "C" mc_err_t mc_mesh_init(const mc_mesh_config_t *cfg)
         s_node->loadContacts(blob, blen);
     }
     mc_mem_free(&s_quota, blob);
+    uint8_t chans[CHANNELS_BLOB];
+    size_t clen = sizeof(chans);
+    if (mc_settings_get(OWNER, "channels", chans, &clen) == MC_OK) {
+        s_node->loadChannels(chans, clen);
+    }
 
     uint8_t key[MC_MESH_KEY_LEN];
     s_node->selfKey(key);
@@ -266,6 +292,63 @@ extern "C" mc_err_t mc_mesh_contact_get(size_t index, mc_mesh_contact_t *out)
     return ok ? MC_OK : MC_ERR_NOT_FOUND;
 }
 
+extern "C" mc_err_t mc_mesh_contact_remove(const uint8_t key[MC_MESH_KEY_LEN])
+{
+    if (!s_node) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    if (!key) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_mutex_lock(&s_mutex);
+    bool ok = s_node->removeContact(key);
+    mc_mutex_unlock(&s_mutex);
+    if (!ok) {
+        return MC_ERR_NOT_FOUND;
+    }
+    save_contacts();
+    return MC_OK;
+}
+
+extern "C" mc_err_t mc_mesh_channel_get(uint8_t slot, mc_mesh_channel_t *out)
+{
+    if (!s_node || !out) {
+        return s_node ? MC_ERR_INVALID_ARG : MC_ERR_NOT_SUPPORTED;
+    }
+    mc_mutex_lock(&s_mutex);
+    bool ok = s_node->channel(slot, out);
+    mc_mutex_unlock(&s_mutex);
+    return ok ? MC_OK : MC_ERR_NOT_FOUND;
+}
+
+extern "C" mc_err_t mc_mesh_channel_add(const char *name, const char *psk, uint8_t *slot)
+{
+    if (!s_node) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_mutex_lock(&s_mutex);
+    mc_err_t err = s_node->channelAdd(name, psk, slot);
+    mc_mutex_unlock(&s_mutex);
+    if (err == MC_OK) {
+        save_channels();
+    }
+    return err;
+}
+
+extern "C" mc_err_t mc_mesh_channel_remove(uint8_t slot)
+{
+    if (!s_node) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_mutex_lock(&s_mutex);
+    mc_err_t err = s_node->channelRemove(slot);
+    mc_mutex_unlock(&s_mutex);
+    if (err == MC_OK) {
+        save_channels();
+    }
+    return err;
+}
+
 static bool text_ok(const char *text)
 {
     size_t n = text ? strlen(text) : 0;
@@ -286,7 +369,7 @@ extern "C" mc_err_t mc_mesh_send(const uint8_t key[MC_MESH_KEY_LEN], const char 
     return err;
 }
 
-extern "C" mc_err_t mc_mesh_send_public(const char *text)
+extern "C" mc_err_t mc_mesh_send_channel(uint8_t slot, const char *text)
 {
     if (!s_node) {
         return MC_ERR_NOT_SUPPORTED;
@@ -295,7 +378,7 @@ extern "C" mc_err_t mc_mesh_send_public(const char *text)
         return MC_ERR_INVALID_ARG;
     }
     mc_mutex_lock(&s_mutex);
-    mc_err_t err = s_node->sendPublic(text);
+    mc_err_t err = s_node->sendChannel(slot, text);
     mc_mutex_unlock(&s_mutex);
     return err;
 }

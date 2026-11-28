@@ -155,6 +155,19 @@ static void tap(int x, int y)
     pump(400);
 }
 
+/* Finger from (x, y0) to (x, y1): scrolls the page. */
+static void swipe(int x, int y0, int y1)
+{
+    mc_display_pointer(x, y0, true);
+    pump(60);
+    for (int i = 1; i <= 10; i++) {
+        mc_display_pointer(x, y0 + (y1 - y0) * i / 10, true);
+        pump(30);
+    }
+    mc_display_pointer(x, y1, false);
+    pump(600);
+}
+
 /* Layout positions of the demo (480 x 800 panel). */
 enum {
     BACK_X = 60, BACK_Y = 24,
@@ -168,7 +181,8 @@ enum {
     STORE_FIRST_ITEM_Y = 190, STORE_INSTALL_Y = 321, STORE_CONFIRM_Y = 211, STORE_DETAIL_BACK_Y = 560,
     STORE_SECOND_ITEM_Y = 250, STORE_READER_INSTALL_Y = 373, STORE_READER_CONFIRM_Y = 237, TILE_ROW4_Y = 602, /* Leser */
     READER_FIRST_BOOK_Y = 140,
-    MSG_ADVERT_Y = 160, MSG_FIRST_CONTACT_Y = 270, MSG_INPUT_Y = 170,
+    MSG_ADVERT_Y = 160, MSG_FIRST_CONTACT_Y = 270, MSG_INPUT_Y = 170, MSG_CHAT_BACK_Y = 266,
+    MSG_CHANNEL_INPUT_Y = 345,
 };
 
 /* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
@@ -281,24 +295,33 @@ static void run_demo(bool headless)
     type("hallo moos\n");
     pump(6000);                /* sent, confirmed, echo back */
     shot(); /* 18 chat */
+    tap(240, MSG_CHAT_BACK_Y); /* "← Zurück" */
+    pump(400);
+    tap(240, MSG_CHANNEL_INPUT_Y);
+    type("moos\n");             /* a new private channel */
+    pump(400);
+    shot(); /* 19 channel with its key */
     tap(BACK_X, BACK_Y);
 
     tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
     tap(420, SET_LIGHT_Y);     /* light on */
     tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 19 settings with frontlight */
+    shot(); /* 20 settings with frontlight */
+    swipe(240, 700, 320);
+    sim_panel_poll(&s_panel);
+    shot(); /* 21 settings: radio */
     tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 20 home with notifications and frontlight */
+    shot(); /* 22 home with notifications and frontlight */
 
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
     pump(400);
-    shot(); /* 21 standby */
+    shot(); /* 23 standby */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
@@ -310,7 +333,7 @@ static void run_demo(bool headless)
         SDL_Delay(10);
     }
     pump(600);
-    shot(); /* 22 timer rings */
+    shot(); /* 24 timer rings */
     tap(240, 400); /* tap: stop */
     pump(400);
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");

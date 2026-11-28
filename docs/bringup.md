@@ -68,7 +68,9 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 - [ ] Advert des anderen Geräts kommt an, Kontakt erscheint mit Hops.
 - [ ] Direktnachricht hin und zurück, Status „zugestellt“; öffentlicher Kanal in beide Richtungen.
 - [ ] Reichweite: kommt kaum etwas an, Antennenschalter (IOE PYG2) auf low stellen und DIO2 als RF-Schalter prüfen.
-- [ ] Neustart: Name, Schlüssel und Kontakte bleiben.
+- [ ] Einstellungen → Funk: „Empfangen“ zählt hoch, RSSI/SNR plausibel; Wechsel der Voreinstellung und der Sendeleistung wirkt ohne Neustart.
+- [ ] Hashtag-Kanal (z. B. `#test`) mit der MeshCore-App: Nachrichten in beide Richtungen (prüft die Schlüsselableitung).
+- [ ] Neustart: Name, Schlüssel, Kontakte und Kanäle bleiben.
 - [ ] Stromaufnahme im Empfang messen (Entscheidung, ob MeshCore im Ruhezustand weiterläuft).
 
 ## Aus der Doku erschlossen, unbedingt prüfen

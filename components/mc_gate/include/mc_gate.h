@@ -14,8 +14,9 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 6 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
-                               0.5: alarms and timer; 0.6: mesh (MeshCore) */
+#define MC_GATE_ABI_MINOR 7 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+                               0.5: alarms and timer; 0.6: mesh (MeshCore);
+                               0.7: mesh channels, forgetting contacts, radio settings */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -128,11 +129,16 @@ mc_err_t mc_gate_timer_stop(mc_app_t *app);
 mc_err_t mc_gate_timer_left(mc_app_t *app, uint32_t *seconds);
 
 /* ---- Mesh (MeshCore over LoRa) -------------------------------------------
- * Reading needs LORA_RX, sending (also the node's name and adverts) LORA_TX.
- * Contacts are named by the first MC_GATE_MESH_KEY_LEN bytes of their key.
+ * Reading needs LORA_RX; sending, the node's name, adverts, channels and
+ * forgetting contacts need LORA_TX. Contacts are named by the first
+ * MC_GATE_MESH_KEY_LEN bytes of their key. Channels live in slots
+ * 0..MC_GATE_MESH_CHANNELS-1; slot 0 is the public channel.
  */
 #define MC_GATE_MESH_KEY_LEN 6
 #define MC_GATE_MESH_TEXT_MAX 160
+#define MC_GATE_MESH_CHANNELS 4
+#define MC_GATE_MESH_DIRECT 0xFF /* mc_gate_mesh_message_t.channel of a direct message */
+#define MC_GATE_MESH_GONE 0xFE   /* ... of a message on a removed channel */
 
 typedef struct {
     bool ready;            /* radio and mesh run */
@@ -161,9 +167,9 @@ typedef enum {
 typedef struct {
     uint32_t seq;
     uint32_t time;         /* seconds since 1970 */
-    bool channel;          /* public channel */
+    uint8_t channel;       /* channel slot, or MC_GATE_MESH_DIRECT */
     uint8_t key[MC_GATE_MESH_KEY_LEN];
-    char peer[32];         /* contact, or the sender on the channel */
+    char peer[32];         /* contact, or the sender on a channel */
     uint8_t state;         /* mc_gate_mesh_state_t */
     char text[MC_GATE_MESH_TEXT_MAX + 1];
 } mc_gate_mesh_message_t;
@@ -173,9 +179,45 @@ mc_err_t mc_gate_mesh_contact(mc_app_t *app, uint32_t index, mc_gate_mesh_contac
 /* Message @p index, 0 = newest. */
 mc_err_t mc_gate_mesh_message(mc_app_t *app, uint32_t index, mc_gate_mesh_message_t *out);
 mc_err_t mc_gate_mesh_send(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *text);
-mc_err_t mc_gate_mesh_send_public(mc_app_t *app, const char *text);
+mc_err_t mc_gate_mesh_send_channel(mc_app_t *app, uint32_t slot, const char *text);
 mc_err_t mc_gate_mesh_advert(mc_app_t *app);
 mc_err_t mc_gate_mesh_set_name(mc_app_t *app, const char *name);
+/* Forgets a contact; it comes back with its next advert. */
+mc_err_t mc_gate_mesh_contact_remove(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+
+typedef struct {
+    char name[32];
+    char psk[48];          /* key to share with others, base64 */
+} mc_gate_mesh_channel_t;
+
+/* MC_ERR_NOT_FOUND for a free slot. */
+mc_err_t mc_gate_mesh_channel(mc_app_t *app, uint32_t slot, mc_gate_mesh_channel_t *out);
+/* @p psk: base64 key (16 or 32 bytes). Without one, "#name" makes the
+ * hashtag channel every MeshCore app finds under that name, any other name
+ * a new private channel with a random key. A channel with the same key
+ * returns its slot. MC_ERR_FULL if all slots are used. */
+mc_err_t mc_gate_mesh_channel_add(mc_app_t *app, const char *name, const char *psk, uint32_t *slot);
+/* Not the public channel (slot 0). */
+mc_err_t mc_gate_mesh_channel_remove(mc_app_t *app, uint32_t slot);
+
+/* ---- Radio settings -------------------------------------------------------
+ * Reading needs no capability, changing (for all apps) needs SYSTEM. Nodes
+ * hear each other only with the same frequency, bandwidth and spreading
+ * factor; the coding rate only affects sending. */
+typedef struct {
+    uint32_t freq_khz;     /* e.g. 869618 */
+    uint16_t bw_x10;       /* bandwidth in 0.1 kHz, e.g. 625 */
+    uint8_t sf;            /* 7..12 */
+    uint8_t cr;            /* 5..8 for 4/5..4/8 */
+    int8_t tx_dbm;         /* -9..22 */
+    bool ready;            /* the radio runs (get only) */
+    uint32_t rx, tx;       /* packets since boot (get only) */
+    int16_t last_rssi;     /* dBm of the last packet (get only) */
+    int8_t last_snr;       /* dB (get only) */
+} mc_gate_radio_t;
+
+mc_err_t mc_gate_radio_get(mc_app_t *app, mc_gate_radio_t *out);
+mc_err_t mc_gate_radio_set(mc_app_t *app, const mc_gate_radio_t *cfg);
 
 /* Power: battery and standby. Reading needs no capability. */
 typedef struct {

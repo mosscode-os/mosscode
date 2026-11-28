@@ -169,6 +169,72 @@ static mc_err_t mesh_message(uint32_t index, mc_gate_mesh_message_t *out)
     return err;
 }
 
+static mc_err_t mesh_send_channel(uint32_t slot, const char *text)
+{
+    return mc_mesh_send_channel((uint8_t)slot, text);
+}
+
+static mc_err_t mesh_channel(uint32_t slot, mc_gate_mesh_channel_t *out)
+{
+    mc_mesh_channel_t c;
+    mc_err_t err = mc_mesh_channel_get((uint8_t)slot, &c);
+    if (err == MC_OK) {
+        memset(out, 0, sizeof(*out));
+        memcpy(out->name, c.name, sizeof(out->name));
+        memcpy(out->psk, c.psk, sizeof(out->psk));
+    }
+    return err;
+}
+
+static mc_err_t mesh_channel_add(const char *name, const char *psk, uint32_t *slot)
+{
+    uint8_t s = 0;
+    mc_err_t err = mc_mesh_channel_add(name, psk, &s);
+    if (err == MC_OK && slot) {
+        *slot = s;
+    }
+    return err;
+}
+
+static mc_err_t mesh_channel_remove(uint32_t slot)
+{
+    return mc_mesh_channel_remove((uint8_t)slot);
+}
+
+static mc_err_t radio_get(mc_gate_radio_t *out)
+{
+    mc_radio_config_t c;
+    mc_radio_stats_t st;
+    mc_radio_get_config(&c);
+    mc_radio_get_stats(&st);
+    *out = (mc_gate_radio_t){
+        .freq_khz = c.freq_khz,
+        .bw_x10 = c.bw_x10,
+        .sf = c.sf,
+        .cr = c.cr,
+        .tx_dbm = c.tx_dbm,
+        .ready = mc_radio_ready(),
+        .rx = st.rx,
+        .tx = st.tx,
+        .last_rssi = (int16_t)st.last_rssi,
+        .last_snr = (int8_t)st.last_snr,
+    };
+    return MC_OK;
+}
+
+static mc_err_t radio_set(const mc_gate_radio_t *in)
+{
+    mc_radio_config_t c = {
+        .freq_khz = in->freq_khz,
+        .bw_x10 = in->bw_x10,
+        .sf = in->sf,
+        .cr = in->cr,
+        .tx_dbm = in->tx_dbm,
+        .preamble = in->sf <= 8 ? 32 : 16, /* as MeshCore */
+    };
+    return mc_radio_set_config(&c);
+}
+
 static mc_err_t power_info(mc_power_info_t *out)
 {
     mc_power_battery_t b;
@@ -295,9 +361,15 @@ void mc_boot(const mc_board_t *board)
         .mesh_contact = mesh_contact,
         .mesh_message = mesh_message,
         .mesh_send = mc_mesh_send,
-        .mesh_send_public = mc_mesh_send_public,
+        .mesh_send_channel = mesh_send_channel,
         .mesh_advert = mc_mesh_advert,
         .mesh_set_name = mc_mesh_set_name,
+        .mesh_contact_remove = mc_mesh_contact_remove,
+        .mesh_channel = mesh_channel,
+        .mesh_channel_add = mesh_channel_add,
+        .mesh_channel_remove = mesh_channel_remove,
+        .radio_get = radio_get,
+        .radio_set = radio_set,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {

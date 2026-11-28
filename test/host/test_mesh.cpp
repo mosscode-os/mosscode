@@ -62,6 +62,11 @@ uint32_t ep_airtime(void *, int len)
     return 50 + (uint32_t)len; /* short and fixed, the test does not wait long */
 }
 
+uint8_t ep_sf(void *)
+{
+    return 8;
+}
+
 uint32_t now_ms(void *)
 {
     return g_now;
@@ -89,7 +94,7 @@ void on_message(void *, const mc_mesh_message_t *m)
 
 mosscode::RadioPort port(End *e)
 {
-    return {e, ep_recv, ep_send, ep_done, nullptr, ep_airtime, 8};
+    return {e, ep_recv, ep_send, ep_done, nullptr, ep_airtime, ep_sf};
 }
 
 const mosscode::NodeHooks HOOKS = {nullptr, on_contacts, on_message, now_ms, epoch};
@@ -148,19 +153,72 @@ extern "C" void test_mesh(void)
     CHECK_EQ(m.state, MC_MESH_MSG_IN);
     CHECK_STR(m.peer, "Bert");
     CHECK_STR(m.text, "Hallo Anna, Grüße vom Bach");
-    CHECK(!m.channel);
+    CHECK_EQ(m.channel, MC_MESH_DIRECT);
     CHECK(b->message(0, &m));
     CHECK_EQ(m.state, MC_MESH_MSG_DELIVERED);
     uint8_t unknown[MC_MESH_KEY_LEN] = {1, 2, 3, 4, 5, 6};
     CHECK_EQ(b->send(unknown, "x"), MC_ERR_NOT_FOUND);
 
     /* public channel */
-    CHECK_EQ(a->sendPublic("Hallo alle"), MC_OK);
+    CHECK_EQ(a->sendChannel(0, "Hallo alle"), MC_OK);
     run(*a, *b, 5000);
     CHECK(b->message(0, &m));
-    CHECK(m.channel);
+    CHECK_EQ(m.channel, 0);
     CHECK_STR(m.peer, "Anna");
     CHECK_STR(m.text, "Hallo alle");
+
+    /* hashtag channel: both find it by its name */
+    uint8_t sa = 0, sb = 0;
+    CHECK_EQ(a->channelAdd("#moos", nullptr, &sa), MC_OK);
+    CHECK_EQ(b->channelAdd("#moos", nullptr, &sb), MC_OK);
+    CHECK_EQ(sa, 1);
+    mc_mesh_channel_t cha, chb;
+    CHECK(a->channel(sa, &cha) && b->channel(sb, &chb));
+    CHECK_STR(cha.psk, chb.psk);
+    CHECK_STR(cha.name, "#moos");
+    uint8_t again = 0;
+    CHECK_EQ(a->channelAdd("#moos", nullptr, &again), MC_OK); /* same key: same slot */
+    CHECK_EQ(again, sa);
+    CHECK_EQ(b->sendChannel(sb, "Moos wächst"), MC_OK);
+    run(*a, *b, 5000);
+    CHECK(a->message(0, &m));
+    CHECK_EQ(m.channel, sa);
+    CHECK_STR(m.peer, "Bert");
+    CHECK_STR(m.text, "Moos wächst");
+
+    /* private channel: the key is shared by hand */
+    uint8_t pa = 0, pb = 0;
+    CHECK_EQ(a->channelAdd("Familie", nullptr, &pa), MC_OK);
+    mc_mesh_channel_t fam;
+    CHECK(a->channel(pa, &fam));
+    CHECK_EQ(strlen(fam.psk), 24u); /* 16 bytes */
+    CHECK_EQ(b->channelAdd("Fam", fam.psk, &pb), MC_OK);
+    CHECK_EQ(a->sendChannel(pa, "Abendessen"), MC_OK);
+    run(*a, *b, 5000);
+    CHECK(b->message(0, &m));
+    CHECK_EQ(m.channel, pb);
+    CHECK_STR(m.text, "Abendessen");
+    CHECK_EQ(b->channelAdd("x", "kein base64!", nullptr), MC_ERR_INVALID_ARG);
+    CHECK_EQ(b->channelAdd("x", "AAAA", nullptr), MC_ERR_INVALID_ARG); /* 3 bytes */
+    uint8_t last = 0;
+    CHECK_EQ(b->channelAdd("#drei", nullptr, &last), MC_OK);
+    CHECK_EQ(b->channelAdd("#vier", nullptr, nullptr), MC_ERR_FULL);
+
+    /* channels survive a restart (stored form) */
+    uint8_t chblob[4 * 65];
+    size_t chlen = b->saveChannels(chblob, sizeof(chblob));
+    CHECK_EQ(chlen, 3u * 65u);
+
+    /* removing a channel hides its messages and frees the slot */
+    CHECK_EQ(b->channelRemove(0), MC_ERR_INVALID_ARG);
+    CHECK_EQ(b->channelRemove(pb), MC_OK);
+    CHECK_EQ(b->channelRemove(pb), MC_ERR_NOT_FOUND);
+    CHECK(b->message(0, &m));
+    CHECK_EQ(m.channel, MC_MESH_GONE);
+    CHECK(!b->channel(pb, &fam));
+    b->loadChannels(chblob, chlen);
+    CHECK(b->channel(pb, &fam));
+    CHECK_STR(fam.name, "Fam");
 
     /* lost link: no confirmation, the message fails */
     g_link = false;
@@ -170,6 +228,16 @@ extern "C" void test_mesh(void)
     CHECK_STR(m.text, "Hörst du mich?");
     CHECK_EQ(m.state, MC_MESH_MSG_FAILED);
     g_link = true;
+
+    /* forgetting a contact */
+    size_t before = b->contactCount();
+    CHECK(b->removeContact(ka));
+    CHECK_EQ(b->contactCount(), before - 1);
+    CHECK(!find_contact(*b, "Anna", &ca));
+    CHECK(!b->removeContact(ka));
+    CHECK(a->advert()); /* it comes back with the next advert */
+    run(*a, *b, 3000);
+    CHECK(find_contact(*b, "Anna", &ca));
 
     /* identity and contacts survive a restart */
     uint8_t id[128], blob[32 * 135];

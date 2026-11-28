@@ -49,9 +49,15 @@ typedef struct {
     mc_err_t (*mesh_contact)(uint32_t index, mc_gate_mesh_contact_t *out);
     mc_err_t (*mesh_message)(uint32_t index, mc_gate_mesh_message_t *out);
     mc_err_t (*mesh_send)(const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *text);
-    mc_err_t (*mesh_send_public)(const char *text);
+    mc_err_t (*mesh_send_channel)(uint32_t slot, const char *text);
     mc_err_t (*mesh_advert)(void);
     mc_err_t (*mesh_set_name)(const char *name);
+    mc_err_t (*mesh_contact_remove)(const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+    mc_err_t (*mesh_channel)(uint32_t slot, mc_gate_mesh_channel_t *out);
+    mc_err_t (*mesh_channel_add)(const char *name, const char *psk, uint32_t *slot);
+    mc_err_t (*mesh_channel_remove)(uint32_t slot);
+    mc_err_t (*radio_get)(mc_gate_radio_t *out);
+    mc_err_t (*radio_set)(const mc_gate_radio_t *cfg);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -110,9 +116,15 @@ typedef enum {
     MC_OP_MESH_CONTACT,
     MC_OP_MESH_MESSAGE,
     MC_OP_MESH_SEND,
-    MC_OP_MESH_SEND_PUBLIC,
+    MC_OP_MESH_SEND_CHANNEL,
     MC_OP_MESH_ADVERT,
     MC_OP_MESH_SET_NAME,
+    MC_OP_MESH_CONTACT_REMOVE,
+    MC_OP_MESH_CHANNEL,
+    MC_OP_MESH_CHANNEL_ADD,
+    MC_OP_MESH_CHANNEL_REMOVE,
+    MC_OP_RADIO_GET,
+    MC_OP_RADIO_SET,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

@@ -1,5 +1,6 @@
-/* Settings: frontlight, display, energy, apps (developer mode), system information. */
+/* Settings: frontlight, display, energy, radio, apps (developer mode), system information. */
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "app_settings.h"
 
@@ -22,10 +23,27 @@ static const struct {
 } IDLE[] = {{60, "1 Minute"}, {120, "2 Minuten"}, {300, "5 Minuten"}, {900, "15 Minuten"}, {0, "Nie"}};
 #define IDLE_N (sizeof(IDLE) / sizeof(IDLE[0]))
 
+/* Radio presets that the MeshCore sources name (platformio.ini, docs/radio_presets.md);
+ * everything else through "own values". The coding rate only affects sending. */
+static const struct {
+    const char *text;
+    uint32_t freq_khz;
+    uint16_t bw_x10;
+    uint8_t sf, cr;
+} PRESET[] = {
+    {"EU/UK schmal (MeshCore-Standard)", 869618, 625, 8, 5},
+    {"Portugal 868", 869618, 625, 7, 6},
+};
+#define PRESET_N (sizeof(PRESET) / sizeof(PRESET[0]))
+
+static const int8_t POWER[] = {22, 17, 14, 10};
+#define POWER_N (sizeof(POWER) / sizeof(POWER[0]))
+
 typedef struct {
     mc_app_t *app;
     mc_ui_id_t light_on, level_text, level, refresh, devmode, version, uptime, apps, notes;
     mc_ui_id_t idle_text, idle_items[IDLE_N], sleep, battery;
+    mc_ui_id_t radio_text, radio_stats, preset_items[PRESET_N], radio_input, radio_hint, power_items[POWER_N];
     bool on;
     int brightness;
 } page_t;
@@ -65,6 +83,86 @@ static void show_power(page_t *p)
     mc_gate_ui_set_text(p->app, p->battery, t);
 }
 
+/* "869,618 MHz", without trailing zeros. */
+static void format_mhz(char *buf, size_t size, uint32_t khz)
+{
+    unsigned frac = (unsigned)(khz % 1000);
+    if (frac == 0) {
+        snprintf(buf, size, "%u MHz", (unsigned)(khz / 1000));
+    } else {
+        char f[4];
+        snprintf(f, sizeof(f), "%03u", frac);
+        for (int i = 2; i > 0 && f[i] == '0'; i--) {
+            f[i] = '\0';
+        }
+        snprintf(buf, size, "%u,%s MHz", (unsigned)(khz / 1000), f);
+    }
+}
+
+static void show_radio(page_t *p)
+{
+    mc_gate_radio_t r;
+    if (mc_gate_radio_get(p->app, &r) != MC_OK) {
+        mc_gate_ui_set_text(p->app, p->radio_text, "Kein Funk");
+        return;
+    }
+    char mhz[24], t[96];
+    format_mhz(mhz, sizeof(mhz), r.freq_khz);
+    const char *preset = "eigene Werte";
+    for (size_t i = 0; i < PRESET_N; i++) {
+        if (PRESET[i].freq_khz == r.freq_khz && PRESET[i].bw_x10 == r.bw_x10 && PRESET[i].sf == r.sf) {
+            preset = PRESET[i].text;
+        }
+    }
+    snprintf(t, sizeof(t), "%s · %u,%u kHz · SF%u · %d dBm\nVoreinstellung: %s", mhz, r.bw_x10 / 10, r.bw_x10 % 10,
+             r.sf, r.tx_dbm, preset);
+    mc_gate_ui_set_text(p->app, p->radio_text, t);
+    if (!r.ready) {
+        snprintf(t, sizeof(t), "Das LoRa-Modul antwortet nicht.");
+    } else if (r.rx) {
+        snprintf(t, sizeof(t), "Empfangen: %u, gesendet: %u · zuletzt %d dBm, SNR %d dB", (unsigned)r.rx,
+                 (unsigned)r.tx, r.last_rssi, r.last_snr);
+    } else {
+        snprintf(t, sizeof(t), "Empfangen: 0, gesendet: %u", (unsigned)r.tx);
+    }
+    mc_gate_ui_set_text(p->app, p->radio_stats, t);
+}
+
+static void set_radio(page_t *p, const mc_gate_radio_t *r)
+{
+    mc_err_t err = mc_gate_radio_set(p->app, r);
+    mc_gate_ui_set_text(p->app, p->radio_hint, err == MC_OK ? "Übernommen." : "Diese Werte gehen nicht.");
+    show_radio(p);
+}
+
+/* "MHz kHz SF", e.g. "869,525 250 11" (comma or point). */
+static void radio_own_values(page_t *p)
+{
+    char t[MC_UI_INPUT_BUF];
+    if (mc_gate_ui_get_text(p->app, p->radio_input, t, sizeof(t)) != MC_OK || !t[0]) {
+        return;
+    }
+    for (char *c = t; *c; c++) {
+        if (*c == ',') {
+            *c = '.';
+        }
+    }
+    char *end;
+    double mhz = strtod(t, &end);
+    double khz = strtod(end, &end);
+    long sf = strtol(end, &end, 10);
+    mc_gate_radio_t r;
+    mc_gate_radio_get(p->app, &r);
+    if (mhz < 150 || mhz > 960 || khz < 7.8 || khz > 500 || sf < 7 || sf > 12) {
+        mc_gate_ui_set_text(p->app, p->radio_hint, "Bitte so eingeben: MHz kHz SF, z. B. 869,618 62,5 8");
+        return;
+    }
+    r.freq_khz = (uint32_t)(mhz * 1000.0 + 0.5);
+    r.bw_x10 = (uint16_t)(khz * 10.0 + 0.5);
+    r.sf = (uint8_t)sf;
+    set_radio(p, &r);
+}
+
 static void show_info(page_t *p)
 {
     mc_sysinfo_t si;
@@ -82,6 +180,7 @@ static void show_info(page_t *p)
     snprintf(t, sizeof(t), "Mitteilungen: %u", (unsigned)si.notifications);
     mc_gate_ui_set_text(p->app, p->notes, t);
     show_power(p);
+    show_radio(p);
 }
 
 static mc_err_t build(page_t *p)
@@ -110,6 +209,27 @@ static mc_err_t build(page_t *p)
         }
     }
     ADD(MC_UI_BUTTON, "Jetzt in den Ruhezustand", &p->sleep);
+    ADD(MC_UI_HEADING, "Funk (LoRa)", NULL);
+    ADD(MC_UI_TEXT, "", &p->radio_text);
+    ADD(MC_UI_TEXT, "", &p->radio_stats);
+    ADD(MC_UI_TEXT, "Alle Geräte im Netz brauchen dieselbe Frequenz, Bandbreite und SF.", NULL);
+    ADD(MC_UI_LIST, NULL, &list);
+    for (size_t i = 0; i < PRESET_N; i++) {
+        if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, PRESET[i].text, &p->preset_items[i])) != MC_OK) {
+            return err;
+        }
+    }
+    ADD(MC_UI_INPUT, "Eigene Werte: MHz kHz SF …", &p->radio_input);
+    ADD(MC_UI_TEXT, "", &p->radio_hint);
+    ADD(MC_UI_TEXT, "Sendeleistung:", NULL);
+    ADD(MC_UI_LIST, NULL, &list);
+    for (size_t i = 0; i < POWER_N; i++) {
+        char t[24];
+        snprintf(t, sizeof(t), "%d dBm", POWER[i]);
+        if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, t, &p->power_items[i])) != MC_OK) {
+            return err;
+        }
+    }
     ADD(MC_UI_HEADING, "Apps", NULL);
     ADD(MC_UI_SWITCH, "Entwicklermodus", &p->devmode);
     ADD(MC_UI_TEXT, "Lädt auch Apps ohne Signatur von der SD-Karte. Nur für eigene Apps einschalten.", NULL);
@@ -157,6 +277,10 @@ mc_err_t app_settings_main(mc_app_t *app)
             show_info(&p);
             break;
         case MC_UI_EV_CHANGE:
+            if (ev.id == p.radio_input) {
+                radio_own_values(&p);
+                break;
+            }
             if (ev.id == p.devmode) {
                 mc_gate_devmode_set(app, ev.value != 0);
                 show_info(&p);
@@ -181,6 +305,23 @@ mc_err_t app_settings_main(mc_app_t *app)
                     mc_gate_power_set_idle(app, IDLE[i].s);
                     show_power(&p);
                 }
+            }
+            for (size_t i = 0; i < PRESET_N + POWER_N; i++) {
+                mc_gate_radio_t r;
+                bool preset = i < PRESET_N;
+                if (ev.id != (preset ? p.preset_items[i] : p.power_items[i - PRESET_N]) ||
+                    mc_gate_radio_get(app, &r) != MC_OK) {
+                    continue;
+                }
+                if (preset) {
+                    r.freq_khz = PRESET[i].freq_khz;
+                    r.bw_x10 = PRESET[i].bw_x10;
+                    r.sf = PRESET[i].sf;
+                    r.cr = PRESET[i].cr;
+                } else {
+                    r.tx_dbm = POWER[i - PRESET_N];
+                }
+                set_radio(&p, &r);
             }
             break;
         default:

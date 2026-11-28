@@ -22,7 +22,7 @@ struct RadioPort {
     bool (*send_done)(void *ctx);
     bool (*receiving)(void *ctx);
     uint32_t (*airtime_ms)(void *ctx, int len);
-    uint8_t sf;
+    uint8_t (*sf)(void *ctx); /* current spreading factor (settings may change) */
 };
 
 /* What a node tells its owner. */
@@ -111,12 +111,23 @@ public:
 
     size_t contactCount();
     bool contact(size_t index, mc_mesh_contact_t *out);
+    bool removeContact(const uint8_t key[MC_MESH_KEY_LEN]);
     /* Stored form of the contacts (fixed records). */
     size_t saveContacts(uint8_t *out, size_t size);
     void loadContacts(const uint8_t *data, size_t len);
 
     mc_err_t send(const uint8_t key[MC_MESH_KEY_LEN], const char *text);
-    mc_err_t sendPublic(const char *text);
+    mc_err_t sendChannel(uint8_t slot, const char *text);
+
+    /* Channels in slots 0..MC_MESH_CHANNELS-1; slot 0 is the public channel.
+     * @p psk_b64: the key as base64 (16 or 32 bytes); NULL or "" makes one,
+     * from the name for "#name" channels (as the MeshCore apps), else random. */
+    mc_err_t channelAdd(const char *name, const char *psk_b64, uint8_t *slot);
+    bool channel(uint8_t slot, mc_mesh_channel_t *out);
+    mc_err_t channelRemove(uint8_t slot);
+    /* Stored form of the own channels (slots 1..). */
+    size_t saveChannels(uint8_t *out, size_t size);
+    void loadChannels(const uint8_t *data, size_t len);
 
     size_t messageCount() const { return _log_count; }
     bool message(size_t index, mc_mesh_message_t *out) const;
@@ -157,9 +168,9 @@ private:
     mc_mesh_message_t *logNew();
     void logChanged(const mc_mesh_message_t *m);
     mc_mesh_message_t *findSeq(uint32_t seq);
+    bool channelUsed(uint8_t slot);
 
     char _name[MC_MESH_NAME_MAX];
-    ChannelDetails *_public = nullptr;
 
     mc_mesh_message_t _log[MC_MESH_LOG_MAX];
     size_t _log_head = 0, _log_count = 0; /* _log_head: next slot */

@@ -27,9 +27,9 @@ static void on_message(void *ctx, const mc_mesh_message_t *m)
     if (m->state != MC_MESH_MSG_IN) {
         return;
     }
-    printf("%s %s: %s\n", m->channel ? "[Kanal]" : "[direkt]", m->peer, m->text);
+    printf("%s %s: %s\n", m->channel != MC_MESH_DIRECT ? "[Kanal]" : "[direkt]", m->peer, m->text);
     fflush(stdout);
-    if (!m->channel) {
+    if (m->channel == MC_MESH_DIRECT) {
         mc_lock(&s_lock);
         s_pending = *m;
         s_have = true;
