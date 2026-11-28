@@ -34,6 +34,9 @@ size_t mc_tasks_count(const char *owner);
 /** Copies the owner of the calling task into @p out. False if it is not booked. */
 bool mc_tasks_current_owner(char *out, size_t len);
 
+/** Lets the calling task sleep. */
+void mc_tasks_sleep_ms(uint32_t ms);
+
 /** Waits until no booked task is left. False on timeout. */
 bool mc_tasks_wait_idle(uint32_t timeout_ms);
 

@@ -1,6 +1,7 @@
 # Boot: composition root. Starts the services, fills and seals the gate,
 # starts the built-in apps.
-idf_component_register(SRCS "main.c" "boot.c"
+idf_component_register(SRCS "main.c" "boot.c" "board_papermono.c"
                        INCLUDE_DIRS "."
                        REQUIRES mc_base mc_mem mc_tasks mc_settings mc_display mc_notify mc_clock mc_frontlight mc_gate mc_shell mc_wasm app_hello app_settings app_clock app_notes app_counter
-                       PRIV_REQUIRES esp_app_format)
+                                mc_board mc_drv_ioe mc_drv_pm1 mc_drv_ssd1677 mc_drv_ft6336 mc_drv_rx8130
+                       PRIV_REQUIRES esp_app_format esp_driver_spi)

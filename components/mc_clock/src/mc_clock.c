@@ -26,6 +26,11 @@ static int64_t monotonic_ms(void)
 
 void mc_clock_init(void)
 {
+    static bool done;
+    if (done) {
+        return; /* the board may need the time zone before the boot */
+    }
+    done = true;
     s_boot_ms = monotonic_ms();
 #ifdef ESP_PLATFORM
     setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);

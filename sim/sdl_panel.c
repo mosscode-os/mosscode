@@ -152,13 +152,17 @@ mc_err_t sim_panel_refresh(void *ctx, mc_refresh_t mode, mc_rect_t a, const uint
         }
     }
 
-    /* A fast refresh drives pixels only to black or white. */
+    /* A fast refresh drives pixels only to black or white; gray shows as a
+     * 2x2 dot pattern (light = 1 of 4 dots black, dark = 3 of 4), like the
+     * PaperMono driver does for its black-and-white partial refresh. */
     for (int y = a.y; y < a.y + a.h; y++) {
         for (int x = a.x; x < a.x + a.w; x++) {
             size_t i = (size_t)y * MC_DISPLAY_W + x;
             unsigned g = (fb[i >> 2] >> ((3u - (i & 3u)) * 2u)) & 3u;
             if (mode == MC_REFRESH_FAST) {
-                g = g >= 2 ? MC_GRAY_WHITE : MC_GRAY_BLACK;
+                bool corner = (x & 1) == 0 && (y & 1) == 0;
+                bool white = g == MC_GRAY_WHITE || (g == MC_GRAY_LIGHT && !corner) || (g == MC_GRAY_DARK && corner);
+                g = white ? MC_GRAY_WHITE : MC_GRAY_BLACK;
             }
             p->pixels[i] = GRAY_ARGB[g];
         }

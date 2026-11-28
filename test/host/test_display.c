@@ -31,7 +31,7 @@ void test_display(void)
     CHECK_EQ(mc_display_flush(false, NULL), MC_ERR_INVALID_STATE);
     CHECK_EQ(mc_display_init(NULL), MC_ERR_INVALID_ARG);
 
-    mc_display_panel_t panel = {.refresh = rec_refresh};
+    mc_display_panel_t panel = {.refresh = rec_refresh, .partial_gray = true};
     CHECK_EQ(mc_display_init(&panel), MC_OK);
     CHECK_EQ(mc_display_init(&panel), MC_ERR_INVALID_STATE);
     CHECK_EQ(mc_display_get_pixel(0, 0), MC_GRAY_WHITE);

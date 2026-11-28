@@ -272,7 +272,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    const mc_display_panel_t panel = {.ctx = &s_panel, .refresh = sim_panel_refresh};
+    /* Like the PaperMono: partial refreshes are black and white only. */
+    const mc_display_panel_t panel = {.ctx = &s_panel, .refresh = sim_panel_refresh, .partial_gray = false};
     const mc_frontlight_backend_t light = {.ctx = &s_panel, .apply = sim_panel_frontlight};
     const mc_board_t board = {.panel = &panel, .frontlight = &light};
     mc_boot(&board);

@@ -142,7 +142,7 @@ static mc_refresh_t plan(bool force_full)
     if (area * 100 >= (long)MC_DISPLAY_W * MC_DISPLAY_H * MC_DISPLAY_FULL_AREA_PCT) {
         return MC_REFRESH_FULL;
     }
-    return dirty_has_gray() ? MC_REFRESH_GRAY : MC_REFRESH_FAST;
+    return s_panel.partial_gray && dirty_has_gray() ? MC_REFRESH_GRAY : MC_REFRESH_FAST;
 }
 
 mc_err_t mc_display_flush(bool force_full, mc_refresh_t *done)

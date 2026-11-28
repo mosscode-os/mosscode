@@ -1,0 +1,168 @@
+/*
+ * PaperMono board glue: wires the L2 drivers to the OS services. Not yet
+ * checked on hardware (wave 1).
+ */
+#include "board_papermono.h"
+#include "driver/spi_master.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "mc_board.h"
+#include "mc_clock.h"
+#include "mc_display.h"
+#include "mc_ft6336.h"
+#include "mc_ioe.h"
+#include "mc_log.h"
+#include "mc_mem.h"
+#include "mc_pm1.h"
+#include "mc_rx8130.h"
+#include "mc_ssd1677.h"
+#include "mc_tasks.h"
+
+static const char *TAG = "board";
+
+#define FRONTLIGHT_PWM_HZ 20000 /* above hearing, no visible flicker */
+#define TOUCH_POLL_MS 25
+
+static mc_ioe_t s_ioe;
+static mc_pm1_t s_pm1;
+static mc_rx8130_t s_rtc;
+static mc_ft6336_t s_touch;
+static mc_ssd1677_t s_epd;
+static mc_mem_quota_t s_quota;
+static bool s_has_ioe, s_has_pm1, s_has_touch;
+
+static mc_display_panel_t s_panel;
+static mc_frontlight_backend_t s_light;
+static mc_board_t s_board;
+
+/* ---- E-paper ------------------------------------------------------------- */
+
+static void epd_power(void *ctx, bool on)
+{
+    (void)ctx;
+    mc_ioe_output(&s_ioe, MC_IOE_EPD_PWR, on);
+}
+
+static void epd_reset(void *ctx, bool level)
+{
+    (void)ctx;
+    mc_ioe_output(&s_ioe, MC_IOE_EPD_RST, level);
+}
+
+static mc_err_t epd_refresh(void *ctx, mc_refresh_t mode, mc_rect_t area, const uint8_t *fb)
+{
+    (void)ctx;
+    (void)area; /* the controller compares whole frames for partial refreshes */
+    return mode == MC_REFRESH_FULL ? mc_ssd1677_full(&s_epd, fb) : mc_ssd1677_partial(&s_epd, fb);
+}
+
+static bool epd_init(void)
+{
+    mc_mem_quota_init(&s_quota, "os.board", MC_SSD1677_DMA_BYTES, MC_SSD1677_WORK_BYTES);
+    uint8_t *work = mc_mem_alloc(&s_quota, MC_MEM_PSRAM, MC_SSD1677_WORK_BYTES);
+    uint8_t *dma = mc_mem_alloc(&s_quota, MC_MEM_INTERNAL, MC_SSD1677_DMA_BYTES);
+    if (!work || !dma) {
+        MC_LOGE(TAG, "no memory for the E-paper buffers");
+        return false;
+    }
+    mc_ssd1677_config_t cfg = {
+        .spi_host = SPI2_HOST,
+        .pin_mosi = MC_BOARD_EPD_MOSI,
+        .pin_sck = MC_BOARD_EPD_SCK,
+        .pin_cs = MC_BOARD_EPD_CS,
+        .pin_dc = MC_BOARD_EPD_DC,
+        .pin_busy = MC_BOARD_EPD_BUSY,
+        .set_power = epd_power,
+        .set_reset = epd_reset,
+        .work = work,
+        .dma = dma,
+        .gray_flip_y = true,
+    };
+    return mc_ssd1677_init(&s_epd, &cfg) == MC_OK;
+}
+
+/* ---- frontlight ----------------------------------------------------------- */
+
+static void frontlight_apply(void *ctx, int level)
+{
+    (void)ctx;
+    uint16_t duty = (uint16_t)(level <= 0 ? 0 : level >= 100 ? 4095 : level * 4095 / 100);
+    if (mc_pm1_pwm(&s_pm1, 0, FRONTLIGHT_PWM_HZ, duty) != MC_OK) {
+        MC_LOGW(TAG, "frontlight: PM1 does not answer");
+    }
+}
+
+/* ---- touch ---------------------------------------------------------------- */
+
+static void touch_task(void *arg)
+{
+    (void)arg;
+    bool was = false;
+    for (;;) {
+        int x = 0, y = 0;
+        bool pressed = false;
+        if (mc_ft6336_read(&s_touch, &x, &y, &pressed) == MC_OK && (pressed || was)) {
+            /* Active area per M5Stack: x 5..475, y 5..795; orientation to check on hardware. */
+            mc_display_pointer(x, y, pressed);
+            was = pressed;
+        }
+        mc_tasks_sleep_ms(TOUCH_POLL_MS);
+    }
+}
+
+static bool touch_init(void)
+{
+    mc_ioe_output(&s_ioe, MC_IOE_TP_PWR, true);
+    mc_ioe_output(&s_ioe, MC_IOE_TP_RST, false);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    mc_ioe_output(&s_ioe, MC_IOE_TP_RST, true);
+    vTaskDelay(pdMS_TO_TICKS(100));
+    return mc_ft6336_init(&s_touch, mc_board_i2c_bus(), MC_BOARD_ADDR_TOUCH) == MC_OK;
+}
+
+/* ---- board ---------------------------------------------------------------- */
+
+const mc_board_t *mc_board_papermono_init(void)
+{
+    mc_clock_init();
+    if (mc_board_i2c_init() != MC_OK) {
+        return NULL;
+    }
+    i2c_master_bus_handle_t bus = mc_board_i2c_bus();
+    s_has_ioe = mc_ioe_init(&s_ioe, bus, MC_BOARD_ADDR_IOE) == MC_OK;
+    s_has_pm1 = mc_pm1_init(&s_pm1, bus, MC_BOARD_ADDR_PM1) == MC_OK;
+
+    /* RTC: local time survives power off */
+    if (mc_rx8130_init(&s_rtc, bus, MC_BOARD_ADDR_RTC) == MC_OK) {
+        mc_datetime_t now;
+        if (mc_rx8130_get(&s_rtc, &now) == MC_OK) {
+            mc_clock_set(&now);
+        } else {
+            MC_LOGW(TAG, "RTC lost its time");
+        }
+    }
+
+    if (s_has_ioe) {
+        s_has_touch = touch_init();
+        if (epd_init()) {
+            s_panel = (mc_display_panel_t){.refresh = epd_refresh, .partial_gray = false};
+            s_board.panel = &s_panel;
+        }
+    } else {
+        MC_LOGE(TAG, "IO expander missing: no display, no touch");
+    }
+    if (s_has_pm1) {
+        s_light = (mc_frontlight_backend_t){.apply = frontlight_apply};
+        s_board.frontlight = &s_light;
+    }
+    return &s_board;
+}
+
+void mc_board_papermono_start_touch(void)
+{
+    if (!s_has_touch) {
+        return;
+    }
+    mc_task_params_t p = {.owner = "os", .name = "touch", .fn = touch_task, .stack_bytes = 4096, .priority = 5};
+    mc_tasks_start(&p);
+}

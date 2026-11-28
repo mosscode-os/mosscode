@@ -12,10 +12,11 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 | L5 Shell, WASM | `mc_shell`, `mc_wasm` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
 | L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht |
-| L1/L2 | – | Board und Treiber ab Welle 1 |
+| L2 Treiber | `mc_drv_ssd1677`, `mc_drv_ft6336`, `mc_drv_rx8130`, `mc_drv_ioe`, `mc_drv_pm1` | E-Paper (OTP-Waveforms), Touch, RTC, IO-Expander, Power-IC; nur Gerät, ungetestet |
+| L1 Board | `mc_board` | Pins und Adressen des PaperMono, System-I2C-Bus (Owner) |
 | L0 | `mc_base`, `mc_fonts`, ESP-IDF, LVGL, WAMR | Typen, Log, Locks; Schriften (IBM Plex) mit Umlauten; LVGL 9.6 und WAMR 2.4.6 als Submodule in `third_party/` |
 
-`main/` ist der Boot: startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
+`main/` ist der Boot; `main/board_papermono.c` verbindet auf dem Gerät die Treiber mit den Diensten (Checkliste: [docs/bringup.md](docs/bringup.md)). Der Boot startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
 
 Die Regeln stehen in [layers.conf](layers.conf). [tools/check_layers.py](tools/check_layers.py) prüft Includes, CMake-Abhängigkeiten und per `nm` den Symbolbesitz. Bekannte Verstöße stehen in [layers.baseline](layers.baseline); die Liste darf nur schrumpfen.
 

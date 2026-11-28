@@ -6,8 +6,10 @@
  *   - FULL  on the first flush, when asked for, after MC_DISPLAY_PARTIAL_LIMIT
  *           partial refreshes, or when the changed area covers at least
  *           MC_DISPLAY_FULL_AREA_PCT of the screen
- *   - GRAY  partial refresh if the changed area contains gray pixels
- *   - FAST  partial 1-bit refresh if it is only black and white
+ *   - GRAY  partial refresh if the changed area contains gray pixels and the
+ *           panel can refresh gray partially (panel->partial_gray)
+ *   - FAST  partial 1-bit refresh otherwise; on panels without gray partials
+ *           gray pixels show as black or white until the next full refresh
  *
  * The service also owns LVGL: it initializes it, renders into the framebuffer
  * (8-bit gray reduced to 4 levels) and runs its timers. Code that calls lv_*
@@ -54,6 +56,9 @@ typedef struct {
 typedef struct {
     void *ctx;
     mc_err_t (*refresh)(void *ctx, mc_refresh_t mode, mc_rect_t area, const uint8_t *fb);
+    /** Partial refreshes can show gray levels. False for the PaperMono
+     *  (SSD1677: 4 grays only with a full refresh). */
+    bool partial_gray;
 } mc_display_panel_t;
 
 typedef struct {
@@ -76,6 +81,12 @@ void mc_display_ui_unlock(void);
  * Returns the milliseconds until it wants to run again.
  */
 uint32_t mc_display_ui_step(void);
+
+/**
+ * Starts the UI task that runs mc_display_ui_step() in a loop (device; the
+ * simulator calls the step from its main loop instead).
+ */
+mc_err_t mc_display_ui_start_task(void);
 
 /** Renders all pending LVGL changes right away (takes the UI lock itself). */
 void mc_display_ui_render_now(void);

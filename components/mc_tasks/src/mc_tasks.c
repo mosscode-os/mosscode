@@ -118,3 +118,8 @@ bool mc_tasks_wait_idle(uint32_t timeout_ms)
     }
     return true;
 }
+
+void mc_tasks_sleep_ms(uint32_t ms)
+{
+    mc_tasks_port_sleep_ms(ms);
+}

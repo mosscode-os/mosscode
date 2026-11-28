@@ -1,7 +1,7 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.9.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
+- Version 0.10.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen) host-only vorgezogen.
 - ESP-IDF-Projekt für ESP32-S3 baut (IDF 5.5.3), Partitionen wie im Plan (storage 8000 KiB).
 - Schichtregeln in `layers.conf`, Prüfskript `tools/check_layers.py` mit Tests; Repo ist ohne Verstöße.
 - Gate-Skelett: Capabilities, App-Kontext, Ops-Tabelle, Quoten, Ablehnung mit Logzeile; Voll-Refresh nur mit `EPD_REFRESH`.
@@ -17,6 +17,8 @@
 - Gate: `time_local`, `frontlight_set/get` (FRONTLIGHT), `sysinfo` (SYSTEM); Widgets Regler und große Anzeige.
 - Apps: Uhr (Minuten- oder Sekundentakt), Hallo, Notizen (Eingabe über OS-Tastatur, Abhaken, gespeichert), Einstellungen (Frontlicht, Bildschirm neu aufbauen, Systeminfo).
 - WebAssembly-Apps: `mc_wasm` (L5) mit WAMR 2.4.6 (Submodul, schneller Interpreter, kein AOT/WASI). Importe aus Modul `env` werden auf das Gate abgebildet; Zeiger geprüft (ungültig → `MC_ERR_INVALID_ARG`, kein Absturz), Speicher der Laufzeit über `mc_mem` (Quote `os.wasm`), linearer Speicher gegen die PSRAM-Quote der App geprüft. Sandbox-Tests (Zeiger, Rechte, Trap, Speicher, defektes Modul). Zähler-App aus dem SDK eingebettet.
+- Welle-1-Vorbereitung: `mc_board` (Pins, I2C-Bus) und Treiber für SSD1677 (OTP-Waveforms nach M5-Beispiel, Teil-Refresh s/w mit Punktraster, Voll-Refresh 4 Graustufen), FT6336G, RX8130, M5IOE1, M5PM1; Board-Verdrahtung in `main/board_papermono.c`, UI-Task. Bauen ohne Warnung, **ungetestet** – Checkliste `docs/bringup.md`.
+- Refresh-Planer kennt `partial_gray` des Panels; PaperMono und Simulator: Teilaktualisierung nur s/w, Grau als 2×2-Punktraster bis zum nächsten Voll-Refresh.
 - Eingabefeld (`MC_UI_INPUT`, max. 80 Zeichen, Puffer `MC_UI_INPUT_BUF`) und `ui_get_text`; OS-Tastatur der Shell mit deutscher QWERTZ-Belegung (ä, ö, ü, ß), ohne Cursor-Blinken und ohne Tasten-Popups (weniger Refreshs).
 - Boot bekommt eine Board-Beschreibung (`mc_board_t`: Panel, Frontlicht); der Simulator zeigt das Frontlicht als warmen Schimmer. Die Demo bedient alle Apps per simulierten Taps.
 - Display-Dienst `mc_display` mit Refresh-Planer (fast/gray/full, Voll-Refresh nach 10 Teil-Refreshs oder ab 60 % Fläche).
@@ -60,5 +62,7 @@
 - Shell aktualisiert die Oberfläche nur im UI-Thread: Listener setzen ein Flag, ein LVGL-Timer (250 ms) übernimmt. So gibt es keinen Deadlock auf der UI-Sperre.
 
 ## Bekannte Probleme
+- Gerätetreiber ungetestet: Ausrichtung des E-Papers (flip_x/flip_y/gray_flip_y), Touch-Achsen, aus der flachen PinMap erschlossene IOE-Pins.
+- E-Paper-Refresh blockiert den UI-Thread (Teil ~0,3–0,5 s, Voll ~2 s) – messen, ggf. eigener Refresh-Task.
 - PSRAM-Modus (Octal) und Pins sind noch nicht auf echter Hardware geprüft; `SPIRAM_IGNORE_NOTFOUND` ist an.
 - `mc_tasks` legt Stacks im internen SRAM an; PSRAM-Stacks für App-Tasks folgen.

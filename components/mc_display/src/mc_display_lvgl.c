@@ -7,6 +7,7 @@
 #include "mc_lock.h"
 #include "mc_log.h"
 #include "mc_mutex.h"
+#include "mc_tasks.h"
 
 #ifdef ESP_PLATFORM
 #include "esp_timer.h"
@@ -375,4 +376,28 @@ void mc_display_pointer(int x, int y, bool pressed)
     s_pointer.y = y;
     s_pointer.pressed = pressed;
     mc_unlock(&s_pointer_lock);
+}
+
+static void ui_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        uint32_t wait = mc_display_ui_step();
+        mc_tasks_sleep_ms(wait < 20 ? 20 : wait > 100 ? 100 : wait);
+    }
+}
+
+mc_err_t mc_display_ui_start_task(void)
+{
+    if (!s_lvgl_ready) {
+        return MC_ERR_INVALID_STATE;
+    }
+    mc_task_params_t p = {
+        .owner = "os",
+        .name = "ui",
+        .fn = ui_task,
+        .stack_bytes = 8192,
+        .priority = 4,
+    };
+    return mc_tasks_start(&p);
 }

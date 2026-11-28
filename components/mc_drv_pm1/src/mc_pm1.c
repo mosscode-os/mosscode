@@ -1,0 +1,111 @@
+#include "mc_log.h"
+#include "mc_pm1.h"
+
+#define REG_SW_REV     0x03
+#define REG_I2C_CFG    0x09 /* [3:0] sleep timeout, 0 = never sleep */
+#define REG_GPIO_MODE  0x10 /* 1 = output */
+#define REG_GPIO_OUT   0x11
+#define REG_GPIO_DRV   0x13 /* 1 = open drain */
+#define REG_GPIO_FUNC0 0x16 /* 2 bits per GPIO0..3: 00 GPIO, 11 special */
+#define REG_GPIO_FUNC1 0x17 /* GPIO4 */
+#define REG_VBAT_L     0x22
+#define REG_PWM0_L     0x30
+#define REG_PWM_FREQ_L 0x34
+#define PWM_EN         0x10 /* in PWMx_HC */
+#define TIMEOUT_MS     50
+
+static const char *TAG = "mc_pm1";
+
+static mc_err_t rd(mc_pm1_t *pm, uint8_t reg, uint8_t *v, size_t n)
+{
+    return i2c_master_transmit_receive(pm->dev, &reg, 1, v, n, TIMEOUT_MS) == ESP_OK ? MC_OK : MC_ERR_IO;
+}
+
+static mc_err_t wr(mc_pm1_t *pm, uint8_t reg, uint8_t v)
+{
+    uint8_t b[2] = {reg, v};
+    return i2c_master_transmit(pm->dev, b, 2, TIMEOUT_MS) == ESP_OK ? MC_OK : MC_ERR_IO;
+}
+
+static mc_err_t update(mc_pm1_t *pm, uint8_t reg, uint8_t mask, uint8_t value)
+{
+    uint8_t v;
+    mc_err_t err = rd(pm, reg, &v, 1);
+    return err == MC_OK ? wr(pm, reg, (uint8_t)((v & ~mask) | (value & mask))) : err;
+}
+
+/* Function of a GPIO: 0 = GPIO, 3 = special (PWM on GPIO3/4). */
+static mc_err_t set_func(mc_pm1_t *pm, uint8_t gpio, uint8_t func)
+{
+    if (gpio < 4) {
+        uint8_t shift = (uint8_t)(gpio * 2);
+        return update(pm, REG_GPIO_FUNC0, (uint8_t)(3u << shift), (uint8_t)(func << shift));
+    }
+    return update(pm, REG_GPIO_FUNC1, 0x03, func);
+}
+
+mc_err_t mc_pm1_init(mc_pm1_t *pm, i2c_master_bus_handle_t bus, uint8_t addr)
+{
+    i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = addr,
+        .scl_speed_hz = 100000,
+    };
+    if (i2c_master_bus_add_device(bus, &cfg, &pm->dev) != ESP_OK) {
+        return MC_ERR_IO;
+    }
+    mc_mutex_init(&pm->lock);
+    uint8_t rev = 0;
+    if (rd(pm, REG_SW_REV, &rev, 1) != MC_OK) {
+        MC_LOGE(TAG, "no answer at 0x%02x", addr);
+        return MC_ERR_IO;
+    }
+    MC_LOGI(TAG, "M5PM1 firmware %u", rev);
+    /* The PM1 can sleep after I2C idle time; keep it awake for now (power
+     * management comes later). */
+    return update(pm, REG_I2C_CFG, 0x0F, 0x00);
+}
+
+mc_err_t mc_pm1_output(mc_pm1_t *pm, uint8_t gpio, bool level)
+{
+    if (gpio > 4) {
+        return MC_ERR_INVALID_ARG;
+    }
+    uint8_t bit = (uint8_t)(1u << gpio);
+    mc_mutex_lock(&pm->lock);
+    mc_err_t err = set_func(pm, gpio, 0);
+    if (err == MC_OK) err = update(pm, REG_GPIO_OUT, bit, level ? bit : 0);
+    if (err == MC_OK) err = update(pm, REG_GPIO_DRV, bit, 0);
+    if (err == MC_OK) err = update(pm, REG_GPIO_MODE, bit, bit);
+    mc_mutex_unlock(&pm->lock);
+    return err;
+}
+
+mc_err_t mc_pm1_pwm(mc_pm1_t *pm, uint8_t channel, uint16_t freq_hz, uint16_t duty)
+{
+    if (channel > 1 || duty > 4095 || freq_hz == 0) {
+        return MC_ERR_INVALID_ARG;
+    }
+    uint8_t gpio = channel == 0 ? 3 : 4;
+    uint8_t reg = (uint8_t)(REG_PWM0_L + channel * 2);
+    mc_mutex_lock(&pm->lock);
+    mc_err_t err = set_func(pm, gpio, 3);
+    if (err == MC_OK) err = wr(pm, REG_PWM_FREQ_L, (uint8_t)freq_hz);
+    if (err == MC_OK) err = wr(pm, REG_PWM_FREQ_L + 1, (uint8_t)(freq_hz >> 8));
+    if (err == MC_OK) err = wr(pm, reg, (uint8_t)duty);
+    if (err == MC_OK) err = wr(pm, (uint8_t)(reg + 1), (uint8_t)((duty ? PWM_EN : 0) | ((duty >> 8) & 0x0F)));
+    mc_mutex_unlock(&pm->lock);
+    return err;
+}
+
+mc_err_t mc_pm1_battery_mv(mc_pm1_t *pm, uint16_t *mv)
+{
+    uint8_t b[2];
+    mc_mutex_lock(&pm->lock);
+    mc_err_t err = rd(pm, REG_VBAT_L, b, 2);
+    mc_mutex_unlock(&pm->lock);
+    if (err == MC_OK) {
+        *mv = (uint16_t)(b[0] | ((b[1] & 0x0F) << 8));
+    }
+    return err;
+}
