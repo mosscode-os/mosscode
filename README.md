@@ -13,7 +13,7 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
 | L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht |
 | L1/L2 | – | Board und Treiber ab Welle 1 |
-| L0 | `mc_base`, `mc_fonts`, ESP-IDF, LVGL | Typen, Log, Locks; Schriften mit Umlauten; LVGL 9.6 als Submodul in `third_party/lvgl` |
+| L0 | `mc_base`, `mc_fonts`, ESP-IDF, LVGL | Typen, Log, Locks; Schriften (IBM Plex) mit Umlauten; LVGL 9.6 als Submodul in `third_party/lvgl` |
 
 `main/` ist der Boot: startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
 
@@ -54,7 +54,7 @@ Nur die Quellen prüfen: `python3 tools/check_layers.py`.
 
 ## Schriften
 
-Die Schriften in `components/mc_fonts` (Montserrat mit Umlauten und LVGL-Symbolen, 20/28/48 px) sind generiert und eingecheckt. Neu erzeugen, wenn Größen oder Zeichen sich ändern (braucht Node.js):
+Die Schriften in `components/mc_fonts` sind aus IBM Plex Sans (Text, 20/28 px) und IBM Plex Mono (Statusleiste, Uhr, Symbole, 20/48 px) mit Umlauten und den LVGL-Symbolen erzeugt und eingecheckt. Quellen und Lizenzen: [tools/fonts/src](tools/fonts/src/README.md). Neu erzeugen, wenn Größen oder Zeichen sich ändern (braucht Node.js):
 
 ```sh
 tools/fonts/gen_fonts.sh
@@ -62,10 +62,10 @@ tools/fonts/gen_fonts.sh
 
 ## Simulator
 
-`mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper und der Maus als Touch. Die Oberfläche zeichnet LVGL. Das Frontlicht erscheint als warmer Schimmer. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern).
+`mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper und der Maus als Touch. Die Oberfläche zeichnet LVGL. Das Frontlicht erscheint als warmer Schimmer. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern). Diese Rahmen gibt es nur im Simulator; Taste `r` schaltet sie aus.
 
 ```sh
-./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Uhr, f Voll-Refresh, q Ende
+./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Uhr, f Voll-Refresh, r Refresh-Rahmen, q Ende
 ./build-host/mc_sim --demo     # vorgegebener Ablauf mit simulierten Taps
 ./build-host/mc_sim --real-size                  # echte Größe (3,97", 235 ppi)
 ./build-host/mc_sim --real-size --monitor-ppi 90 # falls SDL die Pixeldichte des Monitors falsch meldet

@@ -16,6 +16,7 @@ typedef struct {
     int flash_ms;       /* duration of the flash of a full refresh */
     mc_refresh_t last_mode;
     mc_rect_t last_area;
+    bool frames;            /* show the colored refresh frames (simulator only) */
     atomic_int light;       /* frontlight 0..100, set from any thread */
     atomic_bool light_dirty;
 } sim_panel_t;

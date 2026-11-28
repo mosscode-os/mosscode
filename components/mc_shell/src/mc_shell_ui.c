@@ -162,26 +162,37 @@ static void build_status_bar(lv_obj_t *scr)
     lv_obj_set_size(bar, MC_DISPLAY_W, BAR_H);
     lv_obj_set_style_bg_color(bar, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_font(bar, &mc_font_mono_20, 0); /* inherited by title, clock, bell */
 
     s_title = lv_label_create(bar);
     lv_label_set_text(s_title, "Mosscode");
     lv_obj_set_style_text_color(s_title, lv_color_white(), 0);
     lv_obj_align(s_title, LV_ALIGN_LEFT_MID, 16, 0);
+    lv_label_set_long_mode(s_title, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_width(s_title, 300); /* long names end with "..." before the clock */
     lv_obj_set_ext_click_area(s_title, 16);
     lv_obj_add_event_cb(s_title, title_clicked, LV_EVENT_CLICKED, NULL);
 
-    s_clock = lv_label_create(bar);
-    lv_obj_set_style_text_color(s_clock, lv_color_white(), 0);
-    lv_obj_align(s_clock, LV_ALIGN_CENTER, 0, 0);
-    update_clock();
+    /* Right side: bell with count, then the clock. A flex row keeps both in
+     * place when the texts change. */
+    lv_obj_t *right = lv_obj_create(bar);
+    lv_obj_remove_style_all(right);
+    lv_obj_set_size(right, LV_SIZE_CONTENT, LV_PCT(100));
+    lv_obj_set_flex_flow(right, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(right, 20, 0);
+    lv_obj_align(right, LV_ALIGN_RIGHT_MID, -16, 0);
 
-    s_badge = lv_label_create(bar);
+    s_badge = lv_label_create(right);
     lv_label_set_text(s_badge, "");
     lv_obj_set_style_text_color(s_badge, lv_color_white(), 0);
-    lv_obj_align(s_badge, LV_ALIGN_RIGHT_MID, -16, 0);
     lv_obj_set_clickable(s_badge, true);
     lv_obj_set_ext_click_area(s_badge, 16);
     lv_obj_add_event_cb(s_badge, badge_clicked, LV_EVENT_CLICKED, NULL);
+
+    s_clock = lv_label_create(right);
+    lv_obj_set_style_text_color(s_clock, lv_color_white(), 0);
+    update_clock();
 }
 
 static lv_obj_t *heading(lv_obj_t *parent, const char *text)
@@ -214,12 +225,11 @@ static void add_tile(lv_obj_t *parent, mc_shell_entry_t *e)
     lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(tile, 10, 0);
-    lv_obj_set_style_radius(tile, 12, 0);
-    lv_obj_set_style_border_width(tile, 3, 0);
+    lv_obj_set_style_radius(tile, 16, 0); /* surface and press style come from the theme */
     lv_obj_add_event_cb(tile, app_clicked, LV_EVENT_CLICKED, e);
 
     lv_obj_t *icon = lv_label_create(tile);
-    lv_obj_set_style_text_font(icon, &mc_font_48, 0);
+    lv_obj_set_style_text_font(icon, &mc_font_mono_48, 0);
     if (m->icon) {
         lv_label_set_text(icon, m->icon);
     } else {

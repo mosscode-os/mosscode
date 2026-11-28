@@ -136,17 +136,21 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         w->input = lv_switch_create(w->obj);
         lv_obj_add_event_cb(w->input, widget_event, LV_EVENT_VALUE_CHANGED, e);
         break;
-    case MC_UI_LIST: /* flex column with a frame */
+    case MC_UI_LIST: /* flex column, no frame */
         w->obj = lv_obj_create(parent);
+        lv_obj_remove_style_all(w->obj);
         lv_obj_set_size(w->obj, LV_PCT(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(w->obj, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_style_pad_all(w->obj, 0, 0);
-        lv_obj_set_style_pad_row(w->obj, 0, 0);
         break;
-    case MC_UI_LIST_ITEM:
+    case MC_UI_LIST_ITEM: /* row with a thin line below, no surface */
         w->obj = lv_button_create(parent);
         lv_obj_set_width(w->obj, LV_PCT(100));
         lv_obj_set_style_radius(w->obj, 0, 0);
+        lv_obj_set_style_bg_opa(w->obj, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_opa(w->obj, LV_OPA_COVER, LV_STATE_PRESSED);
+        lv_obj_set_style_border_side(w->obj, LV_BORDER_SIDE_BOTTOM, 0);
+        lv_obj_set_style_border_width(w->obj, 1, 0);
+        lv_obj_set_style_border_color(w->obj, lv_color_black(), 0);
         lv_label_set_text(lv_label_create(w->obj), t);
         lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_CLICKED, e);
         break;
@@ -169,7 +173,7 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         break;
     case MC_UI_BIG:
         w->obj = wrapped_label(parent, t);
-        lv_obj_set_style_text_font(w->obj, &mc_font_48, 0);
+        lv_obj_set_style_text_font(w->obj, &mc_font_mono_48, 0);
         lv_obj_set_style_text_align(w->obj, LV_TEXT_ALIGN_CENTER, 0);
         break;
     default:

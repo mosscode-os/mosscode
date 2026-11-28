@@ -5,6 +5,7 @@
  *
  * Mouse: tap apps, the bell (marks notifications read) and the arrow in the
  * status bar (back home). Keys: 1 = open the clock, f = full refresh,
+ * r = colored refresh frames on/off,
  * q/Esc = quit.
  *
  * Options: --scale P  window size in percent of 480x800 (default 100)
@@ -152,6 +153,9 @@ static void run_interactive(void)
                 }
                 if (ev.key.keysym.sym == SDLK_1) {
                     mc_shell_open(app_clock_manifest.id);
+                } else if (ev.key.keysym.sym == SDLK_r) {
+                    s_panel.frames = !s_panel.frames;
+                    sim_panel_present(&s_panel);
                 } else if (ev.key.keysym.sym == SDLK_f) {
                     mc_display_ui_lock();
                     mc_display_flush(true, NULL);

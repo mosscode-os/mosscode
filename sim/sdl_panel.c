@@ -23,6 +23,7 @@ mc_err_t sim_panel_open(sim_panel_t *p, int win_w, bool headless)
     p->win_w = win_w < 120 ? 120 : win_w;
     p->headless = headless;
     p->flash_ms = 150;
+    p->frames = true;
     p->pixels = malloc(sizeof(uint32_t) * MC_DISPLAY_W * MC_DISPLAY_H);
     if (!p->pixels) {
         return MC_ERR_NO_MEM;
@@ -175,7 +176,7 @@ void sim_panel_present(sim_panel_t *p)
     if (p->headless) {
         return;
     }
-    uint32_t *px = compose(p, true);
+    uint32_t *px = compose(p, p->frames);
     show(p, px ? px : p->pixels);
     free(px);
 }

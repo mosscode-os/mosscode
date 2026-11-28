@@ -147,6 +147,97 @@ static void pointer_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
     mc_unlock(&s_pointer_lock);
 }
 
+/* ---- Mosscode theme ------------------------------------------------------
+ * On top of the mono theme: no frames around buttons, bars and sliders, but
+ * light gray surfaces (one of the 4 panel levels). Pressed buttons turn black
+ * with white text, so a tap shows at once even on E-paper.
+ */
+
+#define MC_LIGHT_GRAY lv_color_hex(0xAAAAAA) /* exactly panel level 2 */
+
+static lv_theme_t *s_theme;
+static lv_style_t s_btn, s_btn_pressed, s_track, s_indicator, s_knob, s_switch_knob;
+
+static void theme_styles_init(void)
+{
+    lv_style_init(&s_btn);
+    lv_style_set_bg_color(&s_btn, MC_LIGHT_GRAY);
+    lv_style_set_bg_opa(&s_btn, LV_OPA_COVER);
+    lv_style_set_border_width(&s_btn, 0);
+    lv_style_set_outline_width(&s_btn, 0);
+    lv_style_set_shadow_width(&s_btn, 0);
+    lv_style_set_radius(&s_btn, 10);
+    lv_style_set_pad_ver(&s_btn, 12);
+    lv_style_set_pad_hor(&s_btn, 16);
+    lv_style_set_text_color(&s_btn, lv_color_black());
+
+    lv_style_init(&s_btn_pressed);
+    lv_style_set_bg_color(&s_btn_pressed, lv_color_black());
+    lv_style_set_text_color(&s_btn_pressed, lv_color_white());
+
+    lv_style_init(&s_track);
+    lv_style_set_bg_color(&s_track, MC_LIGHT_GRAY);
+    lv_style_set_bg_opa(&s_track, LV_OPA_COVER);
+    lv_style_set_border_width(&s_track, 0);
+    lv_style_set_outline_width(&s_track, 0);
+    lv_style_set_radius(&s_track, LV_RADIUS_CIRCLE);
+
+    lv_style_init(&s_indicator);
+    lv_style_set_bg_color(&s_indicator, lv_color_black());
+    lv_style_set_bg_opa(&s_indicator, LV_OPA_COVER);
+    lv_style_set_border_width(&s_indicator, 0);
+    lv_style_set_radius(&s_indicator, LV_RADIUS_CIRCLE);
+
+    lv_style_init(&s_knob);
+    lv_style_set_bg_color(&s_knob, lv_color_black());
+    lv_style_set_bg_opa(&s_knob, LV_OPA_COVER);
+    lv_style_set_border_width(&s_knob, 0);
+    lv_style_set_radius(&s_knob, LV_RADIUS_CIRCLE);
+    lv_style_set_pad_all(&s_knob, 6);
+
+    lv_style_init(&s_switch_knob);
+    lv_style_set_bg_color(&s_switch_knob, lv_color_white());
+    lv_style_set_bg_opa(&s_switch_knob, LV_OPA_COVER);
+    lv_style_set_border_color(&s_switch_knob, lv_color_black());
+    lv_style_set_border_width(&s_switch_knob, 2);
+    lv_style_set_radius(&s_switch_knob, LV_RADIUS_CIRCLE);
+    lv_style_set_pad_all(&s_switch_knob, -3);
+}
+
+static void theme_apply(lv_theme_t *th, lv_obj_t *obj)
+{
+    (void)th;
+    if (lv_obj_check_type(obj, &lv_button_class)) {
+        lv_obj_add_style(obj, &s_btn, 0);
+        lv_obj_add_style(obj, &s_btn_pressed, LV_STATE_PRESSED);
+    } else if (lv_obj_check_type(obj, &lv_bar_class)) {
+        lv_obj_add_style(obj, &s_track, 0);
+        lv_obj_add_style(obj, &s_indicator, LV_PART_INDICATOR);
+    } else if (lv_obj_check_type(obj, &lv_slider_class)) {
+        lv_obj_add_style(obj, &s_track, 0);
+        lv_obj_add_style(obj, &s_indicator, LV_PART_INDICATOR);
+        lv_obj_add_style(obj, &s_knob, LV_PART_KNOB);
+    } else if (lv_obj_check_type(obj, &lv_switch_class)) {
+        lv_obj_add_style(obj, &s_track, 0);
+        lv_obj_add_style(obj, &s_indicator, LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_add_style(obj, &s_switch_knob, LV_PART_KNOB);
+    }
+}
+
+static void theme_init(lv_display_t *disp)
+{
+    lv_theme_t *mono = lv_theme_mono_init(disp, false, &mc_font_20);
+    theme_styles_init();
+    s_theme = lv_theme_create();
+    if (!mono || !s_theme) {
+        return;
+    }
+    lv_theme_copy(s_theme, mono);
+    lv_theme_set_parent(s_theme, mono);
+    lv_theme_set_apply_cb(s_theme, theme_apply);
+    lv_display_set_theme(disp, s_theme);
+}
+
 /* ---- service API ------------------------------------------------------- */
 
 mc_err_t mc_display_lvgl_init(mc_mem_quota_t *quota)
@@ -172,10 +263,7 @@ mc_err_t mc_display_lvgl_init(mc_mem_quota_t *quota)
     lv_display_set_buffers(s_disp, buf, NULL, MC_DISPLAY_LVGL_BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(s_disp, flush_cb);
 
-    lv_theme_t *theme = lv_theme_mono_init(s_disp, false, &mc_font_20);
-    if (theme) {
-        lv_display_set_theme(s_disp, theme);
-    }
+    theme_init(s_disp);
     /* Text font for everything: inherited from the screen, because the mono
      * theme does not apply its font to every widget. */
     lv_obj_set_style_text_font(lv_display_get_screen_active(s_disp), &mc_font_20, 0);

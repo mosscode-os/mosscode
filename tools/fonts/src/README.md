@@ -1,12 +1,11 @@
 # Font sources
 
-Taken from LVGL v8.3.11 (`scripts/built_in_font/`), the same files LVGL uses
-for its built-in fonts.
+| File | Font | Source | License |
+| --- | --- | --- | --- |
+| `IBMPlexSans-Medium.ttf` | IBM Plex Sans Medium, Copyright 2017 IBM Corp. | https://github.com/IBM/plex (`packages/plex-sans/fonts/complete/ttf`) | SIL Open Font License 1.1, Reserved Font Name "Plex" (`IBMPlex-LICENSE.txt`) |
+| `IBMPlexMono-Medium.ttf` | IBM Plex Mono Medium, Copyright 2017 IBM Corp. | https://github.com/IBM/plex (`packages/plex-mono/fonts/complete/ttf`) | SIL Open Font License 1.1, Reserved Font Name "Plex" (`IBMPlex-LICENSE.txt`) |
+| `FontAwesome5-Solid+Brands+Regular.woff` | Font Awesome 5 Free (https://fontawesome.com), as used by LVGL v8.3.11 for its symbols | https://github.com/lvgl/lvgl (`scripts/built_in_font`, tag v8.3.11) | SIL Open Font License 1.1 (fonts) |
 
-| File | Font | License |
-| --- | --- | --- |
-| `Montserrat-Medium.ttf` | Montserrat Medium, Copyright 2011 The Montserrat Project Authors (https://github.com/JulietaUla/Montserrat) | SIL Open Font License 1.1 |
-| `FontAwesome5-Solid+Brands+Regular.woff` | Font Awesome 5 Free (https://fontawesome.com) | SIL Open Font License 1.1 (fonts) |
-
-The generated files in `components/mc_fonts/src/` are derived from these
-fonts and stay under the same licenses.
+The files in `components/mc_fonts/src/` are converted subsets of these fonts
+(bitmaps for LVGL) and stay under the same licenses. Because "Plex" is a
+Reserved Font Name, the converted fonts are called `mc_font_*`, not Plex.
