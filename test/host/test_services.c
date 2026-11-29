@@ -16,6 +16,12 @@ void test_clock(void)
     CHECK(now.weekday >= 0 && now.weekday <= 6);
     CHECK_EQ(mc_clock_now(NULL), MC_ERR_INVALID_ARG);
 
+    /* a timestamp as local time: noon UTC is the same day in every zone within ±11 h */
+    mc_datetime_t t;
+    CHECK_EQ(mc_clock_local(1795953600u, &t), MC_OK); /* 2026-11-29 12:00 UTC, a Sunday */
+    CHECK(t.year == 2026 && t.month == 11 && t.day == 29 && t.weekday == 6);
+    CHECK_EQ(mc_clock_local(0, NULL), MC_ERR_INVALID_ARG);
+
     mc_datetime_t bad = now;
     bad.month = 13;
     CHECK_EQ(mc_clock_set(&bad), MC_ERR_INVALID_ARG);

@@ -66,6 +66,24 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_MESH_CHANNEL_REMOVE] = {"mesh_channel_remove", MC_CAP_LORA_TX},
     [MC_OP_RADIO_GET] = {"radio_get", 0},
     [MC_OP_RADIO_SET] = {"radio_set", MC_CAP_SYSTEM},
+    [MC_OP_MESH_MESSAGE_EX] = {"mesh_message_ex", MC_CAP_LORA_RX},
+    [MC_OP_MESH_MARK_READ] = {"mesh_mark_read", MC_CAP_LORA_RX},
+    [MC_OP_MESH_MESSAGE_DELETE] = {"mesh_message_delete", MC_CAP_LORA_TX},
+    [MC_OP_MESH_CHAT_CLEAR] = {"mesh_chat_clear", MC_CAP_LORA_TX},
+    [MC_OP_MESH_RESEND] = {"mesh_resend", MC_CAP_LORA_TX},
+    [MC_OP_MESH_CONTACT_INFO] = {"mesh_contact_info", MC_CAP_LORA_RX},
+    [MC_OP_MESH_CONTACT_SET_FLAGS] = {"mesh_contact_set_flags", MC_CAP_LORA_TX},
+    [MC_OP_MESH_RESET_PATH] = {"mesh_reset_path", MC_CAP_LORA_TX},
+    [MC_OP_MESH_CHANNEL_RENAME] = {"mesh_channel_rename", MC_CAP_LORA_TX},
+    [MC_OP_MESH_CHANNEL_PREFS] = {"mesh_channel_prefs", MC_CAP_LORA_RX},
+    [MC_OP_MESH_CHANNEL_SET_PREFS] = {"mesh_channel_set_prefs", MC_CAP_LORA_TX},
+    [MC_OP_MESH_BLOCK] = {"mesh_block", MC_CAP_LORA_TX},
+    [MC_OP_MESH_BLOCKED] = {"mesh_blocked", MC_CAP_LORA_RX},
+    [MC_OP_MESH_PREFS] = {"mesh_prefs", MC_CAP_LORA_RX},
+    [MC_OP_MESH_SET_PREFS] = {"mesh_set_prefs", MC_CAP_LORA_TX},
+    [MC_OP_MESH_ADVERT_LOCAL] = {"mesh_advert_local", MC_CAP_LORA_TX},
+    [MC_OP_TIME_FROM_EPOCH] = {"time_from_epoch", 0},
+    [MC_OP_MESH_SELF_PUB] = {"mesh_self_pub", MC_CAP_LORA_RX},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -385,6 +403,168 @@ mc_err_t mc_gate_mesh_channel_remove(mc_app_t *app, uint32_t slot)
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.mesh_channel_remove ? s_ops.mesh_channel_remove(slot) : MC_ERR_NOT_SUPPORTED;
+}
+
+/* A chat: a channel slot, or a direct chat with a key. */
+static bool chat_ok(uint32_t channel, const uint8_t *key)
+{
+    return channel < MC_GATE_MESH_CHANNELS || channel == MC_GATE_MESH_GONE || (channel == MC_GATE_MESH_DIRECT && key);
+}
+
+mc_err_t mc_gate_mesh_message_ex(mc_app_t *app, uint32_t index, mc_gate_mesh_message_ex_t *out)
+{
+    ENTER(app, MC_OP_MESH_MESSAGE_EX);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_message_ex ? s_ops.mesh_message_ex(index, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_mark_read(mc_app_t *app, uint32_t channel, const uint8_t key[MC_GATE_MESH_KEY_LEN])
+{
+    ENTER(app, MC_OP_MESH_MARK_READ);
+    if (!chat_ok(channel, key)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_mark_read ? s_ops.mesh_mark_read((uint8_t)channel, key) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_message_delete(mc_app_t *app, uint32_t seq)
+{
+    ENTER(app, MC_OP_MESH_MESSAGE_DELETE);
+    return s_ops.mesh_message_delete ? s_ops.mesh_message_delete(seq) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_chat_clear(mc_app_t *app, uint32_t channel, const uint8_t key[MC_GATE_MESH_KEY_LEN])
+{
+    ENTER(app, MC_OP_MESH_CHAT_CLEAR);
+    if (!chat_ok(channel, key)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_chat_clear ? s_ops.mesh_chat_clear((uint8_t)channel, key) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_resend(mc_app_t *app, uint32_t seq)
+{
+    ENTER(app, MC_OP_MESH_RESEND);
+    return s_ops.mesh_resend ? s_ops.mesh_resend(seq) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_contact_info(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN],
+                                   mc_gate_mesh_contact_info_t *out)
+{
+    ENTER(app, MC_OP_MESH_CONTACT_INFO);
+    if (!key || !out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_contact_info ? s_ops.mesh_contact_info(key, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_contact_set_flags(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], uint32_t flags)
+{
+    ENTER(app, MC_OP_MESH_CONTACT_SET_FLAGS);
+    if (!key || (flags & ~(uint32_t)(MC_GATE_MESH_CF_FAVOURITE | MC_GATE_MESH_CF_MUTED))) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_contact_set_flags ? s_ops.mesh_contact_set_flags(key, (uint8_t)flags) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_reset_path(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN])
+{
+    ENTER(app, MC_OP_MESH_RESET_PATH);
+    if (!key) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_reset_path ? s_ops.mesh_reset_path(key) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_channel_rename(mc_app_t *app, uint32_t slot, const char *name)
+{
+    ENTER(app, MC_OP_MESH_CHANNEL_RENAME);
+    size_t n = name ? strlen(name) : 0;
+    if (slot == 0 || slot >= MC_GATE_MESH_CHANNELS || n == 0 || n >= 32) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_channel_rename ? s_ops.mesh_channel_rename((uint8_t)slot, name) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_channel_prefs(mc_app_t *app, uint32_t slot, mc_gate_mesh_channel_prefs_t *out)
+{
+    ENTER(app, MC_OP_MESH_CHANNEL_PREFS);
+    if (slot >= MC_GATE_MESH_CHANNELS || !out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_channel_prefs ? s_ops.mesh_channel_prefs((uint8_t)slot, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_channel_set_prefs(mc_app_t *app, uint32_t slot, const mc_gate_mesh_channel_prefs_t *prefs)
+{
+    ENTER(app, MC_OP_MESH_CHANNEL_SET_PREFS);
+    if (slot >= MC_GATE_MESH_CHANNELS || !prefs || prefs->notify > MC_GATE_MESH_NOTIFY_NONE) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_channel_set_prefs ? s_ops.mesh_channel_set_prefs((uint8_t)slot, prefs) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_block(mc_app_t *app, const char *name, bool blocked)
+{
+    ENTER(app, MC_OP_MESH_BLOCK);
+    size_t n = name ? strlen(name) : 0;
+    if (n == 0 || n >= 32) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_block ? s_ops.mesh_block(name, blocked) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_blocked(mc_app_t *app, uint32_t index, char name[32])
+{
+    ENTER(app, MC_OP_MESH_BLOCKED);
+    if (!name) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_blocked ? s_ops.mesh_blocked(index, name) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_prefs(mc_app_t *app, mc_gate_mesh_prefs_t *out)
+{
+    ENTER(app, MC_OP_MESH_PREFS);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_prefs ? s_ops.mesh_prefs(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_set_prefs(mc_app_t *app, const mc_gate_mesh_prefs_t *prefs)
+{
+    ENTER(app, MC_OP_MESH_SET_PREFS);
+    if (!prefs) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_set_prefs ? s_ops.mesh_set_prefs(prefs) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_advert_local(mc_app_t *app)
+{
+    ENTER(app, MC_OP_MESH_ADVERT_LOCAL);
+    return s_ops.mesh_advert_local ? s_ops.mesh_advert_local() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_self_pub(mc_app_t *app, uint8_t out[32])
+{
+    ENTER(app, MC_OP_MESH_SELF_PUB);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_self_pub ? s_ops.mesh_self_pub(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_time_from_epoch(mc_app_t *app, uint32_t epoch, mc_datetime_t *out)
+{
+    ENTER(app, MC_OP_TIME_FROM_EPOCH);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.time_from_epoch ? s_ops.time_from_epoch(epoch, out) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_radio_get(mc_app_t *app, mc_gate_radio_t *out)

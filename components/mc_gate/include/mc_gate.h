@@ -14,11 +14,13 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 8 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 9 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
-                                    full refresh, power, alarms and timer, mesh, radio */
+                                    full refresh, power, alarms and timer, mesh, radio;
+                               0.9: mesh details (read/unread, retries, contact details and flags,
+                                    channel settings, blocking), local time of a timestamp */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -64,6 +66,8 @@ mc_err_t mc_gate_time_now_ms(mc_app_t *app, int64_t *out);
 
 /* Local date and time. MC_ERR_NOT_FOUND while the clock is not set. */
 mc_err_t mc_gate_time_local(mc_app_t *app, mc_datetime_t *out);
+/* Local date and time of @p epoch (seconds since 1970, UTC). */
+mc_err_t mc_gate_time_from_epoch(mc_app_t *app, uint32_t epoch, mc_datetime_t *out);
 
 /* Frontlight: on/off and brightness 1..100 %. Needs FRONTLIGHT. */
 mc_err_t mc_gate_frontlight_set(mc_app_t *app, bool on, int level);
@@ -201,6 +205,82 @@ mc_err_t mc_gate_mesh_channel(mc_app_t *app, uint32_t slot, mc_gate_mesh_channel
 mc_err_t mc_gate_mesh_channel_add(mc_app_t *app, const char *name, const char *psk, uint32_t *slot);
 /* Not the public channel (slot 0). */
 mc_err_t mc_gate_mesh_channel_remove(mc_app_t *app, uint32_t slot);
+
+/* ---- Mesh details (gate ABI 0.9, C apps) ----------------------------------
+ * Reading and marking as read need LORA_RX; everything else LORA_TX. A chat
+ * is a channel slot, or MC_GATE_MESH_DIRECT with a contact key. */
+#define MC_GATE_MESH_ATTEMPTS 3        /* sends of a direct message, the last one by flood */
+#define MC_GATE_MESH_BLOCKED_MAX 8
+#define MC_GATE_MESH_MSGF_UNREAD  0x01 /* received and not yet read */
+#define MC_GATE_MESH_MSGF_MENTION 0x02 /* names this node: "@[name]" */
+#define MC_GATE_MESH_CF_FAVOURITE 0x01 /* contact flags */
+#define MC_GATE_MESH_CF_MUTED     0x80
+
+typedef struct {
+    mc_gate_mesh_message_t m;
+    uint8_t hops;          /* received: hops it travelled, 0xFF unknown */
+    int8_t snr_x4;         /* received: SNR in 1/4 dB */
+    uint8_t repeats;       /* own channel message: times heard repeated */
+    uint8_t attempt;       /* own direct message: sends so far */
+    uint8_t flags;         /* MC_GATE_MESH_MSGF_* */
+} mc_gate_mesh_message_ex_t;
+
+typedef struct {
+    char name[32];
+    uint8_t pub[32];       /* full public key */
+    uint8_t type;          /* 1 chat, 2 repeater, 3 room, 4 sensor */
+    uint8_t flags;         /* MC_GATE_MESH_CF_* */
+    uint8_t path_len;      /* hops of the known path, 0xFF unknown */
+    uint8_t hash_size;     /* bytes per hop in path */
+    uint8_t path[64];
+    int32_t lat_e6, lon_e6; /* position from its advert, 0/0 none */
+    uint32_t advert_time;  /* their clock */
+    uint32_t heard;        /* our clock: last advert or path update, 0 unknown */
+} mc_gate_mesh_contact_info_t;
+
+typedef enum {
+    MC_GATE_MESH_NOTIFY_ALL = 0,
+    MC_GATE_MESH_NOTIFY_MENTIONS,
+    MC_GATE_MESH_NOTIFY_NONE,
+} mc_gate_mesh_notify_t;
+
+typedef struct {
+    uint8_t notify;        /* mc_gate_mesh_notify_t */
+    uint8_t keep_days;     /* messages older than this are deleted, 0 = kept */
+} mc_gate_mesh_channel_prefs_t;
+
+typedef struct {
+    bool notify_new_contacts; /* notification when a node is heard for the first time */
+} mc_gate_mesh_prefs_t;
+
+mc_err_t mc_gate_mesh_message_ex(mc_app_t *app, uint32_t index, mc_gate_mesh_message_ex_t *out);
+mc_err_t mc_gate_mesh_mark_read(mc_app_t *app, uint32_t channel, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+mc_err_t mc_gate_mesh_message_delete(mc_app_t *app, uint32_t seq);
+/* Deletes the messages of a chat; MC_GATE_MESH_GONE: of all removed channels. */
+mc_err_t mc_gate_mesh_chat_clear(mc_app_t *app, uint32_t channel, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+/* Sends an own message again: a direct one with a new attempt (by flood
+ * after a failure), a channel message as the same packet. */
+mc_err_t mc_gate_mesh_resend(mc_app_t *app, uint32_t seq);
+mc_err_t mc_gate_mesh_contact_info(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN],
+                                   mc_gate_mesh_contact_info_t *out);
+/* Sets favourite and muted; other flags stay. */
+mc_err_t mc_gate_mesh_contact_set_flags(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], uint32_t flags);
+/* Forgets the path: the next message goes by flood and finds a new one. */
+mc_err_t mc_gate_mesh_reset_path(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+mc_err_t mc_gate_mesh_channel_rename(mc_app_t *app, uint32_t slot, const char *name);
+mc_err_t mc_gate_mesh_channel_prefs(mc_app_t *app, uint32_t slot, mc_gate_mesh_channel_prefs_t *out);
+mc_err_t mc_gate_mesh_channel_set_prefs(mc_app_t *app, uint32_t slot, const mc_gate_mesh_channel_prefs_t *prefs);
+/* Channel senders whose messages are dropped, by name. MC_ERR_FULL past
+ * MC_GATE_MESH_BLOCKED_MAX. */
+mc_err_t mc_gate_mesh_block(mc_app_t *app, const char *name, bool blocked);
+/* Blocked name @p index; MC_ERR_NOT_FOUND past the end. */
+mc_err_t mc_gate_mesh_blocked(mc_app_t *app, uint32_t index, char name[32]);
+mc_err_t mc_gate_mesh_prefs(mc_app_t *app, mc_gate_mesh_prefs_t *out);
+mc_err_t mc_gate_mesh_set_prefs(mc_app_t *app, const mc_gate_mesh_prefs_t *prefs);
+/* Announces the node only to direct neighbours (zero hop). */
+mc_err_t mc_gate_mesh_advert_local(mc_app_t *app);
+/* The node's full public key, to share it. */
+mc_err_t mc_gate_mesh_self_pub(mc_app_t *app, uint8_t out[32]);
 
 /* ---- Radio settings -------------------------------------------------------
  * Reading needs no capability, changing (for all apps) needs SYSTEM. Nodes

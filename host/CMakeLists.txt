@@ -55,12 +55,12 @@ target_link_libraries(vmlib PUBLIC m Threads::Threads)
 foreach(c mc_base mc_crypto mc_spore mc_meshcore mc_fonts mc_mem mc_tasks mc_settings mc_fs mc_alarm mc_power mc_radio mc_mesh mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
-foreach(a app_hello app_settings app_clock app_notes app_store app_messages)
+foreach(a app_hello app_settings app_clock app_notes app_store app_meshcore)
   add_subdirectory(${MC_ROOT}/apps/${a} ${a})
 endforeach()
 
 # Everything the boot sequence links (apps first, base last).
-set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store app_messages mc_pkg mc_wasm mc_shell mc_gate mc_notify
+set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store app_meshcore mc_pkg mc_wasm mc_shell mc_gate mc_notify
     mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_mesh mc_radio mc_fs mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c host_main.c)

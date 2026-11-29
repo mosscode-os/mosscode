@@ -9,8 +9,10 @@ namespace mosscode {
 static const char PUBLIC_NAME[] = "Public";
 static const char PUBLIC_PSK[] = "izOH6cXN6mrJ5e26oRXNcg==";
 
-/* Contacts as stored: pub key, name, type, flags, path length, advert time, path. */
-static const size_t CONTACT_RECORD = 32 + 32 + 1 + 1 + 1 + 4 + MAX_PATH_SIZE;
+/* Contacts as stored: pub key, name, type, flags, path length, advert time,
+ * path, then (since 0.21) last heard and position. */
+static const size_t CONTACT_RECORD_V1 = 32 + 32 + 1 + 1 + 1 + 4 + MAX_PATH_SIZE;
+static const size_t CONTACT_RECORD = CONTACT_RECORD_V1 + 4 + 4 + 4;
 /* Channels as stored: slot, name, secret. */
 static const size_t CHANNEL_RECORD = 1 + 32 + 32;
 
@@ -113,6 +115,34 @@ void MeshTime::setCurrentTime(uint32_t t)
     _offset = (int64_t)t - (int64_t)(_h.now_ms(_h.ctx) / 1000u);
 }
 
+/* ---- repeats of own packets ---------------------------------------------- */
+
+bool CountingTables::wasSeen(const mesh::Packet *packet)
+{
+    bool seen = SimpleMeshTables::wasSeen(packet);
+    if (seen) {
+        uint8_t h[MAX_HASH_SIZE];
+        packet->calculatePacketHash(h);
+        for (Watch &w : _watch) {
+            if (w.seq && memcmp(w.hash, h, sizeof(h)) == 0 && w.count < 255) {
+                w.count++;
+                w.fresh = true;
+            }
+        }
+    }
+    return seen;
+}
+
+void CountingTables::watch(const mesh::Packet *packet, uint32_t seq)
+{
+    Watch &w = _watch[_next];
+    _next = (_next + 1) % WATCH;
+    packet->calculatePacketHash(w.hash);
+    w.seq = seq;
+    w.count = 0;
+    w.fresh = false;
+}
+
 /* ---- node ---------------------------------------------------------------- */
 
 Node::Node(const RadioPort &port, const NodeHooks &h)
@@ -151,6 +181,11 @@ void Node::selfKey(uint8_t out[MC_MESH_KEY_LEN]) const
     memcpy(out, self_id.pub_key, MC_MESH_KEY_LEN);
 }
 
+void Node::selfPub(uint8_t out[32]) const
+{
+    memcpy(out, self_id.pub_key, 32);
+}
+
 bool Node::advert()
 {
     mesh::Packet *pkt = createSelfAdvert(_name);
@@ -161,21 +196,52 @@ bool Node::advert()
     return true;
 }
 
+bool Node::advertLocal()
+{
+    mesh::Packet *pkt = createSelfAdvert(_name);
+    if (!pkt) {
+        return false;
+    }
+    sendZeroHop(pkt);
+    return true;
+}
+
 void Node::loop()
 {
     BaseChatMesh::loop();
+    tables.drain([this](uint32_t seq, uint8_t count) {
+        mc_mesh_message_t *m = findSeq(seq);
+        if (m && m->repeats != count) {
+            m->repeats = count;
+            logChanged(m);
+        }
+    });
     uint32_t now = hooks.now_ms(hooks.ctx);
     for (Pending &p : _pending) {
-        if (p.ack && (int32_t)(now - p.deadline) > 0) {
-            mc_mesh_message_t *m = findSeq(p.seq);
-            if (m && m->state == MC_MESH_MSG_SENT) {
-                m->state = MC_MESH_MSG_FAILED;
-                logChanged(m);
-            }
-            p.ack = 0;
+        if (!p.ack || (int32_t)(now - p.deadline) <= 0) {
+            continue;
         }
+        uint32_t seq = p.seq;
+        p.ack = 0;
+        mc_mesh_message_t *m = findSeq(seq);
+        if (!m || m->state != MC_MESH_MSG_SENT) {
+            continue;
+        }
+        bool newer = false; /* a later attempt is still waiting */
+        for (const Pending &q : _pending) {
+            newer |= q.ack && q.seq == seq;
+        }
+        if (newer) {
+            continue;
+        }
+        if (m->attempt >= MC_MESH_ATTEMPTS || sendAttempt(m) != MC_OK) {
+            m->state = MC_MESH_MSG_FAILED;
+        }
+        logChanged(m);
     }
 }
+
+/* ---- contacts ------------------------------------------------------------ */
 
 size_t Node::contactCount()
 {
@@ -194,6 +260,66 @@ bool Node::contact(size_t index, mc_mesh_contact_t *out)
     out->type = c.type;
     out->hops = c.out_path_len == OUT_PATH_UNKNOWN ? 0xFF : (uint8_t)(c.out_path_len & 63);
     out->heard = c.last_advert_timestamp;
+    return true;
+}
+
+bool Node::contactInfo(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_contact_info_t *out)
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    snprintf(out->name, sizeof(out->name), "%s", c->name);
+    memcpy(out->pub, c->id.pub_key, sizeof(out->pub));
+    out->type = c->type;
+    out->flags = c->flags;
+    if (c->out_path_len == OUT_PATH_UNKNOWN) {
+        out->path_len = 0xFF;
+        out->hash_size = 1;
+    } else {
+        out->path_len = c->out_path_len & 63;
+        out->hash_size = (uint8_t)((c->out_path_len >> 6) + 1);
+        size_t bytes = (size_t)out->path_len * out->hash_size;
+        memcpy(out->path, c->out_path, bytes < sizeof(out->path) ? bytes : sizeof(out->path));
+    }
+    out->lat_e6 = c->gps_lat;
+    out->lon_e6 = c->gps_lon;
+    out->advert_time = c->last_advert_timestamp;
+    out->heard = c->lastmod;
+    return true;
+}
+
+bool Node::setContactFlags(const uint8_t key[MC_MESH_KEY_LEN], uint8_t flags)
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return false;
+    }
+    const uint8_t mine = MC_MESH_CF_FAVOURITE | MC_MESH_CF_MUTED;
+    c->flags = (uint8_t)((c->flags & ~mine) | (flags & mine));
+    if (hooks.contacts_changed) {
+        hooks.contacts_changed(hooks.ctx);
+    }
+    return true;
+}
+
+uint8_t Node::contactFlags(const uint8_t key[MC_MESH_KEY_LEN])
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    return c ? c->flags : 0;
+}
+
+bool Node::resetPath(const uint8_t key[MC_MESH_KEY_LEN])
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return false;
+    }
+    resetPathTo(*c);
+    if (hooks.contacts_changed) {
+        hooks.contacts_changed(hooks.ctx);
+    }
     return true;
 }
 
@@ -216,6 +342,9 @@ size_t Node::saveContacts(uint8_t *out, size_t size)
         p[66] = c.out_path_len;
         memcpy(p + 67, &c.last_advert_timestamp, 4);
         memcpy(p + 71, c.out_path, MAX_PATH_SIZE);
+        memcpy(p + CONTACT_RECORD_V1, &c.lastmod, 4);
+        memcpy(p + CONTACT_RECORD_V1 + 4, &c.gps_lat, 4);
+        memcpy(p + CONTACT_RECORD_V1 + 8, &c.gps_lon, 4);
         n += CONTACT_RECORD;
     }
     return n;
@@ -223,7 +352,9 @@ size_t Node::saveContacts(uint8_t *out, size_t size)
 
 void Node::loadContacts(const uint8_t *data, size_t len)
 {
-    for (size_t o = 0; o + CONTACT_RECORD <= len; o += CONTACT_RECORD) {
+    /* records of 0.18 .. 0.20 have no last-heard time and position */
+    size_t rec = len % CONTACT_RECORD == 0 ? CONTACT_RECORD : len % CONTACT_RECORD_V1 == 0 ? CONTACT_RECORD_V1 : 0;
+    for (size_t o = 0; rec && o + rec <= len; o += rec) {
         const uint8_t *p = data + o;
         ContactInfo c = {};
         c.id = mesh::Identity(p);
@@ -234,6 +365,11 @@ void Node::loadContacts(const uint8_t *data, size_t len)
         c.out_path_len = p[66];
         memcpy(&c.last_advert_timestamp, p + 67, 4);
         memcpy(c.out_path, p + 71, MAX_PATH_SIZE);
+        if (rec == CONTACT_RECORD) {
+            memcpy(&c.lastmod, p + CONTACT_RECORD_V1, 4);
+            memcpy(&c.gps_lat, p + CONTACT_RECORD_V1 + 4, 4);
+            memcpy(&c.gps_lon, p + CONTACT_RECORD_V1 + 8, 4);
+        }
         if (!addContact(c)) {
             break; /* full */
         }
@@ -316,8 +452,25 @@ mc_err_t Node::channelRemove(uint8_t slot)
     for (size_t i = 0; i < _log_count; i++) {
         if (_log[i].channel == slot) {
             _log[i].channel = MC_MESH_GONE;
+            _log_dirty = true;
         }
     }
+    return MC_OK;
+}
+
+mc_err_t Node::channelRename(uint8_t slot, const char *name)
+{
+    size_t nlen = name ? strlen(name) : 0;
+    ChannelDetails d;
+    if (nlen == 0 || nlen >= sizeof(d.name)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!channelUsed(slot) || !getChannel(slot, d)) {
+        return MC_ERR_NOT_FOUND;
+    }
+    memset(d.name, 0, sizeof(d.name));
+    memcpy(d.name, name, nlen);
+    setChannel(slot, d);
     return MC_OK;
 }
 
@@ -352,22 +505,51 @@ void Node::loadChannels(const uint8_t *data, size_t len)
     }
 }
 
-/* ---- messages ------------------------------------------------------------ */
+void Node::setBlocked(const char (*names)[MC_MESH_NAME_MAX], size_t count)
+{
+    _blocked_count = count < MC_MESH_BLOCKED_MAX ? count : MC_MESH_BLOCKED_MAX;
+    for (size_t i = 0; i < _blocked_count; i++) {
+        snprintf(_blocked[i], sizeof(_blocked[i]), "%s", names[i]);
+    }
+}
+
+bool Node::isBlocked(const char *name) const
+{
+    for (size_t i = 0; i < _blocked_count; i++) {
+        if (strcmp(_blocked[i], name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* MeshCore apps mention with "@[name]". */
+bool Node::mentionsMe(const char *text) const
+{
+    char tag[MC_MESH_NAME_MAX + 4];
+    snprintf(tag, sizeof(tag), "@[%s]", _name);
+    return strstr(text, tag) != nullptr;
+}
+
+/* ---- message log ----------------------------------------------------------- */
 
 mc_mesh_message_t *Node::logNew()
 {
-    mc_mesh_message_t *m = &_log[_log_head];
-    _log_head = (_log_head + 1) % MC_MESH_LOG_MAX;
-    if (_log_count < MC_MESH_LOG_MAX) {
-        _log_count++;
+    if (_log_count == MC_MESH_LOG_MAX) { /* drop the oldest */
+        memmove(_log, _log + 1, sizeof(_log[0]) * (MC_MESH_LOG_MAX - 1));
+        _log_count--;
     }
+    mc_mesh_message_t *m = &_log[_log_count++];
     memset(m, 0, sizeof(*m));
     m->seq = ++_seq;
+    m->hops = 0xFF;
+    _log_dirty = true;
     return m;
 }
 
 void Node::logChanged(const mc_mesh_message_t *m)
 {
+    _log_dirty = true;
     if (hooks.message) {
         hooks.message(hooks.ctx, m);
     }
@@ -388,14 +570,156 @@ bool Node::message(size_t index, mc_mesh_message_t *out) const
     if (index >= _log_count) {
         return false;
     }
-    size_t slot = (_log_head + MC_MESH_LOG_MAX - 1 - index) % MC_MESH_LOG_MAX;
-    *out = _log[slot];
+    *out = _log[_log_count - 1 - index];
     return true;
 }
+
+bool Node::inChat(const mc_mesh_message_t &m, uint8_t channel, const uint8_t *key) const
+{
+    if (channel != MC_MESH_DIRECT) {
+        return m.channel == channel;
+    }
+    return m.channel == MC_MESH_DIRECT && key && memcmp(m.key, key, MC_MESH_KEY_LEN) == 0;
+}
+
+void Node::markRead(uint8_t channel, const uint8_t key[MC_MESH_KEY_LEN])
+{
+    for (size_t i = 0; i < _log_count; i++) {
+        if ((_log[i].flags & MC_MESH_MSGF_UNREAD) && inChat(_log[i], channel, key)) {
+            _log[i].flags &= (uint8_t)~MC_MESH_MSGF_UNREAD;
+            _log_dirty = true;
+        }
+    }
+}
+
+bool Node::deleteMessage(uint32_t seq)
+{
+    for (size_t i = 0; i < _log_count; i++) {
+        if (_log[i].seq == seq) {
+            memmove(_log + i, _log + i + 1, sizeof(_log[0]) * (_log_count - i - 1));
+            _log_count--;
+            _log_dirty = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+size_t Node::clearChat(uint8_t channel, const uint8_t key[MC_MESH_KEY_LEN])
+{
+    size_t kept = 0, removed = 0;
+    for (size_t i = 0; i < _log_count; i++) {
+        if (inChat(_log[i], channel, key)) {
+            removed++;
+        } else {
+            _log[kept++] = _log[i];
+        }
+    }
+    _log_count = kept;
+    _log_dirty |= removed > 0;
+    return removed;
+}
+
+size_t Node::pruneChannel(uint8_t slot, uint32_t before)
+{
+    const uint32_t clock_set = 1735689600u; /* 2025: older times come from senders without a clock */
+    size_t kept = 0, removed = 0;
+    for (size_t i = 0; i < _log_count; i++) {
+        if (_log[i].channel == slot && _log[i].time >= clock_set && _log[i].time < before) {
+            removed++;
+        } else {
+            _log[kept++] = _log[i];
+        }
+    }
+    _log_count = kept;
+    _log_dirty |= removed > 0;
+    return removed;
+}
+
+/* Header: "MCL", version, record size (2), count (2). */
+size_t Node::saveLog(uint8_t *out, size_t size) const
+{
+    size_t need = 8 + sizeof(_log[0]) * _log_count;
+    if (size < need) {
+        return 0;
+    }
+    uint16_t rec = sizeof(_log[0]), count = (uint16_t)_log_count;
+    memcpy(out, "MCL1", 4);
+    memcpy(out + 4, &rec, 2);
+    memcpy(out + 6, &count, 2);
+    memcpy(out + 8, _log, sizeof(_log[0]) * _log_count);
+    return need;
+}
+
+bool Node::loadLog(const uint8_t *data, size_t len)
+{
+    uint16_t rec = 0, count = 0;
+    if (len < 8 || memcmp(data, "MCL1", 4) != 0) {
+        return false;
+    }
+    memcpy(&rec, data + 4, 2);
+    memcpy(&count, data + 6, 2);
+    if (rec != sizeof(_log[0]) || count > MC_MESH_LOG_MAX || len < 8 + (size_t)rec * count) {
+        return false;
+    }
+    memcpy(_log, data + 8, (size_t)rec * count);
+    _log_count = count;
+    for (size_t i = 0; i < _log_count; i++) {
+        _log[i].text[MC_MESH_TEXT_MAX] = '\0';
+        _log[i].peer[MC_MESH_NAME_MAX - 1] = '\0';
+        if (_log[i].seq > _seq) {
+            _seq = _log[i].seq;
+        }
+        if (_log[i].state == MC_MESH_MSG_SENT) {
+            _log[i].state = MC_MESH_MSG_FAILED; /* nobody waits for its ack any more */
+        }
+    }
+    return true;
+}
+
+/* ---- sending ------------------------------------------------------------- */
 
 static void copy_text(char *dst, size_t size, const char *src)
 {
     snprintf(dst, size, "%s", src ? src : "");
+}
+
+void Node::trackAck(uint32_t ack, uint32_t seq, uint32_t timeout)
+{
+    Pending *slot = &_pending[0];
+    uint32_t oldest = 0;
+    uint32_t now = hooks.now_ms(hooks.ctx);
+    for (Pending &p : _pending) {
+        if (!p.ack) {
+            slot = &p;
+            break;
+        }
+        if (now - p.deadline > oldest) { /* all busy: the one waiting longest */
+            oldest = now - p.deadline;
+            slot = &p;
+        }
+    }
+    *slot = {ack, seq, now + timeout};
+}
+
+/* One send of a direct message; the last attempt goes by flood. */
+mc_err_t Node::sendAttempt(mc_mesh_message_t *m)
+{
+    ContactInfo *c = lookupContactByPubKey(m->key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return MC_ERR_NOT_FOUND;
+    }
+    if (m->attempt + 1 >= MC_MESH_ATTEMPTS && c->out_path_len != OUT_PATH_UNKNOWN) {
+        resetPathTo(*c);
+    }
+    uint32_t ack = 0, timeout = 0;
+    if (sendMessage(*c, m->time, m->attempt, m->text, ack, timeout) == MSG_SEND_FAILED) {
+        return MC_ERR_IO;
+    }
+    m->attempt++;
+    m->state = MC_MESH_MSG_SENT;
+    trackAck(ack, m->seq, timeout);
+    return MC_OK;
 }
 
 mc_err_t Node::send(const uint8_t key[MC_MESH_KEY_LEN], const char *text)
@@ -404,29 +728,26 @@ mc_err_t Node::send(const uint8_t key[MC_MESH_KEY_LEN], const char *text)
     if (!c) {
         return MC_ERR_NOT_FOUND;
     }
-    uint32_t ts = getRTCClock()->getCurrentTimeUnique();
-    uint32_t ack = 0, timeout = 0;
-    int r = sendMessage(*c, ts, 0, text, ack, timeout);
-    if (r == MSG_SEND_FAILED) {
-        return MC_ERR_IO;
-    }
     mc_mesh_message_t *m = logNew();
-    m->time = ts;
+    m->time = getRTCClock()->getCurrentTimeUnique();
     memcpy(m->key, key, MC_MESH_KEY_LEN);
     copy_text(m->peer, sizeof(m->peer), c->name);
     copy_text(m->text, sizeof(m->text), text);
     m->channel = MC_MESH_DIRECT;
-    m->state = MC_MESH_MSG_SENT;
-    Pending *slot = &_pending[0];
-    for (Pending &p : _pending) {
-        if (!p.ack) {
-            slot = &p;
-            break;
-        }
+    if (sendAttempt(m) != MC_OK) {
+        _log_count--; /* not sent: not logged */
+        return MC_ERR_IO;
     }
-    *slot = {ack, m->seq, hooks.now_ms(hooks.ctx) + timeout};
     logChanged(m);
     return MC_OK;
+}
+
+void Node::sendFloodScoped(const mesh::GroupChannel &channel, mesh::Packet *pkt, uint32_t delay_millis)
+{
+    if (_pending_channel_seq) {
+        tables.watch(pkt, _pending_channel_seq);
+    }
+    BaseChatMesh::sendFloodScoped(channel, pkt, delay_millis);
 }
 
 mc_err_t Node::sendChannel(uint8_t slot, const char *text)
@@ -436,10 +757,14 @@ mc_err_t Node::sendChannel(uint8_t slot, const char *text)
         return MC_ERR_NOT_FOUND;
     }
     uint32_t ts = getRTCClock()->getCurrentTimeUnique();
-    if (!sendGroupMessage(ts, d.channel, _name, text, (int)strlen(text))) {
+    mc_mesh_message_t *m = logNew();
+    _pending_channel_seq = m->seq;
+    bool ok = sendGroupMessage(ts, d.channel, _name, text, (int)strlen(text));
+    _pending_channel_seq = 0;
+    if (!ok) {
+        _log_count--;
         return MC_ERR_IO;
     }
-    mc_mesh_message_t *m = logNew();
     m->time = ts;
     m->channel = slot;
     copy_text(m->peer, sizeof(m->peer), _name);
@@ -449,28 +774,85 @@ mc_err_t Node::sendChannel(uint8_t slot, const char *text)
     return MC_OK;
 }
 
+mc_err_t Node::resend(uint32_t seq)
+{
+    mc_mesh_message_t *m = findSeq(seq);
+    if (!m) {
+        return MC_ERR_NOT_FOUND;
+    }
+    if (m->state == MC_MESH_MSG_IN || m->channel == MC_MESH_GONE) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (m->channel != MC_MESH_DIRECT) {
+        /* the same packet again: who has it drops it, who missed it gets it */
+        ChannelDetails d;
+        if (!channelUsed(m->channel) || !getChannel(m->channel, d)) {
+            return MC_ERR_NOT_FOUND;
+        }
+        _pending_channel_seq = m->seq;
+        bool ok = sendGroupMessage(m->time, d.channel, _name, m->text, (int)strlen(m->text));
+        _pending_channel_seq = 0;
+        return ok ? MC_OK : MC_ERR_IO;
+    }
+    if (m->state == MC_MESH_MSG_FAILED) {
+        m->attempt = MC_MESH_ATTEMPTS - 1; /* a failed one: straight to flood */
+    }
+    mc_err_t err = sendAttempt(m);
+    if (err == MC_OK) {
+        logChanged(m);
+    }
+    return err;
+}
+
 ContactInfo *Node::processAck(const uint8_t *data)
 {
     uint32_t ack;
     memcpy(&ack, data, 4);
     for (Pending &p : _pending) {
-        if (p.ack && p.ack == ack) {
-            mc_mesh_message_t *m = findSeq(p.seq);
-            p.ack = 0;
-            if (m && m->state != MC_MESH_MSG_DELIVERED) {
-                m->state = MC_MESH_MSG_DELIVERED;
-                logChanged(m);
-                return lookupContactByPubKey(m->key, MC_MESH_KEY_LEN);
+        if (!p.ack || p.ack != ack) {
+            continue;
+        }
+        uint32_t seq = p.seq;
+        for (Pending &q : _pending) { /* earlier attempts are answered too */
+            if (q.seq == seq) {
+                q.ack = 0;
             }
+        }
+        mc_mesh_message_t *m = findSeq(seq);
+        if (m && m->state != MC_MESH_MSG_DELIVERED) {
+            m->state = MC_MESH_MSG_DELIVERED;
+            logChanged(m);
+            return lookupContactByPubKey(m->key, MC_MESH_KEY_LEN);
         }
     }
     return nullptr;
+}
+
+/* ---- receiving ----------------------------------------------------------- */
+
+/* MeshCore reports a newly stored contact with is_new = false; compare before and after. */
+void Node::onAdvertRecv(mesh::Packet *packet, const mesh::Identity &id, uint32_t timestamp, const uint8_t *app_data,
+                        size_t app_data_len)
+{
+    bool known = lookupContactByPubKey(id.pub_key, PUB_KEY_SIZE) != nullptr;
+    BaseChatMesh::onAdvertRecv(packet, id, timestamp, app_data, app_data_len);
+    ContactInfo *c = known ? nullptr : lookupContactByPubKey(id.pub_key, PUB_KEY_SIZE);
+    if (c && hooks.new_contact) {
+        hooks.new_contact(hooks.ctx, c->name);
+    }
 }
 
 void Node::onDiscoveredContact(ContactInfo &, bool, uint8_t, const uint8_t *)
 {
     if (hooks.contacts_changed) {
         hooks.contacts_changed(hooks.ctx);
+    }
+}
+
+void Node::onContactsFull()
+{
+    if (hooks.contacts_full) {
+        hooks.contacts_full(hooks.ctx);
     }
 }
 
@@ -481,7 +863,18 @@ void Node::onContactPathUpdated(const ContactInfo &)
     }
 }
 
-void Node::onMessageRecv(const ContactInfo &from, mesh::Packet *, uint32_t sender_timestamp, const char *text)
+static uint8_t hops_of(const mesh::Packet *pkt, uint8_t known_path)
+{
+    if (!pkt) {
+        return 0xFF;
+    }
+    if (pkt->isRouteFlood()) {
+        return pkt->getPathHashCount();
+    }
+    return known_path == OUT_PATH_UNKNOWN ? 0xFF : (uint8_t)(known_path & 63);
+}
+
+void Node::onMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t sender_timestamp, const char *text)
 {
     mc_mesh_message_t *m = logNew();
     m->time = sender_timestamp;
@@ -490,6 +883,9 @@ void Node::onMessageRecv(const ContactInfo &from, mesh::Packet *, uint32_t sende
     copy_text(m->text, sizeof(m->text), text);
     m->channel = MC_MESH_DIRECT;
     m->state = MC_MESH_MSG_IN;
+    m->hops = hops_of(pkt, from.out_path_len);
+    m->snr_x4 = pkt ? pkt->_snr : 0;
+    m->flags = MC_MESH_MSGF_UNREAD;
     logChanged(m);
 }
 
@@ -499,25 +895,33 @@ void Node::onSignedMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uint3
     onMessageRecv(from, pkt, sender_timestamp, text);
 }
 
-void Node::onChannelMessageRecv(const mesh::GroupChannel &ch, mesh::Packet *, uint32_t timestamp, const char *text)
+void Node::onChannelMessageRecv(const mesh::GroupChannel &ch, mesh::Packet *pkt, uint32_t timestamp, const char *text)
 {
     int slot = findChannelIdx(ch);
     if (slot < 0) {
         return;
     }
     /* Channel messages read "<sender>: <text>". */
+    char peer[MC_MESH_NAME_MAX] = "";
+    const char *body = text;
+    const char *sep = strstr(text, ": ");
+    if (sep && (size_t)(sep - text) < sizeof(peer)) {
+        memcpy(peer, text, (size_t)(sep - text));
+        peer[sep - text] = '\0';
+        body = sep + 2;
+    }
+    if (peer[0] && isBlocked(peer)) {
+        return;
+    }
     mc_mesh_message_t *m = logNew();
     m->time = timestamp;
     m->channel = (uint8_t)slot;
-    const char *sep = strstr(text, ": ");
-    if (sep && (size_t)(sep - text) < sizeof(m->peer)) {
-        memcpy(m->peer, text, (size_t)(sep - text));
-        m->peer[sep - text] = '\0';
-        copy_text(m->text, sizeof(m->text), sep + 2);
-    } else {
-        copy_text(m->text, sizeof(m->text), text);
-    }
+    copy_text(m->peer, sizeof(m->peer), peer);
+    copy_text(m->text, sizeof(m->text), body);
     m->state = MC_MESH_MSG_IN;
+    m->hops = hops_of(pkt, OUT_PATH_UNKNOWN);
+    m->snr_x4 = pkt ? pkt->_snr : 0;
+    m->flags = (uint8_t)(MC_MESH_MSGF_UNREAD | (mentionsMe(body) ? MC_MESH_MSGF_MENTION : 0));
     logChanged(m);
 }
 

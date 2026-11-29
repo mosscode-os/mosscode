@@ -8,7 +8,7 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
-| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_messages`, `apps/app_notes`, `apps/app_settings`, `apps/app_store` | Uhr, Beispiel-App, Nachrichten (MeshCore), Notizen, Einstellungen, Store (C, nutzen nur `mc_gate.h`); WebAssembly-Apps kommen von der SD-Karte |
+| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_meshcore`, `apps/app_notes`, `apps/app_settings`, `apps/app_store` | Uhr, Beispiel-App, MeshCore, Notizen, Einstellungen, Store (C, nutzen nur `mc_gate.h`); WebAssembly-Apps kommen von der SD-Karte |
 | L5 Shell, WASM, Pakete | `mc_shell`, `mc_wasm`, `mc_pkg` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab; `mc_pkg` findet, prüft und meldet signierte Apps von der SD-Karte an |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
 | L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_power`, `mc_alarm`, `mc_radio`, `mc_mesh`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Ruhezustand und Akku, Wecker und Timer, LoRa-Funk (Einstellungen, Sendezeit) und MeshCore-Knoten (Identität, Kontakte, Nachrichten), Absturzbuch und abgesicherter Modus |
@@ -97,7 +97,7 @@ Den offiziellen Katalog baut [mosscode-os/spores](https://github.com/mosscode-os
 ./build-host/mc_sim --sd build-host/demo-sd --catalog-key build-host/demo-catalog.key.pub
 ```
 
-## Nachrichten (MeshCore)
+## MeshCore
 
 Das OS ist ein MeshCore-Client (Companion ohne Telefon): `mc_mesh` betreibt einen Knoten aus der MeshCore-Bibliothek (Version companion-v1.18.0) und spricht damit mit allen MeshCore-Geräten und -Repeatern. Standardfunk wie MeshCore EU/UK (schmal): 869,618 MHz, 62,5 kHz, SF8, CR 4/5. Die Identität (Ed25519) entsteht beim ersten Start und bleibt in den Einstellungen, ebenso Name, bis zu 32 Kontakte und die eigenen Kanäle. Der Knoten leitet keine Pakete weiter. Frequenz, Bandbreite, SF und Sendeleistung stehen in den Einstellungen unter „Funk“ (Voreinstellungen EU/UK schmal und Portugal 868, sonst eigene Werte).
 

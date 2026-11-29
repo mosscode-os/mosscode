@@ -11,6 +11,8 @@ namespace {
 
 uint32_t g_now = 1000; /* fake milliseconds, the test advances them */
 bool g_link = true;    /* false: packets are lost */
+int g_drop = 0;        /* this many next packets are lost */
+bool g_echo = false;   /* every packet also comes back to its sender (as from a repeater) */
 
 /* One end of the loopback: what the other end sent waits here. */
 struct End {
@@ -42,9 +44,17 @@ bool ep_send(void *ctx, const uint8_t *data, int len)
     End *e = static_cast<End *>(ctx);
     e->sending = true;
     End *p = e->peer;
+    if (g_drop > 0) {
+        g_drop--;
+        return true;
+    }
     if (g_link && p->count < 8) {
         memcpy(p->inbox[p->count], data, (size_t)len);
         p->inbox_len[p->count++] = len;
+    }
+    if (g_echo && e->count < 8) {
+        memcpy(e->inbox[e->count], data, (size_t)len);
+        e->inbox_len[e->count++] = len;
     }
     return true;
 }
@@ -78,6 +88,12 @@ uint32_t epoch(void *)
 }
 
 int g_contacts_changed;
+int g_new_contacts;
+
+void on_new_contact(void *, const char *)
+{
+    g_new_contacts++;
+}
 mc_mesh_message_t g_last;
 int g_messages;
 
@@ -97,7 +113,7 @@ mosscode::RadioPort port(End *e)
     return {e, ep_recv, ep_send, ep_done, nullptr, ep_airtime, ep_sf};
 }
 
-const mosscode::NodeHooks HOOKS = {nullptr, on_contacts, on_message, now_ms, epoch};
+const mosscode::NodeHooks HOOKS = {nullptr, on_contacts, on_message, now_ms, epoch, on_new_contact, nullptr};
 
 void run(Node &a, Node &b, int ms)
 {
@@ -144,6 +160,7 @@ extern "C" void test_mesh(void)
     CHECK(find_contact(*a, "Bert", &cb));
     CHECK(memcmp(ca.key, ka, MC_MESH_KEY_LEN) == 0);
     CHECK(g_contacts_changed >= 2);
+    CHECK_EQ(g_new_contacts, 2);
 
     /* a direct message arrives and is confirmed */
     CHECK_EQ(b->send(ka, "Hallo Anna, Grüße vom Bach"), MC_OK);
@@ -154,9 +171,37 @@ extern "C" void test_mesh(void)
     CHECK_STR(m.peer, "Bert");
     CHECK_STR(m.text, "Hallo Anna, Grüße vom Bach");
     CHECK_EQ(m.channel, MC_MESH_DIRECT);
+    CHECK(m.flags & MC_MESH_MSGF_UNREAD);
+    CHECK_EQ(m.hops, 0);   /* a neighbour */
+    CHECK_EQ(m.snr_x4, 40); /* 10 dB */
+    a->markRead(MC_MESH_DIRECT, kb);
+    CHECK(a->message(0, &m) && !(m.flags & MC_MESH_MSGF_UNREAD));
     CHECK(b->message(0, &m));
     CHECK_EQ(m.state, MC_MESH_MSG_DELIVERED);
+    CHECK_EQ(m.attempt, 1);
     uint8_t unknown[MC_MESH_KEY_LEN] = {1, 2, 3, 4, 5, 6};
+
+    /* the first send is lost: the retry gets through */
+    g_drop = 1;
+    CHECK_EQ(b->send(ka, "Zweiter Versuch"), MC_OK);
+    run(*a, *b, 15000);
+    CHECK(b->message(0, &m));
+    CHECK_EQ(m.state, MC_MESH_MSG_DELIVERED);
+    CHECK_EQ(m.attempt, 2);
+    CHECK(a->message(0, &m));
+    CHECK_STR(m.text, "Zweiter Versuch");
+
+    /* contact details, favourite and muted, path */
+    mc_mesh_contact_info_t ci;
+    CHECK(b->contactInfo(ka, &ci));
+    CHECK_STR(ci.name, "Anna");
+    CHECK_EQ(memcmp(ci.pub, ka, MC_MESH_KEY_LEN), 0);
+    CHECK(ci.path_len != 0xFF); /* learned from the messages */
+    CHECK(b->setContactFlags(ka, MC_MESH_CF_FAVOURITE | MC_MESH_CF_MUTED | 0x10));
+    CHECK_EQ(b->contactFlags(ka), MC_MESH_CF_FAVOURITE | MC_MESH_CF_MUTED); /* other bits stay */
+    CHECK(b->resetPath(ka));
+    CHECK(b->contactInfo(ka, &ci) && ci.path_len == 0xFF);
+    CHECK(!b->contactInfo(unknown, &ci));
     CHECK_EQ(b->send(unknown, "x"), MC_ERR_NOT_FOUND);
 
     /* public channel */
@@ -166,6 +211,28 @@ extern "C" void test_mesh(void)
     CHECK_EQ(m.channel, 0);
     CHECK_STR(m.peer, "Anna");
     CHECK_STR(m.text, "Hallo alle");
+
+    /* repeaters pass it on: counted at the sender */
+    g_echo = true;
+    CHECK_EQ(a->sendChannel(0, "Wer hört mich?"), MC_OK);
+    run(*a, *b, 5000);
+    g_echo = false;
+    CHECK(a->message(0, &m));
+    CHECK_STR(m.text, "Wer hört mich?");
+    CHECK(m.repeats >= 1);
+
+    /* a mention, a blocked sender */
+    CHECK_EQ(b->sendChannel(0, "@[Anna] kommst du?"), MC_OK);
+    run(*a, *b, 5000);
+    CHECK(a->message(0, &m));
+    CHECK(m.flags & MC_MESH_MSGF_MENTION);
+    char blocked[1][MC_MESH_NAME_MAX] = {"Bert"};
+    a->setBlocked(blocked, 1);
+    size_t before_block = a->messageCount();
+    CHECK_EQ(b->sendChannel(0, "nicht zu sehen"), MC_OK);
+    run(*a, *b, 5000);
+    CHECK_EQ(a->messageCount(), before_block);
+    a->setBlocked(blocked, 0);
 
     /* hashtag channel: both find it by its name */
     uint8_t sa = 0, sb = 0;
@@ -227,7 +294,42 @@ extern "C" void test_mesh(void)
     CHECK(b->message(0, &m));
     CHECK_STR(m.text, "Hörst du mich?");
     CHECK_EQ(m.state, MC_MESH_MSG_FAILED);
+    CHECK_EQ(m.attempt, MC_MESH_ATTEMPTS);
     g_link = true;
+    /* sent again by hand: arrives */
+    CHECK_EQ(b->resend(m.seq), MC_OK);
+    run(*a, *b, 10000);
+    CHECK(b->message(0, &m));
+    CHECK_STR(m.text, "Hörst du mich?");
+    CHECK_EQ(m.state, MC_MESH_MSG_DELIVERED);
+    CHECK(a->message(0, &m));
+    CHECK_STR(m.text, "Hörst du mich?");
+
+    /* deleting, clearing, the stored log */
+    CHECK(a->message(0, &m));
+    CHECK(a->deleteMessage(m.seq));
+    CHECK(!a->deleteMessage(m.seq));
+    static uint8_t logbuf[8 + sizeof(mc_mesh_message_t) * MC_MESH_LOG_MAX];
+    size_t loglen = a->saveLog(logbuf, sizeof(logbuf));
+    CHECK(loglen > 8);
+    size_t count = a->messageCount();
+    CHECK(a->clearChat(0, nullptr) > 0);
+    CHECK(a->messageCount() < count);
+    CHECK(a->loadLog(logbuf, loglen));
+    CHECK_EQ(a->messageCount(), count);
+    /* retention: only messages older than the limit go */
+    CHECK_EQ(a->pruneChannel(0, 1795000000u), 0u);
+    CHECK(a->pruneChannel(0, 1795000000u + g_now / 1000u + 1) > 0);
+    CHECK(a->messageCount() < count);
+    CHECK(a->loadLog(logbuf, loglen));
+    logbuf[0] = 'X';
+    CHECK(!a->loadLog(logbuf, loglen));
+    CHECK_EQ(a->channelRename(sa, "#moos2"), MC_OK);
+    CHECK(a->channel(sa, &cha));
+    CHECK_STR(cha.name, "#moos2");
+    CHECK_EQ(a->channelRename(3, "x"), MC_ERR_NOT_FOUND);
+    CHECK(a->advertLocal());
+    run(*a, *b, 2000);
 
     /* forgetting a contact */
     size_t before = b->contactCount();
@@ -244,7 +346,7 @@ extern "C" void test_mesh(void)
     size_t id_len = a->identity(id, sizeof(id));
     size_t blob_len = a->saveContacts(blob, sizeof(blob));
     CHECK(id_len >= 64);
-    CHECK_EQ(blob_len, 135);
+    CHECK_EQ(blob_len, 147);
     static End ec;
     ec.peer = &eb;
     static Node *c = new Node(port(&ec), HOOKS);

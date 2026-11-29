@@ -6,8 +6,8 @@
 extern "C" {
 #endif
 
-extern const mc_app_manifest_t app_messages_manifest;
-mc_err_t app_messages_main(mc_app_t *app);
+extern const mc_app_manifest_t app_meshcore_manifest;
+mc_err_t app_meshcore_main(mc_app_t *app);
 
 #ifdef __cplusplus
 }

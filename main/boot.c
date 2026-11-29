@@ -4,7 +4,7 @@
 
 #include "app_clock.h"
 #include "app_hello.h"
-#include "app_messages.h"
+#include "app_meshcore.h"
 #include "app_notes.h"
 #include "app_settings.h"
 #include "app_store.h"
@@ -152,21 +152,109 @@ static mc_err_t mesh_contact(uint32_t index, mc_gate_mesh_contact_t *out)
     return err;
 }
 
+static void gate_message(const mc_mesh_message_t *m, mc_gate_mesh_message_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->seq = m->seq;
+    out->time = m->time;
+    out->channel = m->channel;
+    memcpy(out->key, m->key, sizeof(out->key));
+    memcpy(out->peer, m->peer, sizeof(out->peer));
+    out->state = m->state;
+    memcpy(out->text, m->text, sizeof(out->text));
+}
+
 static mc_err_t mesh_message(uint32_t index, mc_gate_mesh_message_t *out)
 {
     mc_mesh_message_t m;
     mc_err_t err = mc_mesh_message_get(index, &m);
     if (err == MC_OK) {
-        memset(out, 0, sizeof(*out));
-        out->seq = m.seq;
-        out->time = m.time;
-        out->channel = m.channel;
-        memcpy(out->key, m.key, sizeof(out->key));
-        memcpy(out->peer, m.peer, sizeof(out->peer));
-        out->state = m.state;
-        memcpy(out->text, m.text, sizeof(out->text));
+        gate_message(&m, out);
     }
     return err;
+}
+
+static mc_err_t mesh_message_ex(uint32_t index, mc_gate_mesh_message_ex_t *out)
+{
+    mc_mesh_message_t m;
+    mc_err_t err = mc_mesh_message_get(index, &m);
+    if (err == MC_OK) {
+        gate_message(&m, &out->m);
+        out->hops = m.hops;
+        out->snr_x4 = m.snr_x4;
+        out->repeats = m.repeats;
+        out->attempt = m.attempt;
+        out->flags = m.flags;
+    }
+    return err;
+}
+
+static mc_err_t mesh_contact_info(const uint8_t key[MC_GATE_MESH_KEY_LEN], mc_gate_mesh_contact_info_t *out)
+{
+    mc_mesh_contact_info_t c;
+    mc_err_t err = mc_mesh_contact_info(key, &c);
+    if (err == MC_OK) {
+        memset(out, 0, sizeof(*out));
+        memcpy(out->name, c.name, sizeof(out->name));
+        memcpy(out->pub, c.pub, sizeof(out->pub));
+        out->type = c.type;
+        out->flags = c.flags;
+        out->path_len = c.path_len;
+        out->hash_size = c.hash_size;
+        memcpy(out->path, c.path, sizeof(out->path));
+        out->lat_e6 = c.lat_e6;
+        out->lon_e6 = c.lon_e6;
+        out->advert_time = c.advert_time;
+        out->heard = c.heard;
+    }
+    return err;
+}
+
+static mc_err_t mesh_channel_prefs(uint8_t slot, mc_gate_mesh_channel_prefs_t *out)
+{
+    mc_mesh_channel_prefs_t p;
+    mc_err_t err = mc_mesh_channel_prefs(slot, &p);
+    if (err == MC_OK) {
+        *out = (mc_gate_mesh_channel_prefs_t){.notify = p.notify, .keep_days = p.keep_days};
+    }
+    return err;
+}
+
+static mc_err_t mesh_channel_set_prefs(uint8_t slot, const mc_gate_mesh_channel_prefs_t *in)
+{
+    mc_mesh_channel_prefs_t p = {.notify = in->notify, .keep_days = in->keep_days};
+    return mc_mesh_channel_set_prefs(slot, &p);
+}
+
+static mc_err_t mesh_blocked(uint32_t index, char name[32])
+{
+    return mc_mesh_blocked(index, name);
+}
+
+static mc_err_t mesh_prefs(mc_gate_mesh_prefs_t *out)
+{
+    if (!mc_mesh_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_mesh_prefs_t p;
+    mc_mesh_get_prefs(&p);
+    *out = (mc_gate_mesh_prefs_t){.notify_new_contacts = p.notify_new_contacts};
+    return MC_OK;
+}
+
+static mc_err_t mesh_set_prefs(const mc_gate_mesh_prefs_t *in)
+{
+    mc_mesh_prefs_t p = {.notify_new_contacts = in->notify_new_contacts};
+    return mc_mesh_set_prefs(&p);
+}
+
+static mc_err_t mesh_self_pub(uint8_t out[32])
+{
+    if (!mc_mesh_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_mesh_self_pub(out);
+    return MC_OK;
 }
 
 static mc_err_t mesh_send_channel(uint32_t slot, const char *text)
@@ -283,7 +371,7 @@ static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_notes_manifest, .main = app_notes_main},
     {.manifest = &app_settings_manifest, .main = app_settings_main},
     {.manifest = &app_store_manifest, .main = app_store_main},
-    {.manifest = &app_messages_manifest, .main = app_messages_main},
+    {.manifest = &app_meshcore_manifest, .main = app_meshcore_main},
 };
 
 void mc_boot(const mc_board_t *board)
@@ -316,7 +404,7 @@ void mc_boot(const mc_board_t *board)
     /* LoRa and MeshCore */
     err = mc_radio_init(board ? board->radio : NULL);
     if (err == MC_OK && mc_radio_ready()) {
-        mc_mesh_config_t mc = {.owner_app = app_messages_manifest.id, .default_name = NULL};
+        mc_mesh_config_t mc = {.owner_app = app_meshcore_manifest.id, .default_name = NULL};
         err = mc_mesh_init(&mc);
     }
     if (err != MC_OK) {
@@ -368,6 +456,24 @@ void mc_boot(const mc_board_t *board)
         .mesh_channel = mesh_channel,
         .mesh_channel_add = mesh_channel_add,
         .mesh_channel_remove = mesh_channel_remove,
+        .mesh_message_ex = mesh_message_ex,
+        .mesh_mark_read = mc_mesh_mark_read,
+        .mesh_message_delete = mc_mesh_message_delete,
+        .mesh_chat_clear = mc_mesh_chat_clear,
+        .mesh_resend = mc_mesh_resend,
+        .mesh_contact_info = mesh_contact_info,
+        .mesh_contact_set_flags = mc_mesh_contact_set_flags,
+        .mesh_reset_path = mc_mesh_reset_path,
+        .mesh_channel_rename = mc_mesh_channel_rename,
+        .mesh_channel_prefs = mesh_channel_prefs,
+        .mesh_channel_set_prefs = mesh_channel_set_prefs,
+        .mesh_block = mc_mesh_block,
+        .mesh_blocked = mesh_blocked,
+        .mesh_prefs = mesh_prefs,
+        .mesh_set_prefs = mesh_set_prefs,
+        .mesh_advert_local = mc_mesh_advert_local,
+        .mesh_self_pub = mesh_self_pub,
+        .time_from_epoch = mc_clock_local,
         .radio_get = radio_get,
         .radio_set = radio_set,
     };

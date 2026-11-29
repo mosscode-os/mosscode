@@ -181,8 +181,9 @@ enum {
     STORE_FIRST_ITEM_Y = 190, STORE_INSTALL_Y = 321, STORE_CONFIRM_Y = 211, STORE_DETAIL_BACK_Y = 560,
     STORE_SECOND_ITEM_Y = 250, STORE_READER_INSTALL_Y = 373, STORE_READER_CONFIRM_Y = 237, TILE_ROW4_Y = 602, /* Leser */
     READER_FIRST_BOOK_Y = 140,
-    MSG_ADVERT_Y = 160, MSG_FIRST_CONTACT_Y = 270, MSG_INPUT_Y = 170, MSG_CHAT_BACK_Y = 266,
-    MSG_CHANNEL_INPUT_Y = 345,
+    MC_SETTINGS_Y = 376, MC_ADVERT_Y = 230, MC_SETTINGS_BACK_Y = 550, MC_CONTACTS_Y = 226,
+    MC_FIRST_CONTACT_Y = 306, MC_WRITE_Y = 414, MC_INPUT_Y = 180, MC_FIRST_MSG_Y = 186, MC_MSG_BACK_Y = 288,
+    MC_CHAT_BACK_Y = 356, MC_ADD_Y = 326, MC_ADD_INPUT_Y = 125, MC_CHANNEL_SETTINGS_Y = 340,
     STORE_THIRD_ITEM_Y = 310, STORE_RADIOLOG_INSTALL_Y = 373, STORE_RADIOLOG_CONFIRM_Y = 237,
     TILE_ROW5_Y = 720, /* Funkbuch */
 };
@@ -287,58 +288,72 @@ static void run_demo(bool headless)
     shot(); /* 16 second page */
     tap(BACK_X, BACK_Y);
 
-    tap(TILE2_X, TILE_ROW3_Y); /* Nachrichten (MeshCore) */
-    tap(240, MSG_ADVERT_Y);    /* Bekannt machen */
-    pump(7000);                /* the echo partner answers with its advert */
-    shot(); /* 17 messages: contacts */
-    tap(240, MSG_FIRST_CONTACT_Y);
+    tap(TILE2_X, TILE_ROW3_Y);     /* MeshCore */
+    tap(240, MC_SETTINGS_Y);       /* Einstellungen */
+    tap(240, MC_ADVERT_Y);         /* Bekannt machen (ganzes Netz) */
+    pump(7000);                    /* the echo partner answers with its advert */
+    tap(240, MC_SETTINGS_BACK_Y);  /* "← Chats" */
+    tap(240, MC_CONTACTS_Y);       /* Kontakte */
+    shot(); /* 17 MeshCore: contacts */
+    tap(240, MC_FIRST_CONTACT_Y);
     pump(400);
-    tap(240, MSG_INPUT_Y);
+    shot(); /* 18 contact details */
+    tap(240, MC_WRITE_Y);          /* Nachricht schreiben */
+    pump(400);
+    tap(240, MC_INPUT_Y);
     type("hallo moos\n");
-    pump(6000);                /* sent, confirmed, echo back */
-    shot(); /* 18 chat */
-    tap(240, MSG_CHAT_BACK_Y); /* "← Zurück" */
+    pump(6000);                    /* sent, confirmed, echo back */
+    shot(); /* 19 chat */
+    tap(240, MC_FIRST_MSG_Y);      /* own message: details */
     pump(400);
-    tap(240, MSG_CHANNEL_INPUT_Y);
-    type("moos\n");             /* a new private channel */
+    shot(); /* 20 message details */
+    tap(240, MC_MSG_BACK_Y);       /* "← Zurück" */
+    tap(240, MC_CHAT_BACK_Y);      /* "← Chats" */
     pump(400);
-    shot(); /* 19 channel with its key */
+    shot(); /* 21 chats */
+    tap(240, MC_ADD_Y);            /* Kanal hinzufügen */
+    tap(240, MC_ADD_INPUT_Y);
+    type("moos\n");                 /* a new private channel */
+    pump(400);
+    tap(240, MC_CHANNEL_SETTINGS_Y);
+    pump(400);
+    shot(); /* 22 channel settings with its key */
     tap(BACK_X, BACK_Y);
 
     tap(TILE1_X, TILE_ROW3_Y); /* Store: the radio log uses the mesh imports */
     tap(240, STORE_SECOND_ITEM_Y);
-    shot(); /* 20 radiolog details */
+    shot(); /* 23 radiolog details */
     tap(240, STORE_RADIOLOG_INSTALL_Y);
-    shot(); /* 21 radiolog rights */
+    shot(); /* 24 radiolog rights */
     tap(240, STORE_RADIOLOG_CONFIRM_Y);
     mc_tasks_wait_idle(1000);
     tap(BACK_X, BACK_Y);
     pump(400);
-    shot(); /* 22 home with Funkbuch */
+    shot(); /* 25 home with Funkbuch */
     tap(TILE1_X, TILE_ROW5_Y);
     pump(2500);
-    shot(); /* 23 Funkbuch */
+    shot(); /* 26 Funkbuch */
     tap(BACK_X, BACK_Y);
 
     tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
     tap(420, SET_LIGHT_Y);     /* light on */
     tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 24 settings with frontlight */
+    shot(); /* 27 settings with frontlight */
     swipe(240, 700, 320);
     sim_panel_poll(&s_panel);
-    shot(); /* 25 settings: radio */
+    shot(); /* 28 settings: radio */
     tap(BACK_X, BACK_Y);
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 26 home with notifications and frontlight */
+    shot(); /* 29 home with notifications and frontlight */
 
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
     pump(400);
-    shot(); /* 27 standby */
+    shot(); /* 30 standby */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
@@ -350,7 +365,7 @@ static void run_demo(bool headless)
         SDL_Delay(10);
     }
     pump(600);
-    shot(); /* 28 timer rings */
+    shot(); /* 31 timer rings */
     tap(240, 400); /* tap: stop */
     pump(400);
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");

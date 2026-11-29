@@ -58,6 +58,17 @@ mc_err_t mc_clock_epoch(uint32_t *out)
     return MC_OK;
 }
 
+static void from_tm(const struct tm *t, mc_datetime_t *out)
+{
+    out->year = (int16_t)(t->tm_year + 1900);
+    out->month = (int8_t)(t->tm_mon + 1);
+    out->day = (int8_t)t->tm_mday;
+    out->hour = (int8_t)t->tm_hour;
+    out->minute = (int8_t)t->tm_min;
+    out->second = (int8_t)t->tm_sec;
+    out->weekday = (int8_t)((t->tm_wday + 6) % 7);
+}
+
 mc_err_t mc_clock_now(mc_datetime_t *out)
 {
     if (!out) {
@@ -68,13 +79,21 @@ mc_err_t mc_clock_now(mc_datetime_t *out)
     if (!localtime_r(&now, &tm) || tm.tm_year + 1900 < MC_CLOCK_MIN_YEAR) {
         return MC_ERR_NOT_FOUND;
     }
-    out->year = (int16_t)(tm.tm_year + 1900);
-    out->month = (int8_t)(tm.tm_mon + 1);
-    out->day = (int8_t)tm.tm_mday;
-    out->hour = (int8_t)tm.tm_hour;
-    out->minute = (int8_t)tm.tm_min;
-    out->second = (int8_t)tm.tm_sec;
-    out->weekday = (int8_t)((tm.tm_wday + 6) % 7);
+    from_tm(&tm, out);
+    return MC_OK;
+}
+
+mc_err_t mc_clock_local(uint32_t epoch, mc_datetime_t *out)
+{
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    time_t t = (time_t)epoch;
+    struct tm tm;
+    if (!localtime_r(&t, &tm)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    from_tm(&tm, out);
     return MC_OK;
 }
 

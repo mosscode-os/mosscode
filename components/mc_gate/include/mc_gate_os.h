@@ -56,6 +56,24 @@ typedef struct {
     mc_err_t (*mesh_channel)(uint32_t slot, mc_gate_mesh_channel_t *out);
     mc_err_t (*mesh_channel_add)(const char *name, const char *psk, uint32_t *slot);
     mc_err_t (*mesh_channel_remove)(uint32_t slot);
+    mc_err_t (*mesh_message_ex)(uint32_t index, mc_gate_mesh_message_ex_t *out);
+    mc_err_t (*mesh_mark_read)(uint8_t channel, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+    mc_err_t (*mesh_message_delete)(uint32_t seq);
+    mc_err_t (*mesh_chat_clear)(uint8_t channel, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+    mc_err_t (*mesh_resend)(uint32_t seq);
+    mc_err_t (*mesh_contact_info)(const uint8_t key[MC_GATE_MESH_KEY_LEN], mc_gate_mesh_contact_info_t *out);
+    mc_err_t (*mesh_contact_set_flags)(const uint8_t key[MC_GATE_MESH_KEY_LEN], uint8_t flags);
+    mc_err_t (*mesh_reset_path)(const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+    mc_err_t (*mesh_channel_rename)(uint8_t slot, const char *name);
+    mc_err_t (*mesh_channel_prefs)(uint8_t slot, mc_gate_mesh_channel_prefs_t *out);
+    mc_err_t (*mesh_channel_set_prefs)(uint8_t slot, const mc_gate_mesh_channel_prefs_t *prefs);
+    mc_err_t (*mesh_block)(const char *name, bool blocked);
+    mc_err_t (*mesh_blocked)(uint32_t index, char name[32]);
+    mc_err_t (*mesh_prefs)(mc_gate_mesh_prefs_t *out);
+    mc_err_t (*mesh_set_prefs)(const mc_gate_mesh_prefs_t *prefs);
+    mc_err_t (*mesh_advert_local)(void);
+    mc_err_t (*mesh_self_pub)(uint8_t out[32]);
+    mc_err_t (*time_from_epoch)(uint32_t epoch, mc_datetime_t *out);
     mc_err_t (*radio_get)(mc_gate_radio_t *out);
     mc_err_t (*radio_set)(const mc_gate_radio_t *cfg);
 
@@ -125,6 +143,24 @@ typedef enum {
     MC_OP_MESH_CHANNEL_REMOVE,
     MC_OP_RADIO_GET,
     MC_OP_RADIO_SET,
+    MC_OP_MESH_MESSAGE_EX,
+    MC_OP_MESH_MARK_READ,
+    MC_OP_MESH_MESSAGE_DELETE,
+    MC_OP_MESH_CHAT_CLEAR,
+    MC_OP_MESH_RESEND,
+    MC_OP_MESH_CONTACT_INFO,
+    MC_OP_MESH_CONTACT_SET_FLAGS,
+    MC_OP_MESH_RESET_PATH,
+    MC_OP_MESH_CHANNEL_RENAME,
+    MC_OP_MESH_CHANNEL_PREFS,
+    MC_OP_MESH_CHANNEL_SET_PREFS,
+    MC_OP_MESH_BLOCK,
+    MC_OP_MESH_BLOCKED,
+    MC_OP_MESH_PREFS,
+    MC_OP_MESH_SET_PREFS,
+    MC_OP_MESH_ADVERT_LOCAL,
+    MC_OP_TIME_FROM_EPOCH,
+    MC_OP_MESH_SELF_PUB,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 
