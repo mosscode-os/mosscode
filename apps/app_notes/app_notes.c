@@ -7,7 +7,7 @@
 const mc_app_manifest_t app_notes_manifest = {
     .id = "os.mosscode.notes",
     .name = "Notizen",
-    .version = "0.1.0",
+    .version = "0.2.0",
     .caps = 0,
     .psram_kib = 16,
     .stack_kib = 6,
@@ -71,6 +71,7 @@ static void show(notes_t *n)
     mc_gate_ui_add(n->app, MC_UI_ROOT, MC_UI_LIST, NULL, &n->list);
     for (int i = 0; i < n->count; i++) {
         mc_gate_ui_add(n->app, n->list, MC_UI_LIST_ITEM, n->notes[i], &n->items[i]);
+        mc_gate_ui_set_icon(n->app, n->items[i], MC_ICON_CHECK);
     }
 }
 

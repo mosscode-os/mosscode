@@ -145,6 +145,11 @@ static int32_t n_ui_get_text(wasm_exec_env_t env, int32_t id, char *buf, uint32_
     return mc_gate_ui_get_text(app_of(env), id, buf, size);
 }
 
+static int32_t n_ui_set_icon(wasm_exec_env_t env, int32_t id, const char *icon)
+{
+    return mc_gate_ui_set_icon(app_of(env), id, icon);
+}
+
 static int32_t n_ui_remove(wasm_exec_env_t env, int32_t id)
 {
     return mc_gate_ui_remove(app_of(env), id);
@@ -420,6 +425,7 @@ static NativeSymbol s_natives[] = {
     {"mc_ui_get_text", (void *)n_ui_get_text, "(i*~)i", NULL},
     {"mc_ui_remove", (void *)n_ui_remove, "(i)i", NULL},
     {"mc_ui_next_event", (void *)n_ui_next_event, "(ii)i", NULL},
+    {"mc_ui_set_icon", (void *)n_ui_set_icon, "(i$)i", NULL},
     {"mc_kv_get", (void *)n_kv_get, "($*~)i", NULL},
     {"mc_kv_set", (void *)n_kv_set, "($*~)i", NULL},
     {"mc_time_now_ms", (void *)n_time_now_ms, "()I", NULL},

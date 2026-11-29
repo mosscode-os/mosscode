@@ -166,6 +166,9 @@ static void test_manifest(void)
     CHECK(mc_spore_abi_ok("0.1", 0, 2));
     CHECK(!mc_spore_abi_ok("0.3", 0, 2));
     CHECK(!mc_spore_abi_ok("1.0", 0, 9));
+    CHECK(mc_spore_abi_ok("0.10", 0, 10)); /* minor versions are numbers: 0.10 is after 0.9 */
+    CHECK(!mc_spore_abi_ok("0.10", 0, 9));
+    CHECK(mc_spore_abi_ok("0.9", 0, 10));
 
     const char a[2][MC_SPORE_CAP_MAX] = {"NET", "SD"};
     const char b[2][MC_SPORE_CAP_MAX] = {"SD", "NET"};

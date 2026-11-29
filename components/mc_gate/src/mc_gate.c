@@ -84,6 +84,12 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_MESH_ADVERT_LOCAL] = {"mesh_advert_local", MC_CAP_LORA_TX},
     [MC_OP_TIME_FROM_EPOCH] = {"time_from_epoch", 0},
     [MC_OP_MESH_SELF_PUB] = {"mesh_self_pub", MC_CAP_LORA_RX},
+    [MC_OP_UI_SET_ICON] = {"ui_set_icon", 0},
+    [MC_OP_MESH_CONTACT_ADD] = {"mesh_contact_add", MC_CAP_LORA_TX},
+    [MC_OP_MESH_SET_PATH] = {"mesh_set_path", MC_CAP_LORA_TX},
+    [MC_OP_MESH_PING] = {"mesh_ping", MC_CAP_LORA_TX},
+    [MC_OP_MESH_TRACE] = {"mesh_trace", MC_CAP_LORA_TX},
+    [MC_OP_MESH_PROBE] = {"mesh_probe", MC_CAP_LORA_RX},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -558,6 +564,53 @@ mc_err_t mc_gate_mesh_self_pub(mc_app_t *app, uint8_t out[32])
     return s_ops.mesh_self_pub ? s_ops.mesh_self_pub(out) : MC_ERR_NOT_SUPPORTED;
 }
 
+mc_err_t mc_gate_mesh_contact_add(mc_app_t *app, const uint8_t pub[32], const char *name, uint32_t type)
+{
+    ENTER(app, MC_OP_MESH_CONTACT_ADD);
+    size_t n = name ? strlen(name) : 0;
+    if (!pub || n == 0 || n >= 32 || type < 1 || type > 4) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_contact_add ? s_ops.mesh_contact_add(pub, name, (uint8_t)type) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_set_path(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const uint8_t *hashes,
+                               uint32_t n)
+{
+    ENTER(app, MC_OP_MESH_SET_PATH);
+    if (!key || n > MC_GATE_MESH_PROBE_HOPS || (n && !hashes)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_set_path ? s_ops.mesh_set_path(key, hashes, (uint8_t)n) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_ping(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN])
+{
+    ENTER(app, MC_OP_MESH_PING);
+    if (!key) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_ping ? s_ops.mesh_ping(key) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_trace(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN])
+{
+    ENTER(app, MC_OP_MESH_TRACE);
+    if (!key) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_trace ? s_ops.mesh_trace(key) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_probe(mc_app_t *app, mc_gate_mesh_probe_t *out)
+{
+    ENTER(app, MC_OP_MESH_PROBE);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_probe ? s_ops.mesh_probe(out) : MC_ERR_NOT_SUPPORTED;
+}
+
 mc_err_t mc_gate_time_from_epoch(mc_app_t *app, uint32_t epoch, mc_datetime_t *out)
 {
     ENTER(app, MC_OP_TIME_FROM_EPOCH);
@@ -787,6 +840,15 @@ mc_err_t mc_gate_ui_set_text(mc_app_t *app, mc_ui_id_t id, const char *text)
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.ui_set_text ? s_ops.ui_set_text(app->manifest->id, id, text) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ui_set_icon(mc_app_t *app, mc_ui_id_t id, const char *icon)
+{
+    ENTER(app, MC_OP_UI_SET_ICON);
+    if (icon && strlen(icon) > 8) { /* a symbol or two letters */
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.ui_set_icon ? s_ops.ui_set_icon(app->manifest->id, id, icon ? icon : "") : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_ui_set_value(mc_app_t *app, mc_ui_id_t id, int32_t value)

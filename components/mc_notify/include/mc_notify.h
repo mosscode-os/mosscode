@@ -17,6 +17,7 @@ typedef struct {
     uint32_t id; /* increasing, starts at 1 */
     char app_id[MC_APP_ID_MAX];
     char text[MC_NOTIFY_TEXT_MAX];
+    uint32_t time; /* seconds since 1970 when posted, 0 if the clock was not set */
     bool read;
 } mc_notification_t;
 

@@ -73,6 +73,11 @@ typedef struct {
     mc_err_t (*mesh_set_prefs)(const mc_gate_mesh_prefs_t *prefs);
     mc_err_t (*mesh_advert_local)(void);
     mc_err_t (*mesh_self_pub)(uint8_t out[32]);
+    mc_err_t (*mesh_contact_add)(const uint8_t pub[32], const char *name, uint8_t type);
+    mc_err_t (*mesh_set_path)(const uint8_t key[MC_GATE_MESH_KEY_LEN], const uint8_t *hashes, uint8_t n);
+    mc_err_t (*mesh_ping)(const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+    mc_err_t (*mesh_trace)(const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+    mc_err_t (*mesh_probe)(mc_gate_mesh_probe_t *out);
     mc_err_t (*time_from_epoch)(uint32_t epoch, mc_datetime_t *out);
     mc_err_t (*radio_get)(mc_gate_radio_t *out);
     mc_err_t (*radio_set)(const mc_gate_radio_t *cfg);
@@ -85,6 +90,7 @@ typedef struct {
     mc_err_t (*ui_get_text)(const char *app_id, mc_ui_id_t id, char *buf, size_t size);
     mc_err_t (*ui_remove)(const char *app_id, mc_ui_id_t id);
     mc_err_t (*ui_next_event)(const char *app_id, mc_ui_event_t *ev, uint32_t timeout_ms);
+    mc_err_t (*ui_set_icon)(const char *app_id, mc_ui_id_t id, const char *icon);
 
     /* Called by mc_gate_app_close() before the context is released. */
     void (*app_closed)(const char *app_id);
@@ -161,6 +167,12 @@ typedef enum {
     MC_OP_MESH_ADVERT_LOCAL,
     MC_OP_TIME_FROM_EPOCH,
     MC_OP_MESH_SELF_PUB,
+    MC_OP_UI_SET_ICON,
+    MC_OP_MESH_CONTACT_ADD,
+    MC_OP_MESH_SET_PATH,
+    MC_OP_MESH_PING,
+    MC_OP_MESH_TRACE,
+    MC_OP_MESH_PROBE,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

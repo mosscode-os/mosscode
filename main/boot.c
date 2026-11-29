@@ -238,14 +238,43 @@ static mc_err_t mesh_prefs(mc_gate_mesh_prefs_t *out)
     }
     mc_mesh_prefs_t p;
     mc_mesh_get_prefs(&p);
-    *out = (mc_gate_mesh_prefs_t){.notify_new_contacts = p.notify_new_contacts};
+    *out = (mc_gate_mesh_prefs_t){.notify_new_contacts = p.notify_new_contacts,
+                                  .share_position = p.share_position,
+                                  .lat_e6 = p.lat_e6,
+                                  .lon_e6 = p.lon_e6,
+                                  .advert_hours = p.advert_hours};
     return MC_OK;
 }
 
 static mc_err_t mesh_set_prefs(const mc_gate_mesh_prefs_t *in)
 {
-    mc_mesh_prefs_t p = {.notify_new_contacts = in->notify_new_contacts};
+    mc_mesh_prefs_t p = {.notify_new_contacts = in->notify_new_contacts,
+                         .share_position = in->share_position,
+                         .lat_e6 = in->lat_e6,
+                         .lon_e6 = in->lon_e6,
+                         .advert_hours = in->advert_hours};
     return mc_mesh_set_prefs(&p);
+}
+
+/* The service's probe has the gate's fields. */
+static mc_err_t mesh_probe(mc_gate_mesh_probe_t *out)
+{
+    mc_mesh_probe_t p;
+    mc_err_t err = mc_mesh_probe(&p);
+    if (err == MC_OK) {
+        memset(out, 0, sizeof(*out));
+        out->kind = p.kind;
+        out->state = p.state;
+        memcpy(out->key, p.key, sizeof(out->key));
+        out->rtt_ms = p.rtt_ms;
+        out->out_hops = p.out_hops;
+        out->back_hops = p.back_hops;
+        out->n = p.n;
+        memcpy(out->hash, p.hash, sizeof(out->hash));
+        memcpy(out->snr_x4, p.snr_x4, sizeof(out->snr_x4));
+        out->battery_mv = p.battery_mv;
+    }
+    return err;
 }
 
 static mc_err_t mesh_self_pub(uint8_t out[32])
@@ -371,8 +400,209 @@ static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_notes_manifest, .main = app_notes_main},
     {.manifest = &app_settings_manifest, .main = app_settings_main},
     {.manifest = &app_store_manifest, .main = app_store_main},
-    {.manifest = &app_meshcore_manifest, .main = app_meshcore_main},
 };
+
+/* ---- optional built-in apps -------------------------------------------------
+ * Built-in apps that are installed by default but can be removed in the store
+ * and installed there again: the radio chat (MeshCore now; Meshtastic is to
+ * take its place on the radio later). The ids of removed ones are stored;
+ * they are neither registered nor is their service started at boot. */
+
+typedef struct {
+    mc_shell_app_t app;
+    const char *description;
+    mc_err_t (*start)(void); /* its service: start, or start again */
+    void (*stop)(void);
+    void (*erase)(void);     /* its service's data, when removed without keeping data */
+} optional_app_t;
+
+/* The battery for answers to a ping (0: unknown). */
+static uint16_t battery_mv(void)
+{
+    mc_power_battery_t b;
+    return mc_power_battery(&b) == MC_OK && b.mv > 0 ? (uint16_t)b.mv : 0;
+}
+
+static mc_err_t meshcore_start(void)
+{
+    if (!mc_radio_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_err_t err = mc_mesh_restart();
+    if (err == MC_ERR_NOT_SUPPORTED) { /* first start since boot */
+        mc_mesh_config_t mc = {
+            .owner_app = app_meshcore_manifest.id, .default_name = NULL, .battery_mv = battery_mv};
+        err = mc_mesh_init(&mc);
+    }
+    return err;
+}
+
+static void meshcore_stop(void)
+{
+    mc_mesh_stop();
+}
+
+static void meshcore_erase(void)
+{
+    mc_mesh_erase_data();
+}
+
+static const optional_app_t s_optional[] = {
+    {
+        .app = {.manifest = &app_meshcore_manifest, .main = app_meshcore_main},
+        .description = "Chat über LoRa mit allen MeshCore-Geräten in Reichweite: Direktnachrichten, Kanäle, "
+                       "Kontakte. Ohne sie bleibt das Funkmodul frei für eine andere Funk-App.",
+        .start = meshcore_start,
+        .stop = meshcore_stop,
+        .erase = meshcore_erase,
+    },
+};
+#define OPTIONAL_N (sizeof(s_optional) / sizeof(s_optional[0]))
+
+static const char *BOOT_OWNER = "os.boot";
+static char s_removed[256]; /* ids of removed optional apps, each with its NUL */
+static size_t s_removed_len;
+
+static void removed_load(void)
+{
+    size_t len = sizeof(s_removed) - 1;
+    s_removed_len = mc_settings_get(BOOT_OWNER, "removed", s_removed, &len) == MC_OK ? len : 0;
+    s_removed[s_removed_len] = '\0';
+}
+
+static bool is_removed(const char *id)
+{
+    for (size_t o = 0; o < s_removed_len; o += strlen(s_removed + o) + 1) {
+        if (strcmp(s_removed + o, id) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void set_removed(const char *id, bool removed)
+{
+    char list[sizeof(s_removed)];
+    size_t n = 0;
+    for (size_t o = 0; o < s_removed_len; o += strlen(s_removed + o) + 1) {
+        size_t l = strlen(s_removed + o) + 1;
+        if (strcmp(s_removed + o, id) != 0) {
+            memcpy(list + n, s_removed + o, l);
+            n += l;
+        }
+    }
+    size_t l = strlen(id) + 1;
+    if (removed && n + l < sizeof(list)) {
+        memcpy(list + n, id, l);
+        n += l;
+    }
+    memcpy(s_removed, list, n);
+    s_removed_len = n;
+    s_removed[n] = '\0';
+    if (n) {
+        mc_settings_set(BOOT_OWNER, "removed", s_removed, n);
+    } else {
+        mc_settings_erase(BOOT_OWNER, "removed");
+    }
+}
+
+static const optional_app_t *optional_find(const char *id)
+{
+    for (size_t i = 0; id && i < OPTIONAL_N; i++) {
+        if (strcmp(s_optional[i].app.manifest->id, id) == 0) {
+            return &s_optional[i];
+        }
+    }
+    return NULL;
+}
+
+/* The store sees an optional app like one of its catalog. */
+static void optional_entry(const optional_app_t *o, mc_store_entry_t *out)
+{
+    const mc_app_manifest_t *m = o->app.manifest;
+    bool installed = !is_removed(m->id);
+    memset(out, 0, sizeof(*out));
+    snprintf(out->id, sizeof(out->id), "%s", m->id);
+    snprintf(out->name, sizeof(out->name), "%s", m->name);
+    snprintf(out->version, sizeof(out->version), "%s", m->version);
+    snprintf(out->installed, sizeof(out->installed), "%s", installed ? m->version : "");
+    snprintf(out->category, sizeof(out->category), "Eingebaut");
+    snprintf(out->description, sizeof(out->description), "%s", o->description);
+    out->caps = m->caps;
+    out->state = installed ? MC_STORE_INSTALLED : MC_STORE_AVAILABLE;
+    out->verified = true;
+}
+
+static mc_err_t store_entry(uint32_t i, mc_store_entry_t *out)
+{
+    if (i < OPTIONAL_N) {
+        optional_entry(&s_optional[i], out);
+        return MC_OK;
+    }
+    return mc_pkg_store_entry(i - (uint32_t)OPTIONAL_N, out);
+}
+
+static mc_err_t store_installed(uint32_t i, mc_store_entry_t *out)
+{
+    for (size_t k = 0; k < OPTIONAL_N; k++) {
+        if (!is_removed(s_optional[k].app.manifest->id) && i-- == 0) {
+            optional_entry(&s_optional[k], out);
+            return MC_OK;
+        }
+    }
+    return mc_pkg_store_installed(i, out);
+}
+
+static mc_err_t store_install(const char *id)
+{
+    const optional_app_t *o = optional_find(id);
+    if (!o) {
+        return mc_pkg_store_install(id);
+    }
+    if (!is_removed(id)) {
+        return MC_OK;
+    }
+    mc_err_t err = mc_shell_register(&o->app);
+    if (err != MC_OK) {
+        return err;
+    }
+    set_removed(id, false);
+    if (o->start && (err = o->start()) != MC_OK) {
+        MC_LOGW(TAG, "%s: service did not start: %s", id, mc_err_name(err)); /* the app tells */
+    }
+    MC_LOGI(TAG, "%s installed again", id);
+    return MC_OK;
+}
+
+static mc_err_t store_remove(const char *id, bool keep_data)
+{
+    const optional_app_t *o = optional_find(id);
+    if (!o) {
+        return mc_pkg_store_remove(id, keep_data);
+    }
+    if (is_removed(id)) {
+        return MC_OK;
+    }
+    if (mc_shell_running(id)) {
+        return MC_ERR_INVALID_STATE;
+    }
+    mc_err_t err = mc_shell_unregister(id);
+    if (err != MC_OK && err != MC_ERR_NOT_FOUND) {
+        return err;
+    }
+    if (o->stop) {
+        o->stop();
+    }
+    set_removed(id, true);
+    if (!keep_data) {
+        if (o->erase) {
+            o->erase();
+        }
+        mc_settings_erase_owner(id); /* the app's own store */
+    }
+    MC_LOGI(TAG, "%s removed%s", id, keep_data ? ", data kept" : "");
+    return MC_OK;
+}
 
 void mc_boot(const mc_board_t *board)
 {
@@ -384,6 +614,7 @@ void mc_boot(const mc_board_t *board)
         MC_LOGE(TAG, "settings unavailable: %s", mc_err_name(err));
     }
     mc_crash_boot();
+    removed_load();
 
     if (board && board->panel) {
         err = mc_display_init(board->panel);
@@ -401,14 +632,16 @@ void mc_boot(const mc_board_t *board)
     if (err != MC_OK) {
         MC_LOGE(TAG, "alarms: %s", mc_err_name(err));
     }
-    /* LoRa and MeshCore */
+    /* LoRa, and the services of the installed optional apps (MeshCore) */
     err = mc_radio_init(board ? board->radio : NULL);
-    if (err == MC_OK && mc_radio_ready()) {
-        mc_mesh_config_t mc = {.owner_app = app_meshcore_manifest.id, .default_name = NULL};
-        err = mc_mesh_init(&mc);
-    }
     if (err != MC_OK) {
-        MC_LOGE(TAG, "radio/mesh: %s", mc_err_name(err));
+        MC_LOGE(TAG, "radio: %s", mc_err_name(err));
+    }
+    for (size_t i = 0; i < OPTIONAL_N; i++) {
+        const optional_app_t *o = &s_optional[i];
+        if (!is_removed(o->app.manifest->id) && o->start && (err = o->start()) != MC_OK) {
+            MC_LOGE(TAG, "%s: %s", o->app.manifest->id, mc_err_name(err));
+        }
     }
     err = mc_power_init(board ? board->power : NULL);
     if (err != MC_OK) {
@@ -428,10 +661,10 @@ void mc_boot(const mc_board_t *board)
         .devmode_get = devmode_get,
         .devmode_set = mc_pkg_set_dev_mode,
         .store_load = mc_pkg_store_load,
-        .store_entry = mc_pkg_store_entry,
-        .store_installed = mc_pkg_store_installed,
-        .store_install = mc_pkg_store_install,
-        .store_remove = mc_pkg_store_remove,
+        .store_entry = store_entry,
+        .store_installed = store_installed,
+        .store_install = store_install,
+        .store_remove = store_remove,
         .power_info = power_info,
         .power_set_idle = mc_power_set_idle_timeout_s,
         .power_sleep = mc_power_sleep_now,
@@ -473,6 +706,11 @@ void mc_boot(const mc_board_t *board)
         .mesh_set_prefs = mesh_set_prefs,
         .mesh_advert_local = mc_mesh_advert_local,
         .mesh_self_pub = mesh_self_pub,
+        .mesh_contact_add = mc_mesh_contact_add,
+        .mesh_set_path = mc_mesh_set_path,
+        .mesh_ping = mc_mesh_ping,
+        .mesh_trace = mc_mesh_trace,
+        .mesh_probe = mesh_probe,
         .time_from_epoch = mc_clock_local,
         .radio_get = radio_get,
         .radio_set = radio_set,
@@ -486,6 +724,14 @@ void mc_boot(const mc_board_t *board)
         err = mc_shell_register(&s_builtin_apps[i]);
         if (err != MC_OK) {
             MC_LOGE(TAG, "cannot register %s: %s", s_builtin_apps[i].manifest->id, mc_err_name(err));
+        }
+    }
+    for (size_t i = 0; i < OPTIONAL_N; i++) {
+        if (!is_removed(s_optional[i].app.manifest->id)) {
+            err = mc_shell_register(&s_optional[i].app);
+            if (err != MC_OK) {
+                MC_LOGE(TAG, "cannot register %s: %s", s_optional[i].app.manifest->id, mc_err_name(err));
+            }
         }
     }
     /* WebAssembly apps come from the microSD card (store or developer mode). */

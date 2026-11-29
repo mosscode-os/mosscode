@@ -108,12 +108,17 @@ void on_message(void *, const mc_mesh_message_t *m)
     g_messages++;
 }
 
+uint16_t battery(void *)
+{
+    return 3712;
+}
+
 mosscode::RadioPort port(End *e)
 {
     return {e, ep_recv, ep_send, ep_done, nullptr, ep_airtime, ep_sf};
 }
 
-const mosscode::NodeHooks HOOKS = {nullptr, on_contacts, on_message, now_ms, epoch, on_new_contact, nullptr};
+const mosscode::NodeHooks HOOKS = {nullptr, on_contacts, on_message, now_ms, epoch, on_new_contact, nullptr, battery};
 
 void run(Node &a, Node &b, int ms)
 {
@@ -367,5 +372,84 @@ extern "C" void test_mesh(void)
     CHECK(c->message(0, &m));
     CHECK_EQ(m.state, MC_MESH_MSG_DELIVERED);
     CHECK(g_messages > 0);
+
+    /* ping: a flood request finds the path, the answer carries the battery */
+    CHECK(c->resetPath(kb));
+    CHECK_EQ(c->ping(kb), MC_OK);
+    mc_mesh_probe_t pr;
+    c->probe(&pr);
+    CHECK_EQ(pr.kind, MC_MESH_PROBE_PING);
+    CHECK_EQ(pr.state, MC_MESH_PROBE_WAITING);
+    run(*c, *b, 5000);
+    c->probe(&pr);
+    CHECK_EQ(pr.state, MC_MESH_PROBE_DONE);
+    CHECK_EQ(memcmp(pr.key, kb, MC_MESH_KEY_LEN), 0);
+    CHECK(pr.rtt_ms > 0);
+    CHECK_EQ(pr.out_hops, 0);
+    CHECK_EQ(pr.battery_mv, 3710);
+    CHECK(c->contactInfo(kb, &ci) && ci.path_len == 0); /* the path it found: direct */
+    CHECK_EQ(c->ping(unknown), MC_ERR_NOT_FOUND);
+    /* no answer */
+    g_link = false;
+    CHECK_EQ(c->ping(kb), MC_OK);
+    run(*c, *b, 30000);
+    c->probe(&pr);
+    CHECK_EQ(pr.state, MC_MESH_PROBE_NO_ANSWER);
+    g_link = true;
+
+    /* a path set by hand */
+    const uint8_t hops[2] = {0xA1, 0x7F};
+    CHECK(c->setPath(kb, hops, 2));
+    CHECK(c->contactInfo(kb, &ci) && ci.path_len == 2 && ci.path[0] == 0xA1 && ci.path[1] == 0x7F);
+    CHECK(!c->setPath(unknown, hops, 2));
+    /* trace needs repeaters on the way: Bert is a direct neighbour that does not repeat */
+    CHECK(c->setPath(kb, nullptr, 0));
+    CHECK_EQ(c->trace(kb), MC_ERR_INVALID_STATE);
+    CHECK(c->resetPath(kb));
+    CHECK_EQ(c->trace(kb), MC_ERR_INVALID_STATE);
+    CHECK_EQ(c->trace(unknown), MC_ERR_NOT_FOUND);
+    /* through a (silent) repeater: no answer in time */
+    CHECK(c->setPath(kb, hops, 1));
+    CHECK_EQ(c->trace(kb), MC_OK);
+    c->probe(&pr);
+    CHECK_EQ(pr.kind, MC_MESH_PROBE_TRACE);
+    CHECK_EQ(pr.n, 1);
+    CHECK_EQ(pr.hash[0], 0xA1);
+    run(*c, *b, 10000);
+    c->probe(&pr);
+    CHECK_EQ(pr.state, MC_MESH_PROBE_NO_ANSWER);
+    CHECK(c->resetPath(kb));
+
+    /* contacts added by their key (from a link or a QR code) */
+    uint8_t pub[32];
+    for (int i = 0; i < 32; i++) {
+        pub[i] = (uint8_t)(0x40 + i);
+    }
+    size_t had = c->contactCount();
+    CHECK_EQ(c->addContactKey(pub, "Turm am Hang", 2), MC_OK);
+    CHECK_EQ(c->contactCount(), had + 1);
+    CHECK(c->contactInfo(pub, &ci));
+    CHECK_STR(ci.name, "Turm am Hang");
+    CHECK_EQ(ci.type, 2);
+    CHECK_EQ(ci.path_len, 0xFF);
+    CHECK_EQ(c->addContactKey(pub, "Turm", 2), MC_OK); /* known: renamed */
+    CHECK_EQ(c->contactCount(), had + 1);
+    CHECK(c->contactInfo(pub, &ci));
+    CHECK_STR(ci.name, "Turm");
+    CHECK_EQ(c->addContactKey(pub, "x", 7), MC_ERR_INVALID_ARG);
+    CHECK_EQ(c->addContactKey(pub, "", 1), MC_ERR_INVALID_ARG);
+    CHECK(c->removeContact(pub));
+
+    /* reset (MeshCore removed without its data, then installed again): a new node */
+    CHECK(a->contactCount() > 0 && a->messageCount() > 0);
+    CHECK(a->channel(sa, &cha));
+    a->resetState();
+    uint8_t knew[MC_MESH_KEY_LEN];
+    a->selfKey(knew);
+    CHECK(memcmp(knew, ka, MC_MESH_KEY_LEN) != 0);
+    CHECK_EQ(a->contactCount(), 0u);
+    CHECK_EQ(a->messageCount(), 0u);
+    CHECK(!a->channel(sa, &cha));
+    CHECK(a->channel(0, &cha)); /* the public channel stays */
     /* The nodes stay (like the OS node they live for the whole run). */
 }

@@ -94,7 +94,11 @@ static const struct {
     {"image", MC_ICON_IMAGE},       {"mail", MC_ICON_ENVELOPE}, {"bell", MC_ICON_BELL},
     {"edit", MC_ICON_EDIT},         {"wifi", MC_ICON_WIFI},   {"gps", MC_ICON_GPS},
     {"call", MC_ICON_CALL},         {"folder", MC_ICON_DIRECTORY}, {"refresh", MC_ICON_REFRESH},
-    {"file", MC_ICON_FILE},
+    {"file", MC_ICON_FILE},         {"clock", MC_ICON_CLOCK}, {"book", MC_ICON_BOOK},
+    {"sliders", MC_ICON_SLIDERS},   {"tower", MC_ICON_TOWER}, {"smile", MC_ICON_SMILE},
+    {"comment", MC_ICON_COMMENT},   {"user", MC_ICON_USER},   {"search", MC_ICON_SEARCH},
+    {"seedling", MC_ICON_SEEDLING}, {"leaf", MC_ICON_LEAF},   {"info", MC_ICON_INFO},
+    {"star", MC_ICON_STAR},         {"lock", MC_ICON_LOCK},
 };
 
 /* Fills the gate manifest from the parsed app.json. */

@@ -1,30 +1,52 @@
 /* Status bar, home screen and foreground switching. All LVGL calls run under
- * the UI lock; the notify listener only sets a flag that a UI timer picks up. */
+ * the UI lock; the notify listener only sets a flag that a UI timer picks up.
+ *
+ * Look ("moss cushion"): a paper status bar, on the home screen a black clock
+ * card with a moss cushion, round app icons with a count of their unread
+ * notifications, and the newest notifications as cards. */
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "lvgl.h"
-#include "mc_fonts.h"
+#include "mc_alarm.h"
+#include "mc_art.h"
 #include "mc_clock.h"
 #include "mc_display.h"
-#include "mc_log.h"
-#include "mc_alarm.h"
+#include "mc_fonts.h"
 #include "mc_lock.h"
+#include "mc_log.h"
 #include "mc_notify.h"
 #include "mc_power.h"
 #include "mc_shell_internal.h"
 
-enum { BAR_H = 48, NOTIFY_SHOWN = 4, TILE_W = 212, TILE_H = 140, KB_H = 280 };
+enum {
+    BAR_H = 44,
+    KB_H = 280,
+    NOTIFY_SHOWN = 3,  /* cards on the home screen */
+    PAD = 16,          /* page margin */
+    ICON_D = 80,       /* round app icon */
+    TILE_W = 106,      /* 4 tiles in 448 px with 8 px gaps */
+    CARD_H = 200,
+};
+
+#define INK lv_color_hex(MC_COLOR_INK)
+#define DARK lv_color_hex(MC_COLOR_DARK)
+#define LIGHT lv_color_hex(MC_COLOR_LIGHT)
+#define PAPER lv_color_hex(MC_COLOR_PAPER)
 
 static bool s_started;
 static atomic_bool s_notify_dirty;
 static atomic_bool s_apps_dirty;
-static lv_obj_t *s_grid; /* app tiles on the home screen */
+static lv_obj_t *s_grid;          /* app icons on the home screen */
+static lv_obj_t *s_back;          /* status bar: "Mosscode", or a pill back to the home screen */
 static lv_obj_t *s_title;
-static lv_obj_t *s_badge;
-static lv_obj_t *s_clock;
+static lv_obj_t *s_badge;         /* status bar: bell with the unread count */
+static lv_obj_t *s_badge_label;
+static lv_obj_t *s_clock;         /* status bar time (apps only; the home card shows it) */
+static lv_obj_t *s_card_date, *s_card_time, *s_card_info;
 static int s_clock_minute = -1;
+static char s_info_shown[64];
 static lv_obj_t *s_battery;
 static int s_battery_shown = -2;  /* percent * 2 + charging, to skip unchanged texts */
 static uint32_t s_battery_ticks;
@@ -36,9 +58,13 @@ static bool s_ring_changed;
 static lv_obj_t *s_home;
 static lv_obj_t *s_app_area;
 static lv_obj_t *s_notify_box;
+static lv_obj_t *s_notify_clear;
 static mc_shell_entry_t *s_fg;
 static lv_obj_t *s_kb;
 static _Atomic(const char *) s_fg_id;
+
+static const char *const MONTHS[12] = {"Januar", "Februar", "März", "April", "Mai", "Juni",
+                                       "Juli", "August", "September", "Oktober", "November", "Dezember"};
 
 void *mc_shell_app_area(void)
 {
@@ -60,6 +86,36 @@ static void set_hidden(lv_obj_t *obj, bool hidden)
     if (obj) {
         lv_obj_set_hidden(obj, hidden);
     }
+}
+
+/* A plain container without the theme's surface; it lets taps through to
+ * its clickable parent (rows, cards) unless made clickable itself. */
+static lv_obj_t *box(lv_obj_t *parent)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_clickable(o, false);
+    return o;
+}
+
+static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, const char *text)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_label_set_text(l, text);
+    return l;
+}
+
+/* Icon of an app: its symbol, or the first letter of its name. */
+static lv_obj_t *app_icon(lv_obj_t *parent, const mc_app_manifest_t *m, bool big)
+{
+    const char *name = m->name ? m->name : m->id;
+    if (m->icon) {
+        return label(parent, big ? &mc_font_icons_32 : &mc_font_icons_20, m->icon);
+    }
+    lv_obj_t *l = label(parent, big ? &mc_font_28 : &mc_font_20, "");
+    lv_label_set_text_fmt(l, "%c", name[0]);
+    return l;
 }
 
 /* ---- OS keyboard (German QWERTZ) ----------------------------------------- */
@@ -135,14 +191,17 @@ void mc_shell_show_locked(mc_shell_entry_t *e)
     atomic_store(&s_fg_id, e ? e->app.manifest->id : NULL);
     set_hidden(s_home, e != NULL);
     set_hidden(s_app_area, e == NULL);
+    set_hidden(s_clock, e == NULL); /* the home screen shows the time on its card */
     if (e) {
         set_hidden(mc_shell_appui_page(e), false);
         lv_label_set_text_fmt(s_title, LV_SYMBOL_LEFT " %s", e->app.manifest->name ? e->app.manifest->name
                                                                                    : e->app.manifest->id);
+        lv_obj_set_style_bg_opa(s_back, LV_OPA_COVER, 0);
     } else {
         lv_label_set_text(s_title, "Mosscode");
+        lv_obj_set_style_bg_opa(s_back, LV_OPA_TRANSP, 0);
     }
-    lv_obj_set_clickable(s_title, e != NULL);
+    lv_obj_set_clickable(s_back, e != NULL);
 }
 
 static void on_notify_change(void *ctx)
@@ -151,39 +210,244 @@ static void on_notify_change(void *ctx)
     atomic_store(&s_notify_dirty, true);
 }
 
+/* ---- home screen: app icons ------------------------------------------------ */
+
+static void app_clicked(lv_event_t *ev)
+{
+    mc_shell_entry_t *e = lv_event_get_user_data(ev);
+    mc_err_t err = mc_shell_open_locked(e);
+    if (err != MC_OK) {
+        MC_LOGW("mc_shell", "cannot open %s: %s", e->app.manifest->id, mc_err_name(err));
+    }
+}
+
+/* Unread notifications of an app. */
+static unsigned unread_of(const mc_notification_t *list, size_t n, const char *app_id)
+{
+    unsigned count = 0;
+    for (size_t i = 0; i < n; i++) {
+        count += !list[i].read && strcmp(list[i].app_id, app_id) == 0;
+    }
+    return count;
+}
+
+/* Round icon with the name below, and the unread count at its corner. */
+static void add_tile(lv_obj_t *parent, mc_shell_entry_t *e, unsigned unread)
+{
+    const mc_app_manifest_t *m = e->app.manifest;
+    lv_obj_t *tile = box(parent);
+    lv_obj_set_size(tile, TILE_W, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(tile, 8, 0);
+
+    lv_obj_t *icon = lv_button_create(tile);
+    lv_obj_set_size(icon, ICON_D, ICON_D);
+    lv_obj_set_style_bg_color(icon, LIGHT, 0);
+    lv_obj_set_style_border_width(icon, 0, 0);
+    lv_obj_set_style_pad_all(icon, 0, 0);
+    lv_obj_set_overflow_visible(icon, true); /* the count sits on the corner */
+    lv_obj_set_ext_click_area(icon, 12);
+    lv_obj_add_event_cb(icon, app_clicked, LV_EVENT_CLICKED, e);
+    lv_obj_center(app_icon(icon, m, true));
+
+    lv_obj_t *name = label(tile, &mc_font_16, m->name ? m->name : m->id);
+    lv_obj_set_width(name, LV_PCT(100));
+    lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_clickable(name, true); /* the name opens the app too */
+    lv_obj_add_event_cb(name, app_clicked, LV_EVENT_CLICKED, e);
+
+    if (unread) {
+        lv_obj_t *badge = label(icon, &mc_font_16, "");
+        lv_label_set_text_fmt(badge, "%u", unread);
+        lv_obj_set_style_min_width(badge, 30, 0);
+        lv_obj_set_height(badge, 30);
+        lv_obj_set_style_pad_hor(badge, 6, 0);
+        lv_obj_set_style_pad_top(badge, 2, 0);
+        lv_obj_set_style_text_align(badge, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_bg_color(badge, INK, 0);
+        lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_color(badge, PAPER, 0);
+        lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_color(badge, PAPER, 0);
+        lv_obj_set_style_border_width(badge, 3, 0);
+        lv_obj_align(badge, LV_ALIGN_TOP_RIGHT, 8, -6);
+    }
+}
+
+static void fill_grid(void)
+{
+    mc_notification_t list[MC_NOTIFY_MAX];
+    size_t n = mc_notify_list(list, MC_NOTIFY_MAX);
+    for (size_t i = 0;; i++) {
+        mc_shell_entry_t *e = mc_shell_entry(i);
+        if (!e) {
+            break;
+        }
+        add_tile(s_grid, e, unread_of(list, n, e->app.manifest->id));
+    }
+}
+
+static void rebuild_grid(void)
+{
+    lv_obj_clean(s_grid);
+    fill_grid();
+}
+
+static void update_notifications(void);
+
+/* The notification cards point at apps too: both are rebuilt. */
+void mc_shell_ui_apps_changed_locked(void)
+{
+    if (!s_grid) {
+        return;
+    }
+    update_notifications();
+}
+
+void mc_shell_ui_apps_changed(void)
+{
+    atomic_store(&s_apps_dirty, true);
+}
+
+/* ---- home screen: notifications --------------------------------------------- */
+
+static void notification_clicked(lv_event_t *ev)
+{
+    mc_shell_entry_t *e = lv_event_get_user_data(ev);
+    if (e) {
+        mc_shell_open_locked(e);
+    }
+}
+
+static void clear_clicked(lv_event_t *ev)
+{
+    (void)ev;
+    mc_notify_clear(); /* the listener schedules the update */
+}
+
+static void add_notification(const mc_notification_t *n)
+{
+    mc_shell_entry_t *e = mc_shell_find(n->app_id);
+    lv_obj_t *card = box(s_notify_box);
+    lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_color(card, PAPER, 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(card, INK, 0);
+    lv_obj_set_style_border_width(card, 2, 0);
+    lv_obj_set_style_border_width(card, 4, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(card, 22, 0);
+    lv_obj_set_style_pad_ver(card, 10, 0);
+    lv_obj_set_style_pad_hor(card, 14, 0);
+    lv_obj_set_style_pad_column(card, 14, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(card, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    if (e) {
+        lv_obj_set_clickable(card, true);
+        lv_obj_add_event_cb(card, notification_clicked, LV_EVENT_CLICKED, e);
+    }
+
+    lv_obj_t *dot = box(card);
+    lv_obj_set_size(dot, 40, 40);
+    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(dot, INK, 0);
+    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(dot, PAPER, 0);
+    if (e) {
+        lv_obj_center(app_icon(dot, e->app.manifest, false));
+    }
+
+    lv_obj_t *col = box(card);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+
+    lv_obj_t *head = box(col);
+    lv_obj_set_size(head, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_text_color(head, DARK, 0);
+    lv_obj_t *app = label(head, &mc_font_16, "");
+    lv_label_set_text_fmt(app, "%s%s", n->read ? "" : LV_SYMBOL_BULLET " ", mc_shell_app_name(n->app_id));
+    mc_datetime_t t;
+    if (n->time && mc_clock_local(n->time, &t) == MC_OK) {
+        lv_obj_t *when = label(head, &mc_font_16, "");
+        lv_label_set_text_fmt(when, "%02d:%02d", t.hour, t.minute);
+    }
+
+    lv_obj_t *text = label(col, &mc_font_20, n->text);
+    lv_obj_set_width(text, LV_PCT(100));
+    lv_obj_set_height(text, lv_font_get_line_height(&mc_font_20));
+    lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_DOTS);
+}
+
 static void update_notifications(void)
 {
     size_t unread = mc_notify_unread();
     if (unread) {
-        lv_label_set_text_fmt(s_badge, LV_SYMBOL_BELL " %u", (unsigned)unread);
-    } else {
-        lv_label_set_text(s_badge, "");
+        lv_label_set_text_fmt(s_badge_label, LV_SYMBOL_BELL " %u", (unsigned)unread);
     }
+    set_hidden(s_badge, unread == 0);
 
     lv_obj_clean(s_notify_box);
-    mc_notification_t list[NOTIFY_SHOWN];
-    size_t n = mc_notify_list(list, NOTIFY_SHOWN);
+    mc_notification_t list[MC_NOTIFY_MAX];
+    size_t n = mc_notify_list(list, MC_NOTIFY_MAX);
+    set_hidden(s_notify_clear, n == 0);
     if (n == 0) {
-        lv_obj_t *l = lv_label_create(s_notify_box);
-        lv_label_set_text(l, "Keine Mitteilungen");
-        return;
+        lv_obj_t *l = label(s_notify_box, &mc_font_16, "Keine Mitteilungen");
+        lv_obj_set_style_text_color(l, DARK, 0);
+        lv_obj_set_style_pad_left(l, 6, 0);
     }
-    for (size_t i = 0; i < n; i++) {
-        lv_obj_t *l = lv_label_create(s_notify_box);
-        lv_obj_set_width(l, LV_PCT(100));
-        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
-        lv_label_set_text_fmt(l, "%s%s: %s", list[i].read ? "" : LV_SYMBOL_RIGHT " ",
-                              mc_shell_app_name(list[i].app_id), list[i].text);
+    for (size_t i = 0; i < n && i < NOTIFY_SHOWN; i++) {
+        add_notification(&list[i]);
+    }
+    if (n > NOTIFY_SHOWN) {
+        lv_obj_t *l = label(s_notify_box, &mc_font_16, "");
+        lv_label_set_text_fmt(l, "%u weitere", (unsigned)(n - NOTIFY_SHOWN));
+        lv_obj_set_style_text_color(l, DARK, 0);
+        lv_obj_set_style_pad_left(l, 6, 0);
+    }
+    rebuild_grid(); /* the counts on the app icons */
+}
+
+/* ---- clock: status bar and home card ---------------------------------------- */
+
+/* "Wecker 7:30 · Timer bis 10:45", or what is not set. */
+static void alarm_info(const mc_datetime_t *now, char *out, size_t size)
+{
+    uint32_t best = UINT32_MAX;
+    mc_alarm_t next = {0};
+    for (int i = 0; i < MC_ALARM_MAX; i++) {
+        mc_alarm_t a;
+        if (mc_alarm_get(i, &a) == MC_OK && a.used && a.on) {
+            uint32_t ms = mc_alarm_ms_until(now, &a);
+            if (ms < best) {
+                best = ms;
+                next = a;
+            }
+        }
+    }
+    size_t o = best == UINT32_MAX ? (size_t)snprintf(out, size, "Kein Wecker")
+                                  : (size_t)snprintf(out, size, "Wecker %d:%02d", next.hour, next.minute);
+    uint32_t left = mc_alarm_timer_left_s();
+    if (left && o < size) {
+        int end = (now->hour * 60 + now->minute + (int)((left + 59) / 60)) % (24 * 60);
+        snprintf(out + o, size - o, " · Timer bis %d:%02d", end / 60, end % 60);
+    } else if (o < size) {
+        snprintf(out + o, size - o, " · Timer aus");
     }
 }
 
-/* Status bar clock; the text changes once a minute, so the panel too. */
+/* Texts change once a minute (the alarm line when it changes), so the panel too. */
 static void update_clock(void)
 {
     mc_datetime_t now;
     if (mc_clock_now(&now) != MC_OK) {
         if (s_clock_minute != -2) {
             lv_label_set_text(s_clock, "--:--");
+            lv_label_set_text(s_card_time, "--:--");
+            lv_label_set_text(s_card_date, "Uhrzeit nicht gestellt");
             s_clock_minute = -2;
         }
         return;
@@ -191,12 +455,16 @@ static void update_clock(void)
     if (now.minute != s_clock_minute) {
         s_clock_minute = now.minute;
         lv_label_set_text_fmt(s_clock, "%02d:%02d", now.hour, now.minute);
+        lv_label_set_text_fmt(s_card_time, "%02d:%02d", now.hour, now.minute);
+        lv_label_set_text_fmt(s_card_date, "%s, %d. %s", mc_clock_weekday_name(now.weekday), now.day,
+                              MONTHS[(now.month + 11) % 12]);
     }
-}
-
-void mc_shell_ui_apps_changed(void)
-{
-    atomic_store(&s_apps_dirty, true);
+    char info[sizeof(s_info_shown)];
+    alarm_info(&now, info, sizeof(info));
+    if (strcmp(info, s_info_shown) != 0) {
+        memcpy(s_info_shown, info, sizeof(info));
+        lv_label_set_text(s_card_info, info);
+    }
 }
 
 /* Battery in the status bar; read once a minute (each UI tick is 250 ms). */
@@ -223,7 +491,7 @@ static void update_battery(bool now)
                       : b.percent >= 40 ? LV_SYMBOL_BATTERY_2
                       : b.percent >= 15 ? LV_SYMBOL_BATTERY_1
                                         : LV_SYMBOL_BATTERY_EMPTY;
-    lv_label_set_text_fmt(s_battery, "%s %d%%", sym, b.percent);
+    lv_label_set_text_fmt(s_battery, "%s %d %%", sym, b.percent);
     lv_obj_set_hidden(s_battery, false);
 }
 
@@ -251,22 +519,25 @@ static void ring_show_locked(const char *text)
     s_ringing = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_ringing);
     lv_obj_set_size(s_ringing, MC_DISPLAY_W, MC_DISPLAY_H);
-    lv_obj_set_style_bg_color(s_ringing, lv_color_black(), 0);
+    lv_obj_set_style_bg_color(s_ringing, INK, 0);
     lv_obj_set_style_bg_opa(s_ringing, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_color(s_ringing, lv_color_white(), 0);
+    lv_obj_set_style_text_color(s_ringing, PAPER, 0);
     lv_obj_set_style_text_font(s_ringing, &mc_font_28, 0);
     lv_obj_set_flex_flow(s_ringing, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_ringing, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(s_ringing, 24, 0);
     lv_obj_set_clickable(s_ringing, true);
     lv_obj_add_event_cb(s_ringing, ring_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *icon = lv_label_create(s_ringing);
-    lv_obj_set_style_text_font(icon, &mc_font_mono_48, 0);
-    lv_label_set_text(icon, LV_SYMBOL_BELL);
+
+    lv_obj_t *ring = box(s_ringing);
+    lv_obj_set_size(ring, 120, 120);
+    lv_obj_set_style_radius(ring, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_border_color(ring, PAPER, 0);
+    lv_obj_set_style_border_width(ring, 4, 0);
+    lv_obj_center(label(ring, &mc_font_icons_32, LV_SYMBOL_BELL));
     lv_label_set_text(lv_label_create(s_ringing), text);
-    lv_obj_t *hint = lv_label_create(s_ringing);
-    lv_obj_set_style_text_font(hint, &mc_font_20, 0);
-    lv_label_set_text(hint, "Zum Beenden tippen");
+    lv_obj_t *hint = label(s_ringing, &mc_font_20, "Zum Beenden tippen");
+    lv_obj_set_style_text_color(hint, LIGHT, 0);
 }
 
 /* Alarm listener (alarm or power task): only notes the change. */
@@ -293,13 +564,16 @@ static void ui_timer(lv_timer_t *t)
     if (changed) {
         ring_show_locked(text);
     }
+    if (atomic_exchange(&s_notify_dirty, false)) {
+        update_notifications(); /* rebuilds the app icons too */
+        atomic_store(&s_apps_dirty, false);
+    }
     if (atomic_exchange(&s_apps_dirty, false)) {
         mc_shell_ui_apps_changed_locked();
     }
-    if (atomic_exchange(&s_notify_dirty, false)) {
-        update_notifications();
-    }
 }
+
+/* ---- status bar -------------------------------------------------------------- */
 
 static void badge_clicked(lv_event_t *e)
 {
@@ -323,151 +597,149 @@ static void title_clicked(lv_event_t *ev)
     }
 }
 
-static void app_clicked(lv_event_t *ev)
+static lv_obj_t *pill(lv_obj_t *parent)
 {
-    mc_shell_entry_t *e = lv_event_get_user_data(ev);
-    mc_err_t err = mc_shell_open_locked(e);
-    if (err != MC_OK) {
-        MC_LOGW("mc_shell", "cannot open %s: %s", e->app.manifest->id, mc_err_name(err));
-    }
+    lv_obj_t *p = box(parent);
+    lv_obj_set_size(p, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(p, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_ver(p, 3, 0);
+    lv_obj_set_style_pad_hor(p, 12, 0);
+    return p;
 }
 
 static void build_status_bar(lv_obj_t *scr)
 {
-    lv_obj_t *bar = lv_obj_create(scr);
-    lv_obj_remove_style_all(bar);
+    lv_obj_t *bar = box(scr);
     lv_obj_set_size(bar, MC_DISPLAY_W, BAR_H);
-    lv_obj_set_style_bg_color(bar, lv_color_black(), 0);
+    lv_obj_set_style_bg_color(bar, PAPER, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_text_font(bar, &mc_font_mono_20, 0); /* inherited by title, clock, bell */
+    lv_obj_set_style_pad_hor(bar, PAD, 0);
+    lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_text_color(bar, INK, 0);
 
-    s_title = lv_label_create(bar);
-    lv_label_set_text(s_title, "Mosscode");
-    lv_obj_set_style_text_color(s_title, lv_color_white(), 0);
-    lv_obj_align(s_title, LV_ALIGN_LEFT_MID, 16, 0);
+    /* Left: the name, or in an app a light pill back to the home screen. */
+    s_back = pill(bar);
+    lv_obj_set_style_pad_left(s_back, 8, 0);
+    lv_obj_set_style_bg_color(s_back, LIGHT, 0);
+    lv_obj_set_style_bg_color(s_back, INK, LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(s_back, PAPER, LV_STATE_PRESSED);
+    lv_obj_set_ext_click_area(s_back, 12);
+    lv_obj_add_event_cb(s_back, title_clicked, LV_EVENT_CLICKED, NULL);
+    s_title = label(s_back, &mc_font_20, "Mosscode");
     lv_label_set_long_mode(s_title, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_width(s_title, 300); /* long names end with "..." before the clock */
-    lv_obj_set_ext_click_area(s_title, 16);
-    lv_obj_add_event_cb(s_title, title_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_set_style_max_width(s_title, 240, 0); /* long names end with "..." */
 
-    /* Right side: bell with count, then the clock. A flex row keeps both in
-     * place when the texts change. */
-    lv_obj_t *right = lv_obj_create(bar);
-    lv_obj_remove_style_all(right);
-    lv_obj_set_size(right, LV_SIZE_CONTENT, LV_PCT(100));
+    /* Right: bell with count, battery, time. */
+    lv_obj_t *right = box(bar);
+    lv_obj_set_size(right, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(right, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(right, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(right, 20, 0);
-    lv_obj_align(right, LV_ALIGN_RIGHT_MID, -16, 0);
+    lv_obj_set_style_pad_column(right, 12, 0);
+    lv_obj_set_style_text_font(right, &mc_font_16, 0);
+
+    s_badge = pill(right);
+    lv_obj_set_style_pad_ver(s_badge, 1, 0);
+    lv_obj_set_style_pad_hor(s_badge, 9, 0);
+    lv_obj_set_style_border_color(s_badge, INK, 0);
+    lv_obj_set_style_border_width(s_badge, 2, 0);
+    lv_obj_set_style_bg_color(s_badge, INK, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(s_badge, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(s_badge, PAPER, LV_STATE_PRESSED);
+    lv_obj_set_clickable(s_badge, true);
+    lv_obj_set_ext_click_area(s_badge, 12);
+    lv_obj_add_event_cb(s_badge, badge_clicked, LV_EVENT_CLICKED, NULL);
+    s_badge_label = lv_label_create(s_badge);
+    lv_label_set_text(s_badge_label, "");
+    lv_obj_set_hidden(s_badge, true);
 
     s_battery = lv_label_create(right);
-    lv_obj_set_style_text_color(s_battery, lv_color_white(), 0);
     lv_label_set_text(s_battery, "");
     update_battery(true);
 
-    s_badge = lv_label_create(right);
-    lv_label_set_text(s_badge, "");
-    lv_obj_set_style_text_color(s_badge, lv_color_white(), 0);
-    lv_obj_set_clickable(s_badge, true);
-    lv_obj_set_ext_click_area(s_badge, 16);
-    lv_obj_add_event_cb(s_badge, badge_clicked, LV_EVENT_CLICKED, NULL);
-
     s_clock = lv_label_create(right);
-    lv_obj_set_style_text_color(s_clock, lv_color_white(), 0);
-    update_clock();
+    lv_label_set_text(s_clock, "");
+    lv_obj_set_hidden(s_clock, true);
 }
 
-static lv_obj_t *heading(lv_obj_t *parent, const char *text)
-{
-    lv_obj_t *l = lv_label_create(parent);
-    lv_label_set_text(l, text);
-    lv_obj_set_style_text_font(l, &mc_font_28, 0);
-    return l;
-}
+/* ---- home screen -------------------------------------------------------------- */
 
 static lv_obj_t *content_area(lv_obj_t *scr)
 {
     lv_obj_t *area = lv_obj_create(scr);
     lv_obj_set_size(area, MC_DISPLAY_W, MC_DISPLAY_H - BAR_H);
     lv_obj_set_pos(area, 0, BAR_H);
+    lv_obj_set_style_bg_opa(area, LV_OPA_TRANSP, 0); /* the screen shows through */
     lv_obj_set_style_border_width(area, 0, 0);
     lv_obj_set_style_radius(area, 0, 0);
     lv_obj_set_style_pad_all(area, 0, 0);
+    lv_obj_set_scrollbar_mode(area, LV_SCROLLBAR_MODE_OFF); /* no extra refreshes */
     return area;
 }
 
-/* App tile: big icon (or first letter) above the name. */
-static void add_tile(lv_obj_t *parent, mc_shell_entry_t *e)
+/* Black card with date, time and the next alarm; a moss cushion grows in its corner. */
+static void build_clock_card(lv_obj_t *parent)
 {
-    const mc_app_manifest_t *m = e->app.manifest;
-    const char *name = m->name ? m->name : m->id;
+    lv_obj_t *card = box(parent);
+    lv_obj_set_size(card, LV_PCT(100), CARD_H);
+    lv_obj_set_style_bg_color(card, INK, 0);
+    lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(card, 28, 0);
+    lv_obj_set_style_clip_corner(card, true, 0);
+    lv_obj_set_style_pad_left(card, 26, 0);
+    lv_obj_set_style_pad_top(card, 20, 0);
+    lv_obj_set_style_pad_row(card, 4, 0);
+    lv_obj_set_style_text_color(card, PAPER, 0);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
 
-    lv_obj_t *tile = lv_button_create(parent);
-    lv_obj_set_size(tile, TILE_W, TILE_H);
-    lv_obj_set_flex_flow(tile, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(tile, 10, 0);
-    lv_obj_set_style_radius(tile, 16, 0); /* surface and press style come from the theme */
-    lv_obj_add_event_cb(tile, app_clicked, LV_EVENT_CLICKED, e);
+    lv_obj_t *moss = lv_image_create(card);
+    lv_image_set_src(moss, &mc_art_moss_card);
+    lv_obj_set_floating(moss, true);
+    lv_obj_align(moss, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    lv_obj_set_style_image_recolor(moss, PAPER, 0);
+    lv_obj_set_style_image_recolor_opa(moss, LV_OPA_COVER, 0);
 
-    lv_obj_t *icon = lv_label_create(tile);
-    lv_obj_set_style_text_font(icon, &mc_font_mono_48, 0);
-    if (m->icon) {
-        lv_label_set_text(icon, m->icon);
-    } else {
-        lv_label_set_text_fmt(icon, "%c", name[0]);
-    }
-    lv_label_set_text(lv_label_create(tile), name);
-}
-
-static void fill_grid(void)
-{
-    for (size_t i = 0;; i++) {
-        mc_shell_entry_t *e = mc_shell_entry(i);
-        if (!e) {
-            break;
-        }
-        add_tile(s_grid, e);
-    }
-}
-
-void mc_shell_ui_apps_changed_locked(void)
-{
-    if (!s_grid) {
-        return;
-    }
-    lv_obj_clean(s_grid);
-    fill_grid();
+    s_card_date = label(card, &mc_font_20, "");
+    s_card_time = label(card, &mc_font_mono_72, "--:--");
+    s_card_info = label(card, &mc_font_16, "");
+    lv_obj_set_style_text_color(s_card_info, LIGHT, 0);
 }
 
 static void build_home(lv_obj_t *scr)
 {
     s_home = content_area(scr);
-    lv_obj_set_style_pad_all(s_home, 16, 0);
-    lv_obj_set_style_pad_row(s_home, 16, 0);
+    lv_obj_set_style_pad_hor(s_home, PAD, 0);
+    lv_obj_set_style_pad_top(s_home, 4, 0);
+    lv_obj_set_style_pad_bottom(s_home, PAD, 0);
+    lv_obj_set_style_pad_row(s_home, 22, 0);
     lv_obj_set_flex_flow(s_home, LV_FLEX_FLOW_COLUMN);
 
-    s_grid = lv_obj_create(s_home);
-    lv_obj_remove_style_all(s_grid);
+    build_clock_card(s_home);
+
+    s_grid = box(s_home);
     lv_obj_set_size(s_grid, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(s_grid, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_column(s_grid, 16, 0);
-    lv_obj_set_style_pad_row(s_grid, 16, 0);
+    lv_obj_set_style_pad_column(s_grid, 8, 0);
+    lv_obj_set_style_pad_row(s_grid, 18, 0);
+    lv_obj_set_style_pad_top(s_grid, 6, 0);
     fill_grid();
 
-    lv_obj_t *line = lv_obj_create(s_home);
-    lv_obj_remove_style_all(line);
-    lv_obj_set_size(line, LV_PCT(100), 2);
-    lv_obj_set_style_bg_color(line, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(line, LV_OPA_COVER, 0);
+    lv_obj_t *head = box(s_home);
+    lv_obj_set_size(head, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_hor(head, 6, 0);
+    lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    label(head, &mc_font_20, "Mitteilungen");
+    s_notify_clear = label(head, &mc_font_16, "Alle löschen");
+    lv_obj_set_style_text_decor(s_notify_clear, LV_TEXT_DECOR_UNDERLINE, 0);
+    lv_obj_set_clickable(s_notify_clear, true);
+    lv_obj_set_ext_click_area(s_notify_clear, 12);
+    lv_obj_add_event_cb(s_notify_clear, clear_clicked, LV_EVENT_CLICKED, NULL);
 
-    heading(s_home, "Mitteilungen");
-    s_notify_box = lv_obj_create(s_home);
-    lv_obj_remove_style_all(s_notify_box);
-    lv_obj_set_width(s_notify_box, LV_PCT(100));
-    lv_obj_set_height(s_notify_box, LV_SIZE_CONTENT);
+    s_notify_box = box(s_home);
+    lv_obj_set_size(s_notify_box, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(s_notify_box, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(s_notify_box, 8, 0);
+    lv_obj_set_style_pad_row(s_notify_box, 10, 0);
 
     /* App pages live here; only the foreground page is visible. */
     s_app_area = content_area(scr);
@@ -478,39 +750,81 @@ static void build_home(lv_obj_t *scr)
 
 static void standby_build_locked(void)
 {
-    s_standby = lv_obj_create(lv_layer_top());
-    lv_obj_remove_style_all(s_standby);
+    s_standby = box(lv_layer_top());
     lv_obj_set_size(s_standby, MC_DISPLAY_W, MC_DISPLAY_H);
-    lv_obj_set_style_bg_color(s_standby, lv_color_white(), 0);
+    lv_obj_set_style_bg_color(s_standby, PAPER, 0);
     lv_obj_set_style_bg_opa(s_standby, LV_OPA_COVER, 0);
     lv_obj_set_style_text_font(s_standby, &mc_font_20, 0); /* the top layer does not inherit the screen font */
-    lv_obj_set_style_text_color(s_standby, lv_color_black(), 0);
-    lv_obj_set_flex_flow(s_standby, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(s_standby, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(s_standby, 16, 0);
+    lv_obj_set_style_text_color(s_standby, INK, 0);
     lv_obj_set_clickable(s_standby, true); /* takes every touch while it shows */
 
-    lv_obj_t *name = lv_label_create(s_standby);
-    lv_obj_set_style_text_font(name, &mc_font_28, 0);
-    lv_label_set_text(name, "Mosscode");
+    lv_obj_t *moss = lv_image_create(s_standby);
+    lv_image_set_src(moss, &mc_art_moss_hill);
+    lv_obj_align(moss, LV_ALIGN_BOTTOM_MID, 0, 0);
 
     mc_datetime_t now;
-    if (mc_clock_now(&now) == MC_OK) {
-        lv_obj_t *t = lv_label_create(s_standby);
-        lv_obj_set_style_text_font(t, &mc_font_mono_48, 0);
+    bool have_time = mc_clock_now(&now) == MC_OK;
+    lv_obj_t *col = box(s_standby);
+    lv_obj_set_size(col, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(col, 14, 0);
+    lv_obj_align(col, LV_ALIGN_TOP_MID, 0, 140);
+    if (have_time) {
+        lv_obj_t *d = lv_label_create(col);
+        lv_label_set_text_fmt(d, "%s, %d. %s", mc_clock_weekday_name(now.weekday), now.day,
+                              MONTHS[(now.month + 11) % 12]);
+        lv_obj_t *t = label(col, &mc_font_mono_120, "");
         lv_label_set_text_fmt(t, "%02d:%02d", now.hour, now.minute);
-        lv_obj_t *d = lv_label_create(s_standby);
-        lv_label_set_text_fmt(d, "%s, %d.%d.%d", mc_clock_weekday_name(now.weekday), now.day, now.month, now.year);
+    } else {
+        label(col, &mc_font_28, "Mosscode");
     }
+
+    /* Pills: unread notifications, next alarm. */
+    lv_obj_t *row = box(col);
+    lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 10, 0);
+    lv_obj_set_style_pad_top(row, 10, 0);
+    lv_obj_set_style_text_font(row, &mc_font_16, 0);
+    size_t unread = mc_notify_unread();
+    if (unread) {
+        lv_obj_t *p = pill(row);
+        lv_obj_set_style_pad_ver(p, 6, 0);
+        lv_obj_set_style_pad_hor(p, 14, 0);
+        lv_obj_set_style_bg_color(p, INK, 0);
+        lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_color(p, PAPER, 0);
+        lv_obj_t *l = lv_label_create(p);
+        lv_label_set_text_fmt(l, LV_SYMBOL_BELL " %u %s", (unsigned)unread, unread == 1 ? "neue Mitteilung"
+                                                                                       : "neue Mitteilungen");
+    }
+    if (have_time) {
+        char info[64];
+        alarm_info(&now, info, sizeof(info));
+        if (strncmp(info, "Wecker", 6) == 0) {
+            char *dot = strstr(info, " · ");
+            if (dot) {
+                *dot = '\0';
+            }
+            lv_obj_t *p = pill(row);
+            lv_obj_set_style_pad_ver(p, 4, 0);
+            lv_obj_set_style_border_color(p, INK, 0);
+            lv_obj_set_style_border_width(p, 2, 0);
+            lv_label_set_text(lv_label_create(p), info);
+        }
+    }
+
     mc_power_battery_t b;
     mc_power_battery(&b);
     if (b.percent >= 0) {
-        lv_obj_t *l = lv_label_create(s_standby);
+        lv_obj_t *l = label(col, &mc_font_16, "");
+        lv_obj_set_style_text_color(l, DARK, 0);
         lv_label_set_text_fmt(l, "Akku %d %%%s", b.percent, b.charging == 1 ? ", lädt" : "");
     }
-    lv_obj_t *hint = lv_label_create(s_standby);
-    lv_obj_set_style_pad_top(hint, 40, 0);
-    lv_label_set_text(hint, "Ruhezustand – zum Aufwecken tippen");
+    lv_obj_t *hint = label(s_standby, &mc_font_16, "Tippen zum Aufwecken");
+    lv_obj_set_style_text_color(hint, DARK, 0);
+    lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -236);
 }
 
 /* Power listener (power task): standby screen before sleeping, the old
@@ -554,6 +868,7 @@ mc_err_t mc_shell_ui_start(void)
     lv_obj_clean(scr);
     build_status_bar(scr);
     build_home(scr);
+    update_clock();
     update_notifications();
     lv_timer_create(ui_timer, 250, NULL); /* cheap: only changed texts cause a refresh */
     s_started = true;

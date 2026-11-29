@@ -30,6 +30,12 @@ extern "C" {
 #define MC_DISPLAY_PARTIAL_LIMIT 10
 #define MC_DISPLAY_FULL_AREA_PCT 60
 
+/* Colors of the Mosscode look, one per panel level (0xRRGGBB). */
+#define MC_COLOR_INK    0x000000
+#define MC_COLOR_DARK   0x555555
+#define MC_COLOR_LIGHT  0xAAAAAA
+#define MC_COLOR_PAPER  0xFFFFFF
+
 typedef enum {
     MC_GRAY_BLACK = 0,
     MC_GRAY_DARK = 1,

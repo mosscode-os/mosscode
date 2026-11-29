@@ -1,13 +1,15 @@
-/* Settings: frontlight, display, energy, radio, apps (developer mode), system information. */
+/* Settings: display (frontlight, refresh), energy, radio, apps (developer mode), system
+ * information, each in a card. */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "app_settings.h"
 
 const mc_app_manifest_t app_settings_manifest = {
     .id = "os.mosscode.settings",
     .name = "Einstellungen",
-    .version = "0.1.0",
+    .version = "0.2.0",
     .caps = MC_CAP_FRONTLIGHT | MC_CAP_EPD_REFRESH | MC_CAP_SYSTEM,
     .psram_kib = 4,
     .stack_kib = 8, /* switching the developer mode checks the apps on the card */
@@ -20,7 +22,7 @@ enum { INFO_INTERVAL_MS = 30000 };
 static const struct {
     uint32_t s;
     const char *text;
-} IDLE[] = {{60, "1 Minute"}, {120, "2 Minuten"}, {300, "5 Minuten"}, {900, "15 Minuten"}, {0, "Nie"}};
+} IDLE[] = {{60, "1 min"}, {120, "2 min"}, {300, "5 min"}, {900, "15 min"}, {0, "nie"}};
 #define IDLE_N (sizeof(IDLE) / sizeof(IDLE[0]))
 
 /* Radio presets that the MeshCore sources name (platformio.ini, docs/radio_presets.md);
@@ -42,8 +44,8 @@ static const int8_t POWER[] = {22, 17, 14, 10};
 typedef struct {
     mc_app_t *app;
     mc_ui_id_t light_on, level_text, level, refresh, devmode, version, uptime, apps, notes;
-    mc_ui_id_t idle_text, idle_items[IDLE_N], sleep, battery;
-    mc_ui_id_t radio_text, radio_stats, preset_items[PRESET_N], radio_input, radio_hint, power_items[POWER_N];
+    mc_ui_id_t idle, sleep, battery;
+    mc_ui_id_t radio_text, radio_stats, preset_items[PRESET_N], radio_input, radio_hint, power;
     bool on;
     int brightness;
 } page_t;
@@ -62,18 +64,11 @@ static void show_power(page_t *p)
         return;
     }
     char t[64];
-    const char *idle = NULL;
     for (size_t i = 0; i < IDLE_N; i++) {
         if (IDLE[i].s == pi.idle_s) {
-            idle = IDLE[i].text;
+            mc_gate_ui_set_value(p->app, p->idle, (int32_t)i);
         }
     }
-    if (idle) {
-        snprintf(t, sizeof(t), "Ruhezustand nach: %s", idle);
-    } else {
-        snprintf(t, sizeof(t), "Ruhezustand nach: %u s", (unsigned)pi.idle_s);
-    }
-    mc_gate_ui_set_text(p->app, p->idle_text, t);
     if (pi.battery_percent < 0) {
         snprintf(t, sizeof(t), "Akku: unbekannt");
     } else {
@@ -117,6 +112,11 @@ static void show_radio(page_t *p)
     snprintf(t, sizeof(t), "%s · %u,%u kHz · SF%u · %d dBm\nVoreinstellung: %s", mhz, r.bw_x10 / 10, r.bw_x10 % 10,
              r.sf, r.tx_dbm, preset);
     mc_gate_ui_set_text(p->app, p->radio_text, t);
+    for (size_t i = 0; i < POWER_N; i++) {
+        if (POWER[i] == r.tx_dbm) {
+            mc_gate_ui_set_value(p->app, p->power, (int32_t)i);
+        }
+    }
     if (!r.ready) {
         snprintf(t, sizeof(t), "Das LoRa-Modul antwortet nicht.");
     } else if (r.rx) {
@@ -187,59 +187,77 @@ static mc_err_t build(page_t *p)
 {
     mc_app_t *a = p->app;
     mc_err_t err;
-#define ADD(kind, text, out)                                              \
-    do {                                                                  \
-        if ((err = mc_gate_ui_add(a, MC_UI_ROOT, kind, text, out)) != MC_OK) \
-            return err;                                                   \
+    mc_ui_id_t card = MC_UI_ROOT, list;
+#define ADD(kind, text, out)                                          \
+    do {                                                              \
+        if ((err = mc_gate_ui_add(a, card, kind, text, out)) != MC_OK) \
+            return err;                                               \
     } while (0)
-    ADD(MC_UI_HEADING, "Frontlicht", NULL);
-    ADD(MC_UI_SWITCH, "Licht an", &p->light_on);
+#define CARD()                                                                          \
+    do {                                                                                \
+        if ((err = mc_gate_ui_add(a, MC_UI_ROOT, MC_UI_CARD, NULL, &card)) != MC_OK)    \
+            return err;                                                                 \
+    } while (0)
+    ADD(MC_UI_HEADING, "Einstellungen", NULL);
+
+    CARD(); /* display */
+    ADD(MC_UI_SWITCH, "Frontlicht", &p->light_on);
+    mc_gate_ui_set_icon(a, p->light_on, MC_ICON_LIGHT);
     ADD(MC_UI_TEXT, "", &p->level_text);
     ADD(MC_UI_SLIDER, NULL, &p->level);
-    ADD(MC_UI_HEADING, "Anzeige", NULL);
-    ADD(MC_UI_TEXT, "Das E-Paper baut sich nach 10 Teilaktualisierungen selbst neu auf. Bei Schlieren hilft:", NULL);
-    ADD(MC_UI_BUTTON, "Bildschirm neu aufbauen", &p->refresh);
-    ADD(MC_UI_HEADING, "Energie", NULL);
-    ADD(MC_UI_TEXT, "", &p->idle_text);
-    mc_ui_id_t list;
     ADD(MC_UI_LIST, NULL, &list);
-    for (size_t i = 0; i < IDLE_N; i++) {
-        if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, IDLE[i].text, &p->idle_items[i])) != MC_OK) {
-            return err;
-        }
+    if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM,
+                              "Bildschirm auffrischen\nGegen Schlieren; sonst nach 10 Teilaktualisierungen",
+                              &p->refresh)) != MC_OK) {
+        return err;
     }
-    ADD(MC_UI_BUTTON, "Jetzt in den Ruhezustand", &p->sleep);
-    ADD(MC_UI_HEADING, "Funk (LoRa)", NULL);
+    mc_gate_ui_set_icon(a, p->refresh, MC_ICON_REFRESH);
+
+    CARD(); /* energy */
+    ADD(MC_UI_TEXT, "Ruhezustand nach", NULL);
+    char choice[64] = "";
+    for (size_t i = 0; i < IDLE_N; i++) {
+        snprintf(choice + strlen(choice), sizeof(choice) - strlen(choice), "%s%s", i ? "|" : "", IDLE[i].text);
+    }
+    ADD(MC_UI_CHOICE, choice, &p->idle);
+    ADD(MC_UI_LIST, NULL, &list);
+    if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, "Jetzt in den Ruhezustand", &p->sleep)) != MC_OK) {
+        return err;
+    }
+    mc_gate_ui_set_icon(a, p->sleep, MC_ICON_MOON);
+    ADD(MC_UI_TEXT, "", &p->battery);
+
+    CARD(); /* radio */
     ADD(MC_UI_TEXT, "", &p->radio_text);
     ADD(MC_UI_TEXT, "", &p->radio_stats);
-    ADD(MC_UI_TEXT, "Alle Geräte im Netz brauchen dieselbe Frequenz, Bandbreite und SF.", NULL);
     ADD(MC_UI_LIST, NULL, &list);
     for (size_t i = 0; i < PRESET_N; i++) {
         if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, PRESET[i].text, &p->preset_items[i])) != MC_OK) {
             return err;
         }
+        mc_gate_ui_set_icon(a, p->preset_items[i], MC_ICON_TOWER);
     }
     ADD(MC_UI_INPUT, "Eigene Werte: MHz kHz SF …", &p->radio_input);
-    ADD(MC_UI_TEXT, "", &p->radio_hint);
-    ADD(MC_UI_TEXT, "Sendeleistung:", NULL);
-    ADD(MC_UI_LIST, NULL, &list);
+    ADD(MC_UI_TEXT, "Alle Geräte im Netz brauchen dieselbe Frequenz, Bandbreite und SF.", &p->radio_hint);
+    ADD(MC_UI_TEXT, "Sendeleistung", NULL);
+    choice[0] = '\0';
     for (size_t i = 0; i < POWER_N; i++) {
-        char t[24];
-        snprintf(t, sizeof(t), "%d dBm", POWER[i]);
-        if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, t, &p->power_items[i])) != MC_OK) {
-            return err;
-        }
+        snprintf(choice + strlen(choice), sizeof(choice) - strlen(choice), "%s%d dBm", i ? "|" : "", POWER[i]);
     }
-    ADD(MC_UI_HEADING, "Apps", NULL);
+    ADD(MC_UI_CHOICE, choice, &p->power);
+
+    CARD(); /* apps */
     ADD(MC_UI_SWITCH, "Entwicklermodus", &p->devmode);
+    mc_gate_ui_set_icon(a, p->devmode, MC_ICON_LOCK);
     ADD(MC_UI_TEXT, "Lädt auch Apps ohne Signatur von der SD-Karte. Nur für eigene Apps einschalten.", NULL);
-    ADD(MC_UI_HEADING, "Über dieses Gerät", NULL);
+
+    CARD(); /* about */
     ADD(MC_UI_TEXT, "", &p->version);
     ADD(MC_UI_TEXT, "", &p->uptime);
-    ADD(MC_UI_TEXT, "", &p->battery);
     ADD(MC_UI_TEXT, "", &p->apps);
     ADD(MC_UI_TEXT, "", &p->notes);
 #undef ADD
+#undef CARD
     return MC_OK;
 }
 
@@ -286,6 +304,21 @@ mc_err_t app_settings_main(mc_app_t *app)
                 show_info(&p);
                 break;
             }
+            if (ev.id == p.idle) {
+                if ((size_t)ev.value < IDLE_N) {
+                    mc_gate_power_set_idle(app, IDLE[ev.value].s);
+                }
+                show_power(&p);
+                break;
+            }
+            if (ev.id == p.power) {
+                mc_gate_radio_t r;
+                if ((size_t)ev.value < POWER_N && mc_gate_radio_get(app, &r) == MC_OK) {
+                    r.tx_dbm = POWER[ev.value];
+                    set_radio(&p, &r);
+                }
+                break;
+            }
             if (ev.id == p.light_on) {
                 p.on = ev.value != 0;
             } else if (ev.id == p.level) {
@@ -300,27 +333,15 @@ mc_err_t app_settings_main(mc_app_t *app)
             } else if (ev.id == p.sleep) {
                 mc_gate_power_sleep(app);
             }
-            for (size_t i = 0; i < IDLE_N; i++) {
-                if (ev.id == p.idle_items[i]) {
-                    mc_gate_power_set_idle(app, IDLE[i].s);
-                    show_power(&p);
-                }
-            }
-            for (size_t i = 0; i < PRESET_N + POWER_N; i++) {
+            for (size_t i = 0; i < PRESET_N; i++) {
                 mc_gate_radio_t r;
-                bool preset = i < PRESET_N;
-                if (ev.id != (preset ? p.preset_items[i] : p.power_items[i - PRESET_N]) ||
-                    mc_gate_radio_get(app, &r) != MC_OK) {
+                if (ev.id != p.preset_items[i] || mc_gate_radio_get(app, &r) != MC_OK) {
                     continue;
                 }
-                if (preset) {
-                    r.freq_khz = PRESET[i].freq_khz;
-                    r.bw_x10 = PRESET[i].bw_x10;
-                    r.sf = PRESET[i].sf;
-                    r.cr = PRESET[i].cr;
-                } else {
-                    r.tx_dbm = POWER[i - PRESET_N];
-                }
+                r.freq_khz = PRESET[i].freq_khz;
+                r.bw_x10 = PRESET[i].bw_x10;
+                r.sf = PRESET[i].sf;
+                r.cr = PRESET[i].cr;
                 set_radio(&p, &r);
             }
             break;

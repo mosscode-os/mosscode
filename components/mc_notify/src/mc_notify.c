@@ -1,5 +1,6 @@
 #include <string.h>
 
+#include "mc_clock.h"
 #include "mc_lock.h"
 #include "mc_notify.h"
 
@@ -27,10 +28,13 @@ mc_err_t mc_notify_post(const char *app_id, const char *text)
     if (!mc_app_id_valid(app_id) || !text || !*text) {
         return MC_ERR_INVALID_ARG;
     }
+    uint32_t now = 0;
+    mc_clock_epoch(&now); /* stays 0 while the clock is not set */
     mc_lock(&s_lock);
     mc_notification_t *n = &s_ring[s_head];
     memset(n, 0, sizeof(*n));
     n->id = s_next_id++;
+    n->time = now;
     strncpy(n->app_id, app_id, sizeof(n->app_id) - 1);
     strncpy(n->text, text, sizeof(n->text) - 1);
     s_head = (s_head + 1) % MC_NOTIFY_MAX;

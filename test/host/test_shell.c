@@ -164,6 +164,47 @@ static mc_err_t ui_main(mc_app_t *app)
     UI_CHECK(mc_gate_ui_set_value(app, page, 2) == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_set_text(app, page, "") == MC_OK);
     UI_CHECK(mc_gate_ui_get_value(app, page, &v) == MC_OK && v == 0);
+    UI_CHECK(mc_gate_ui_remove(app, page) == MC_OK);
+
+    /* gate ABI 0.10: cards, rows with two lines, icon and count, bubbles, choice, chips */
+    mc_ui_id_t card, clist, row, bubble, choice, chips, div, img;
+    char line[64];
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_CARD, NULL, &card) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, card, MC_UI_CARD, NULL, NULL) == MC_ERR_INVALID_ARG); /* no card in a card */
+    UI_CHECK(mc_gate_ui_add(app, card, MC_UI_SWITCH, "Licht", &sw) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_icon(app, sw, MC_ICON_SETTINGS) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, card, MC_UI_LIST, NULL, &clist) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, clist, MC_UI_LIST_ITEM, "Anna\nBin am Bach", &row) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_text(app, row, line, sizeof(line)) == MC_OK && strcmp(line, "Anna\nBin am Bach") == 0);
+    UI_CHECK(mc_gate_ui_set_text(app, row, "Bert") == MC_OK);
+    UI_CHECK(mc_gate_ui_get_text(app, row, line, sizeof(line)) == MC_OK && strcmp(line, "Bert") == 0);
+    UI_CHECK(mc_gate_ui_set_value(app, row, 3) == MC_OK); /* count */
+    UI_CHECK(mc_gate_ui_set_value(app, row, 0) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_icon(app, row, "AB") == MC_OK);  /* initials */
+    UI_CHECK(mc_gate_ui_set_icon(app, row, "") == MC_OK);    /* removed */
+    UI_CHECK(mc_gate_ui_set_icon(app, row, "zu lang für ein Symbol") == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_set_icon(app, text, MC_ICON_BELL) == MC_ERR_INVALID_ARG); /* text has none */
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BUBBLE, "Hallo\n10:02 · zugestellt", &bubble) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_value(app, bubble, 1) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, bubble, &v) == MC_OK && v == 1);
+    UI_CHECK(mc_gate_ui_get_text(app, bubble, line, sizeof(line)) == MC_OK && strcmp(line, "Hallo\n10:02 · zugestellt") == 0);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_CHOICE, "1 min|2 min|nie", &choice) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_value(app, choice, 2) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, choice, &v) == MC_OK && v == 2);
+    UI_CHECK(mc_gate_ui_set_text(app, choice, "an|aus") == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_CHIPS, "OK|Bin unterwegs", &chips) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_DIVIDER, "Heute", &div) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_text(app, div, line, sizeof(line)) == MC_OK && strcmp(line, "Heute") == 0);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "moos", &img) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "gibt es nicht", NULL) == MC_ERR_NOT_FOUND);
+    mc_ui_id_t qr = 0;
+    UI_CHECK(mc_gate_ui_add(app, card, MC_UI_QR, "meshcore://contact/add?name=Moos&type=1", &qr) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_text(app, qr, "meshcore://channel/add?name=%23moos") == MC_OK);
+    UI_CHECK(mc_gate_ui_set_text(app, qr, "") == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_QR, "", NULL) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_remove(app, card) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_text(app, row, "z") == MC_ERR_NOT_FOUND); /* went with the card and its list */
+    UI_CHECK(mc_gate_ui_get_value(app, sw, &v) == MC_ERR_NOT_FOUND);
     atomic_store(&s_ui_result, 1);
 
     for (;;) {

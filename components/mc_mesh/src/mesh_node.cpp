@@ -181,14 +181,46 @@ void Node::selfKey(uint8_t out[MC_MESH_KEY_LEN]) const
     memcpy(out, self_id.pub_key, MC_MESH_KEY_LEN);
 }
 
+void Node::resetState()
+{
+    self_id = mesh::LocalIdentity(&rng);
+    resetContacts();
+    for (uint8_t slot = 1; slot < MC_MESH_CHANNELS; slot++) {
+        channelRemove(slot); /* free slots just say so */
+    }
+    _log_count = 0;
+    _log_dirty = false;
+    memset(_pending, 0, sizeof(_pending));
+    _blocked_count = 0;
+    _name[0] = '\0';
+    _probe = {};
+    _probe_tag = 0;
+}
+
 void Node::selfPub(uint8_t out[32]) const
 {
     memcpy(out, self_id.pub_key, 32);
 }
 
+/* An advert of this node, with the position if it is shared. */
+mesh::Packet *Node::selfAdvert()
+{
+    if (_share_pos && (_lat || _lon)) {
+        return createSelfAdvert(_name, _lat / 1e6, _lon / 1e6);
+    }
+    return createSelfAdvert(_name);
+}
+
+void Node::setPosition(int32_t lat_e6, int32_t lon_e6, bool share)
+{
+    _lat = lat_e6;
+    _lon = lon_e6;
+    _share_pos = share;
+}
+
 bool Node::advert()
 {
-    mesh::Packet *pkt = createSelfAdvert(_name);
+    mesh::Packet *pkt = selfAdvert();
     if (!pkt) {
         return false;
     }
@@ -198,7 +230,7 @@ bool Node::advert()
 
 bool Node::advertLocal()
 {
-    mesh::Packet *pkt = createSelfAdvert(_name);
+    mesh::Packet *pkt = selfAdvert();
     if (!pkt) {
         return false;
     }
@@ -209,6 +241,10 @@ bool Node::advertLocal()
 void Node::loop()
 {
     BaseChatMesh::loop();
+    if (_probe.state == MC_MESH_PROBE_WAITING && (int32_t)(hooks.now_ms(hooks.ctx) - _probe_deadline) > 0) {
+        _probe.state = MC_MESH_PROBE_NO_ANSWER;
+        _probe_tag = 0;
+    }
     tables.drain([this](uint32_t seq, uint8_t count) {
         mc_mesh_message_t *m = findSeq(seq);
         if (m && m->repeats != count) {
@@ -826,6 +862,202 @@ ContactInfo *Node::processAck(const uint8_t *data)
         }
     }
     return nullptr;
+}
+
+/* ---- contacts by key, paths, ping and trace -------------------------------- */
+
+mc_err_t Node::addContactKey(const uint8_t pub[32], const char *name, uint8_t type)
+{
+    size_t n = name ? strlen(name) : 0;
+    if (n == 0 || n >= sizeof(ContactInfo::name) || type < 1 || type > 4) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (memcmp(pub, self_id.pub_key, PUB_KEY_SIZE) == 0) {
+        return MC_ERR_INVALID_ARG; /* that is this node */
+    }
+    ContactInfo *c = lookupContactByPubKey(pub, PUB_KEY_SIZE);
+    if (!c) {
+        ContactInfo nc = {};
+        nc.id = mesh::Identity(pub);
+        nc.type = type; /* type 0 would land in an anonymous slot */
+        nc.out_path_len = OUT_PATH_UNKNOWN;
+        nc.lastmod = getRTCClock()->getCurrentTime();
+        if (!addContact(nc)) {
+            return MC_ERR_FULL;
+        }
+        c = lookupContactByPubKey(pub, PUB_KEY_SIZE);
+        if (!c) {
+            return MC_ERR_FULL;
+        }
+    }
+    memset(c->name, 0, sizeof(c->name));
+    memcpy(c->name, name, n);
+    c->type = type;
+    if (hooks.contacts_changed) {
+        hooks.contacts_changed(hooks.ctx);
+    }
+    return MC_OK;
+}
+
+bool Node::setPath(const uint8_t key[MC_MESH_KEY_LEN], const uint8_t *hashes, uint8_t n)
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c || n > 63 || n > MAX_PATH_SIZE) {
+        return false;
+    }
+    memcpy(c->out_path, hashes, n);
+    c->out_path_len = n; /* one byte per hop */
+    c->lastmod = getRTCClock()->getCurrentTime();
+    if (hooks.contacts_changed) {
+        hooks.contacts_changed(hooks.ctx);
+    }
+    return true;
+}
+
+static const uint8_t REQ_TELEMETRY = 0x03;  /* REQ_TYPE_GET_TELEMETRY_DATA */
+static const uint8_t PERM_BASE = 0x01;      /* TELEM_PERM_BASE: battery */
+
+mc_err_t Node::ping(const uint8_t key[MC_MESH_KEY_LEN])
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return MC_ERR_NOT_FOUND;
+    }
+    /* as the MeshCore app: a base telemetry request by flood finds the path */
+    uint8_t req[9] = {REQ_TELEMETRY, (uint8_t)~PERM_BASE, 0, 0, 0};
+    getRNG()->random(&req[5], 4); /* makes the packet unique */
+    uint8_t keep = c->out_path_len;
+    c->out_path_len = OUT_PATH_UNKNOWN;
+    uint32_t tag = 0, timeout = 0;
+    int r = sendRequest(*c, req, sizeof(req), tag, timeout);
+    c->out_path_len = keep;
+    if (r == MSG_SEND_FAILED) {
+        return MC_ERR_IO;
+    }
+    uint32_t now = hooks.now_ms(hooks.ctx);
+    _probe = {};
+    _probe.kind = MC_MESH_PROBE_PING;
+    _probe.state = MC_MESH_PROBE_WAITING;
+    memcpy(_probe.key, key, MC_MESH_KEY_LEN);
+    _probe_tag = tag;
+    _probe_start = now;
+    _probe_deadline = now + 2 * timeout + 3000; /* there and back */
+    return MC_OK;
+}
+
+mc_err_t Node::trace(const uint8_t key[MC_MESH_KEY_LEN])
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return MC_ERR_NOT_FOUND;
+    }
+    if (c->out_path_len == OUT_PATH_UNKNOWN || (c->out_path_len >> 6) != 0) {
+        return MC_ERR_INVALID_STATE; /* no path, or not of one-byte hashes */
+    }
+    /* the repeaters on the way (and the contact if it repeats), then back */
+    uint8_t there[MC_MESH_PROBE_HOPS], n = c->out_path_len & 63;
+    if (n > MC_MESH_PROBE_HOPS / 2) {
+        return MC_ERR_INVALID_STATE;
+    }
+    memcpy(there, c->out_path, n);
+    if (c->type == ADV_TYPE_REPEATER || c->type == ADV_TYPE_ROOM) {
+        there[n++] = c->id.pub_key[0];
+    }
+    if (n == 0) {
+        return MC_ERR_INVALID_STATE; /* a direct neighbour that does not repeat */
+    }
+    uint8_t path[MC_MESH_PROBE_HOPS];
+    uint8_t len = 0;
+    for (uint8_t i = 0; i < n; i++) {
+        path[len++] = there[i];
+    }
+    for (int i = (int)n - 2; i >= 0; i--) {
+        path[len++] = there[i];
+    }
+    uint32_t tag = 0;
+    getRNG()->random((uint8_t *)&tag, sizeof(tag));
+    mesh::Packet *pkt = createTrace(tag, 0, 0);
+    if (!pkt) {
+        return MC_ERR_NO_MEM;
+    }
+    sendDirect(pkt, path, len);
+    uint32_t now = hooks.now_ms(hooks.ctx);
+    uint32_t air = _radio->getEstAirtimeFor(pkt->payload_len + len + 2);
+    _probe = {};
+    _probe.kind = MC_MESH_PROBE_TRACE;
+    _probe.state = MC_MESH_PROBE_WAITING;
+    memcpy(_probe.key, key, MC_MESH_KEY_LEN);
+    _probe.n = len;
+    memcpy(_probe.hash, path, len);
+    _probe_tag = tag;
+    _probe_start = now;
+    _probe_deadline = now + calcDirectTimeoutMillisFor(air, len) + 3000;
+    return MC_OK;
+}
+
+/* A ping from someone: answer with the battery voltage (Cayenne LPP), as
+ * MeshCore nodes do; the answer travels with the path back. */
+uint8_t Node::onContactRequest(const ContactInfo &, uint32_t sender_timestamp, const uint8_t *data, uint8_t len,
+                               uint8_t *reply)
+{
+    if (len < 2 || data[0] != REQ_TELEMETRY || !(PERM_BASE & (uint8_t)~data[1])) {
+        return 0;
+    }
+    uint16_t cv = hooks.battery_mv ? (uint16_t)(hooks.battery_mv(hooks.ctx) / 10) : 0; /* 0.01 V */
+    memcpy(reply, &sender_timestamp, 4); /* the tag */
+    reply[4] = 1;   /* channel: this node */
+    reply[5] = 116; /* LPP voltage */
+    reply[6] = (uint8_t)(cv >> 8);
+    reply[7] = (uint8_t)cv;
+    return 8;
+}
+
+bool Node::onContactPathRecv(ContactInfo &from, uint8_t *in_path, uint8_t in_path_len, uint8_t *out_path,
+                             uint8_t out_path_len, uint8_t extra_type, uint8_t *extra, uint8_t extra_len)
+{
+    uint32_t tag = 0;
+    if (extra_type == PAYLOAD_TYPE_RESPONSE && extra_len > 4) {
+        memcpy(&tag, extra, 4);
+    }
+    if (!_probe_tag || tag != _probe_tag || _probe.kind != MC_MESH_PROBE_PING) {
+        return BaseChatMesh::onContactPathRecv(from, in_path, in_path_len, out_path, out_path_len, extra_type, extra,
+                                               extra_len);
+    }
+    /* the answer to our ping: keep the path it found, no reciprocal path */
+    from.out_path_len = mesh::Packet::copyPath(from.out_path, out_path, out_path_len);
+    from.lastmod = getRTCClock()->getCurrentTime();
+    onContactPathUpdated(from);
+    _probe.state = MC_MESH_PROBE_DONE;
+    _probe.rtt_ms = hooks.now_ms(hooks.ctx) - _probe_start;
+    _probe.out_hops = out_path_len & 63;
+    _probe.back_hops = in_path_len & 63;
+    _probe.n = (uint8_t)((out_path_len >> 6) == 0 && _probe.out_hops <= MC_MESH_PROBE_HOPS ? _probe.out_hops : 0);
+    memcpy(_probe.hash, out_path, _probe.n);
+    for (uint8_t i = 4; i + 3 < extra_len; i++) { /* the voltage in the LPP data */
+        if (extra[i] == 1 && extra[i + 1] == 116) {
+            _probe.battery_mv = (uint16_t)(((extra[i + 2] << 8) | extra[i + 3]) * 10);
+            break;
+        }
+    }
+    _probe_tag = 0;
+    return false;
+}
+
+void Node::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t, uint8_t flags, const uint8_t *path_snrs,
+                       const uint8_t *, uint8_t path_len)
+{
+    if (!_probe_tag || tag != _probe_tag || _probe.kind != MC_MESH_PROBE_TRACE || (flags & 3) != 0) {
+        return;
+    }
+    uint8_t n = path_len < MC_MESH_PROBE_HOPS ? path_len : MC_MESH_PROBE_HOPS;
+    for (uint8_t i = 0; i < n; i++) {
+        _probe.snr_x4[i] = (int8_t)path_snrs[i];
+    }
+    _probe.snr_x4[n] = packet->_snr;
+    _probe.n = n;
+    _probe.state = MC_MESH_PROBE_DONE;
+    _probe.rtt_ms = hooks.now_ms(hooks.ctx) - _probe_start;
+    _probe_tag = 0;
 }
 
 /* ---- receiving ----------------------------------------------------------- */

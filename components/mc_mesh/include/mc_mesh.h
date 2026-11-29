@@ -65,7 +65,29 @@ typedef struct {
 
 typedef struct {
     bool notify_new_contacts; /* notification when a node is heard for the first time */
+    bool share_position;      /* adverts carry the position below */
+    int32_t lat_e6, lon_e6;   /* own position (no GPS: entered by hand), 0/0 none */
+    uint16_t advert_hours;    /* announce the node every so many hours, 0 = only by hand */
 } mc_mesh_prefs_t;
+
+/* Ping (path discovery by flood, answered with the path both ways) and
+ * trace (along the known path and back, every hop adds its SNR). */
+#define MC_MESH_PROBE_HOPS 16
+typedef enum { MC_MESH_PROBE_NONE = 0, MC_MESH_PROBE_PING, MC_MESH_PROBE_TRACE } mc_mesh_probe_kind_t;
+typedef enum { MC_MESH_PROBE_IDLE = 0, MC_MESH_PROBE_WAITING, MC_MESH_PROBE_DONE, MC_MESH_PROBE_NO_ANSWER } mc_mesh_probe_state_t;
+
+typedef struct {
+    uint8_t kind;           /* mc_mesh_probe_kind_t */
+    uint8_t state;          /* mc_mesh_probe_state_t */
+    uint8_t key[MC_MESH_KEY_LEN];
+    uint32_t rtt_ms;        /* from sending to the answer */
+    uint8_t out_hops;       /* ping: hops there, 0xFF unknown */
+    uint8_t back_hops;      /* ping: hops back */
+    uint8_t n;              /* entries in hash[] */
+    uint8_t hash[MC_MESH_PROBE_HOPS];      /* ping: the path there; trace: the path traced */
+    int8_t snr_x4[MC_MESH_PROBE_HOPS + 1]; /* trace: SNR at each hop (1/4 dB), the last one here */
+    uint16_t battery_mv;    /* ping: from the answer, 0 unknown */
+} mc_mesh_probe_t;
 
 typedef enum {
     MC_MESH_MSG_IN = 0,     /* received */
@@ -99,11 +121,23 @@ typedef void (*mc_mesh_listener_t)(void *ctx, const mc_mesh_message_t *msg);
 typedef struct {
     const char *owner_app;    /* notifications in its name, NULL: none */
     const char *default_name; /* until the user names the node */
+    uint16_t (*battery_mv)(void); /* optional: sent in answers to a ping */
 } mc_mesh_config_t;
 
 /** Loads or creates the identity and starts the mesh task (needs the radio). */
 mc_err_t mc_mesh_init(const mc_mesh_config_t *cfg);
+/** The node runs (sends and receives). False before init and while stopped. */
 bool mc_mesh_ready(void);
+/** Stops the node (its app was removed): stores what is pending, then the
+ *  mesh task ends and the radio is left alone. Nothing is sent any more. */
+mc_err_t mc_mesh_stop(void);
+/** Starts a stopped node again as it was; if its stored state was erased
+ *  meanwhile, as a new node (new identity, no contacts, own channels or
+ *  messages). MC_ERR_NOT_SUPPORTED before mc_mesh_init(). */
+mc_err_t mc_mesh_restart(void);
+/** Erases the stored state (identity, contacts, channels, settings, stored
+ *  messages). Only while stopped: MC_ERR_INVALID_STATE otherwise. */
+mc_err_t mc_mesh_erase_data(void);
 
 mc_err_t mc_mesh_get_name(char *buf, size_t size);
 mc_err_t mc_mesh_set_name(const char *name);
@@ -124,6 +158,19 @@ mc_err_t mc_mesh_contact_info(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_contac
 mc_err_t mc_mesh_contact_set_flags(const uint8_t key[MC_MESH_KEY_LEN], uint8_t flags);
 /** Forgets the path: the next message goes by flood and finds a new one. */
 mc_err_t mc_mesh_reset_path(const uint8_t key[MC_MESH_KEY_LEN]);
+/** Adds a contact by its public key (as a shared link carries it), or renames
+ *  a known one. MC_ERR_FULL if the contact list is full. */
+mc_err_t mc_mesh_contact_add(const uint8_t pub[32], const char *name, uint8_t type);
+/** Sets the path to a contact by hand: @p n repeater hashes of one byte
+ *  (0 = a direct neighbour). */
+mc_err_t mc_mesh_set_path(const uint8_t key[MC_MESH_KEY_LEN], const uint8_t *hashes, uint8_t n);
+/** Starts a ping or a trace (one at a time; a new one replaces the old).
+ *  Trace needs a known path with repeaters, or a repeater or room as contact:
+ *  MC_ERR_INVALID_STATE otherwise. */
+mc_err_t mc_mesh_ping(const uint8_t key[MC_MESH_KEY_LEN]);
+mc_err_t mc_mesh_trace(const uint8_t key[MC_MESH_KEY_LEN]);
+/** State and result of the last ping or trace. */
+mc_err_t mc_mesh_probe(mc_mesh_probe_t *out);
 
 /** Channel in @p slot; MC_ERR_NOT_FOUND if the slot is free. */
 mc_err_t mc_mesh_channel_get(uint8_t slot, mc_mesh_channel_t *out);

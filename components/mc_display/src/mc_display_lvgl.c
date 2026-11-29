@@ -154,107 +154,138 @@ static void pointer_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 }
 
 /* ---- Mosscode theme ------------------------------------------------------
- * On top of the mono theme: no frames around buttons, bars and sliders, but
- * light gray surfaces (one of the 4 panel levels). Pressed buttons turn black
- * with white text, so a tap shows at once even on E-paper.
+ * "Moss cushion" look on top of the mono theme: paper surfaces with black
+ * outlines and round corners, light gray fills, black for what is on or
+ * pressed (a tap shows at once even on E-paper). Only the 4 panel levels.
  */
 
-#define MC_LIGHT_GRAY lv_color_hex(0xAAAAAA) /* exactly panel level 2 */
+#define INK lv_color_hex(MC_COLOR_INK)
+#define LIGHT lv_color_hex(MC_COLOR_LIGHT)
+#define PAPER lv_color_hex(MC_COLOR_PAPER)
 
 static lv_theme_t *s_theme;
-static lv_style_t s_btn, s_btn_pressed, s_track, s_indicator, s_knob, s_switch_knob;
+static lv_style_t s_btn, s_btn_pressed, s_track, s_indicator, s_knob, s_switch, s_switch_off, s_switch_on, s_switch_knob,
+    s_switch_knob_on;
 static lv_style_t s_input, s_input_focused, s_cursor, s_kb, s_key, s_key_pressed;
 
 static void theme_styles_init(void)
 {
+    /* Buttons: paper pill with a black outline. */
     lv_style_init(&s_btn);
-    lv_style_set_bg_color(&s_btn, MC_LIGHT_GRAY);
+    lv_style_set_bg_color(&s_btn, PAPER);
     lv_style_set_bg_opa(&s_btn, LV_OPA_COVER);
-    lv_style_set_border_width(&s_btn, 0);
+    lv_style_set_border_color(&s_btn, INK);
+    lv_style_set_border_width(&s_btn, 2);
     lv_style_set_outline_width(&s_btn, 0);
     lv_style_set_shadow_width(&s_btn, 0);
-    lv_style_set_radius(&s_btn, 10);
+    lv_style_set_radius(&s_btn, LV_RADIUS_CIRCLE);
     lv_style_set_pad_ver(&s_btn, 12);
-    lv_style_set_pad_hor(&s_btn, 16);
-    lv_style_set_text_color(&s_btn, lv_color_black());
+    lv_style_set_pad_hor(&s_btn, 20);
+    lv_style_set_text_color(&s_btn, INK);
 
     lv_style_init(&s_btn_pressed);
-    lv_style_set_bg_color(&s_btn_pressed, lv_color_black());
-    lv_style_set_text_color(&s_btn_pressed, lv_color_white());
+    lv_style_set_bg_color(&s_btn_pressed, INK);
+    lv_style_set_text_color(&s_btn_pressed, PAPER);
 
+    /* Bars and sliders: light gray track, black indicator. */
     lv_style_init(&s_track);
-    lv_style_set_bg_color(&s_track, MC_LIGHT_GRAY);
+    lv_style_set_bg_color(&s_track, LIGHT);
     lv_style_set_bg_opa(&s_track, LV_OPA_COVER);
     lv_style_set_border_width(&s_track, 0);
     lv_style_set_outline_width(&s_track, 0);
     lv_style_set_radius(&s_track, LV_RADIUS_CIRCLE);
 
     lv_style_init(&s_indicator);
-    lv_style_set_bg_color(&s_indicator, lv_color_black());
+    lv_style_set_bg_color(&s_indicator, INK);
     lv_style_set_bg_opa(&s_indicator, LV_OPA_COVER);
     lv_style_set_border_width(&s_indicator, 0);
     lv_style_set_radius(&s_indicator, LV_RADIUS_CIRCLE);
 
+    /* Slider knob: paper with a thick black ring. */
     lv_style_init(&s_knob);
-    lv_style_set_bg_color(&s_knob, lv_color_black());
+    lv_style_set_bg_color(&s_knob, PAPER);
     lv_style_set_bg_opa(&s_knob, LV_OPA_COVER);
-    lv_style_set_border_width(&s_knob, 0);
+    lv_style_set_border_color(&s_knob, INK);
+    lv_style_set_border_width(&s_knob, 3);
     lv_style_set_radius(&s_knob, LV_RADIUS_CIRCLE);
-    lv_style_set_pad_all(&s_knob, 6);
+    lv_style_set_pad_all(&s_knob, 7);
+
+    /* Switch: off = black ring with a black knob, on = black with a paper knob. */
+    lv_style_init(&s_switch);
+    lv_style_set_width(&s_switch, 56);
+    lv_style_set_height(&s_switch, 32);
+    lv_style_set_bg_color(&s_switch, PAPER);
+    lv_style_set_bg_opa(&s_switch, LV_OPA_COVER);
+    lv_style_set_border_color(&s_switch, INK);
+    lv_style_set_border_width(&s_switch, 3);
+    lv_style_set_outline_width(&s_switch, 0);
+    lv_style_set_radius(&s_switch, LV_RADIUS_CIRCLE);
+
+    lv_style_init(&s_switch_off); /* the mono theme fills the indicator also when off */
+    lv_style_set_bg_opa(&s_switch_off, LV_OPA_TRANSP);
+
+    lv_style_init(&s_switch_on);
+    lv_style_set_bg_color(&s_switch_on, INK);
+    lv_style_set_bg_opa(&s_switch_on, LV_OPA_COVER);
+    lv_style_set_radius(&s_switch_on, LV_RADIUS_CIRCLE);
 
     lv_style_init(&s_switch_knob);
-    lv_style_set_bg_color(&s_switch_knob, lv_color_white());
+    lv_style_set_bg_color(&s_switch_knob, INK);
     lv_style_set_bg_opa(&s_switch_knob, LV_OPA_COVER);
-    lv_style_set_border_color(&s_switch_knob, lv_color_black());
-    lv_style_set_border_width(&s_switch_knob, 2);
+    lv_style_set_border_width(&s_switch_knob, 0);
     lv_style_set_radius(&s_switch_knob, LV_RADIUS_CIRCLE);
-    lv_style_set_pad_all(&s_switch_knob, -3);
+    lv_style_set_pad_all(&s_switch_knob, -5);
 
-    /* Input: white with a line below; the cursor does not blink (blinking
-     * would refresh the E-paper twice a second). */
+    lv_style_init(&s_switch_knob_on);
+    lv_style_set_bg_color(&s_switch_knob_on, PAPER);
+
+    /* Input: a paper pill with a black outline; the cursor does not blink
+     * (blinking would refresh the E-paper twice a second). */
     lv_style_init(&s_input);
-    lv_style_set_bg_color(&s_input, lv_color_white());
+    lv_style_set_bg_color(&s_input, PAPER);
     lv_style_set_bg_opa(&s_input, LV_OPA_COVER);
     lv_style_set_border_width(&s_input, 2);
-    lv_style_set_border_side(&s_input, LV_BORDER_SIDE_BOTTOM);
-    lv_style_set_border_color(&s_input, lv_color_black());
-    lv_style_set_radius(&s_input, 0);
-    lv_style_set_pad_all(&s_input, 8);
+    lv_style_set_border_side(&s_input, LV_BORDER_SIDE_FULL);
+    lv_style_set_border_color(&s_input, INK);
+    lv_style_set_radius(&s_input, 26);
+    lv_style_set_pad_ver(&s_input, 12);
+    lv_style_set_pad_hor(&s_input, 20);
 
-    /* Focused: a thicker line instead of the mono theme's frame. */
+    /* Focused: a thicker outline instead of the mono theme's frame. */
     lv_style_init(&s_input_focused);
     lv_style_set_border_width(&s_input_focused, 4);
-    lv_style_set_border_side(&s_input_focused, LV_BORDER_SIDE_BOTTOM);
     lv_style_set_outline_width(&s_input_focused, 0);
 
     lv_style_init(&s_cursor);
     lv_style_set_anim_duration(&s_cursor, 0);
-    lv_style_set_border_color(&s_cursor, lv_color_black());
+    lv_style_set_border_color(&s_cursor, INK);
     lv_style_set_border_width(&s_cursor, 2);
     lv_style_set_border_side(&s_cursor, LV_BORDER_SIDE_LEFT);
 
-    /* Keyboard: light gray keys on white, pressed key black. */
+    /* Keyboard: light gray keys on paper, pressed key black. */
     lv_style_init(&s_kb);
-    lv_style_set_bg_color(&s_kb, lv_color_white());
+    lv_style_set_bg_color(&s_kb, PAPER);
     lv_style_set_bg_opa(&s_kb, LV_OPA_COVER);
-    lv_style_set_border_width(&s_kb, 0);
+    lv_style_set_border_color(&s_kb, INK);
+    lv_style_set_border_width(&s_kb, 2);
     lv_style_set_border_side(&s_kb, LV_BORDER_SIDE_TOP);
     lv_style_set_radius(&s_kb, 0);
     lv_style_set_pad_all(&s_kb, 6);
     lv_style_set_pad_gap(&s_kb, 6);
 
     lv_style_init(&s_key);
-    lv_style_set_bg_color(&s_key, MC_LIGHT_GRAY);
+    lv_style_set_bg_color(&s_key, LIGHT);
     lv_style_set_bg_opa(&s_key, LV_OPA_COVER);
     lv_style_set_border_width(&s_key, 0);
     lv_style_set_outline_width(&s_key, 0);
     lv_style_set_shadow_width(&s_key, 0);
-    lv_style_set_radius(&s_key, 6);
-    lv_style_set_text_color(&s_key, lv_color_black());
+    lv_style_set_radius(&s_key, 10);
+    lv_style_set_text_color(&s_key, INK);
 
     lv_style_init(&s_key_pressed);
-    lv_style_set_bg_color(&s_key_pressed, lv_color_black());
-    lv_style_set_text_color(&s_key_pressed, lv_color_white());
+    lv_style_set_bg_color(&s_key_pressed, INK);
+    lv_style_set_text_color(&s_key_pressed, PAPER);
+
 }
 
 static void theme_apply(lv_theme_t *th, lv_obj_t *obj)
@@ -279,9 +310,11 @@ static void theme_apply(lv_theme_t *th, lv_obj_t *obj)
         lv_obj_add_style(obj, &s_key, LV_PART_ITEMS);
         lv_obj_add_style(obj, &s_key_pressed, LV_PART_ITEMS | LV_STATE_PRESSED);
     } else if (lv_obj_check_type(obj, &lv_switch_class)) {
-        lv_obj_add_style(obj, &s_track, 0);
-        lv_obj_add_style(obj, &s_indicator, LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_add_style(obj, &s_switch, 0);
+        lv_obj_add_style(obj, &s_switch_off, LV_PART_INDICATOR);
+        lv_obj_add_style(obj, &s_switch_on, LV_PART_INDICATOR | LV_STATE_CHECKED);
         lv_obj_add_style(obj, &s_switch_knob, LV_PART_KNOB);
+        lv_obj_add_style(obj, &s_switch_knob_on, LV_PART_KNOB | LV_STATE_CHECKED);
     }
 }
 
@@ -327,7 +360,10 @@ mc_err_t mc_display_lvgl_init(mc_mem_quota_t *quota)
     theme_init(s_disp);
     /* Text font for everything: inherited from the screen, because the mono
      * theme does not apply its font to every widget. */
-    lv_obj_set_style_text_font(lv_display_get_screen_active(s_disp), &mc_font_20, 0);
+    lv_obj_t *scr = lv_display_get_screen_active(s_disp);
+    lv_obj_set_style_text_font(scr, &mc_font_20, 0);
+    lv_obj_set_style_bg_color(scr, lv_color_hex(MC_COLOR_PAPER), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
 
     lv_indev_t *pointer = lv_indev_create();
     if (pointer) {

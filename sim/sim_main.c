@@ -37,6 +37,7 @@
 #include "mc_power.h"
 #include "mc_shell.h"
 #include "mc_tasks.h"
+#include "lvgl.h"
 #include "sdl_panel.h"
 #include "sim_radio.h"
 
@@ -155,38 +156,133 @@ static void tap(int x, int y)
     pump(400);
 }
 
-/* Finger from (x, y0) to (x, y1): scrolls the page. */
-static void swipe(int x, int y0, int y1)
+/* ---- finding widgets by their text: the demo taps what a person would read --- */
+
+static bool s_demo_failed;
+
+/* Depth first: the @p nth shown label (or input by its placeholder) whose text
+ * starts with @p want. */
+static lv_obj_t *find_in(lv_obj_t *o, const char *want, int *nth)
 {
-    mc_display_pointer(x, y0, true);
-    pump(60);
-    for (int i = 1; i <= 10; i++) {
-        mc_display_pointer(x, y0 + (y1 - y0) * i / 10, true);
-        pump(30);
+    if (lv_obj_is_hidden(o)) {
+        return NULL;
     }
-    mc_display_pointer(x, y1, false);
-    pump(600);
+    const char *t = NULL;
+    if (lv_obj_check_type(o, &lv_label_class)) {
+        t = lv_label_get_text(o);
+    } else if (lv_obj_check_type(o, &lv_textarea_class)) {
+        t = lv_textarea_get_placeholder_text(o);
+    }
+    if (t && strncmp(t, want, strlen(want)) == 0 && (*nth)-- == 0) {
+        return o;
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        lv_obj_t *r = find_in(lv_obj_get_child(o, (int32_t)i), want, nth);
+        if (r) {
+            return r;
+        }
+    }
+    return NULL;
 }
 
-/* Layout positions of the demo (480 x 800 panel). */
-enum {
-    BACK_X = 60, BACK_Y = 24,
-    TILE1_X = 122, TILE2_X = 350, TILE_ROW1_Y = 134, TILE_ROW2_Y = 290, /* Uhr, Hallo / Notizen, Einstellungen */
-    CLOCK_SECONDS_Y = 233,
-    SET_LIGHT_Y = 112, SET_SLIDER_Y = 204,
-    HELLO_SWITCH_Y = 154, HELLO_SEND_Y = 196,
-    NOTES_INPUT_Y = 132, NOTES_FIRST_ITEM_Y = 230,
-    TILE_ROW3_Y = 446, /* Store / Zähler (WebAssembly, from the store) */
-    COUNTER_PLUS_Y = 250, COUNTER_RESET_Y = 370,
-    STORE_FIRST_ITEM_Y = 190, STORE_INSTALL_Y = 321, STORE_CONFIRM_Y = 211, STORE_DETAIL_BACK_Y = 560,
-    STORE_SECOND_ITEM_Y = 250, STORE_READER_INSTALL_Y = 373, STORE_READER_CONFIRM_Y = 237, TILE_ROW4_Y = 602, /* Leser */
-    READER_FIRST_BOOK_Y = 140,
-    MC_SETTINGS_Y = 376, MC_ADVERT_Y = 230, MC_SETTINGS_BACK_Y = 550, MC_CONTACTS_Y = 226,
-    MC_FIRST_CONTACT_Y = 306, MC_WRITE_Y = 414, MC_INPUT_Y = 180, MC_FIRST_MSG_Y = 186, MC_MSG_BACK_Y = 288,
-    MC_CHAT_BACK_Y = 356, MC_ADD_Y = 326, MC_ADD_INPUT_Y = 125, MC_CHANNEL_SETTINGS_Y = 340,
-    STORE_THIRD_ITEM_Y = 310, STORE_RADIOLOG_INSTALL_Y = 373, STORE_RADIOLOG_CONFIRM_Y = 237,
-    TILE_ROW5_Y = 720, /* Funkbuch */
-};
+/* First shown object of a class. */
+static lv_obj_t *find_class(lv_obj_t *o, const lv_obj_class_t *cls)
+{
+    if (lv_obj_is_hidden(o)) {
+        return NULL;
+    }
+    if (lv_obj_check_type(o, cls)) {
+        return o;
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        lv_obj_t *r = find_class(lv_obj_get_child(o, (int32_t)i), cls);
+        if (r) {
+            return r;
+        }
+    }
+    return NULL;
+}
+
+/* Scrolls @p o into view and returns its middle; caller holds the UI lock. */
+static void middle_of(lv_obj_t *o, int *x, int *y, int pct)
+{
+    lv_obj_scroll_to_view_recursive(o, LV_ANIM_OFF);
+    lv_obj_update_layout(lv_screen_active());
+    lv_area_t a;
+    lv_obj_get_coords(o, &a);
+    *x = a.x1 + (a.x2 - a.x1) * pct / 100;
+    *y = (a.y1 + a.y2) / 2;
+}
+
+/* What to tap: @p want, else (switch) the switch in its row, else (slider) at @p pct. */
+typedef enum { AT_TEXT, AT_SWITCH, AT_SLIDER } at_t;
+
+static bool tap_at(const char *want, int nth, at_t kind, int pct)
+{
+    int x = 0, y = 0;
+    lv_obj_t *o = NULL;
+    /* apps build their pages in their own task: wait up to 5 s for it
+     * (with the sanitizers everything is a lot slower) */
+    for (int tries = 0; !o && tries < 50; tries++) {
+        if (tries) {
+            pump(100);
+        }
+        int n = nth;
+        mc_display_ui_lock();
+        if (kind == AT_SLIDER) {
+            o = find_class(lv_screen_active(), &lv_slider_class);
+        } else {
+            o = find_in(lv_layer_top(), want, &n);
+            if (!o) {
+                n = nth;
+                o = find_in(lv_screen_active(), want, &n);
+            }
+            if (o && kind == AT_SWITCH) {
+                o = find_class(lv_obj_get_parent(o), &lv_switch_class);
+            }
+        }
+        if (o) {
+            middle_of(o, &x, &y, kind == AT_SLIDER ? pct : 50);
+        }
+        mc_display_ui_unlock();
+    }
+    if (!o) {
+        fprintf(stderr, "demo: \"%s\" not found\n", want ? want : "slider");
+        s_demo_failed = true;
+        return false;
+    }
+    pump(100); /* it may have scrolled */
+    tap(x, y);
+    return true;
+}
+
+static void tap_text(const char *want)
+{
+    tap_at(want, 0, AT_TEXT, 50);
+}
+
+/* Only scrolls to a text (to take a picture of that part of the page). */
+static void scroll_to(const char *want)
+{
+    int n = 0, x, y;
+    mc_display_ui_lock();
+    lv_obj_t *o = find_in(lv_screen_active(), want, &n);
+    if (o) {
+        middle_of(o, &x, &y, 50);
+    }
+    mc_display_ui_unlock();
+    if (!o) {
+        fprintf(stderr, "demo: \"%s\" not found\n", want);
+        s_demo_failed = true;
+    }
+    pump(400);
+}
+
+/* The pill in the status bar: back to the home screen. */
+static void back_home(void)
+{
+    tap_text(LV_SYMBOL_LEFT);
+}
 
 /* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
 typedef struct {
@@ -215,6 +311,31 @@ static void type(const char *text)
     }
 }
 
+/* Confirms an install: "Erlauben und installieren" for apps with rights. */
+static void confirm_install(void)
+{
+    int n = 0;
+    mc_display_ui_lock();
+    bool rights = find_in(lv_screen_active(), "Erlauben", &n) != NULL;
+    mc_display_ui_unlock();
+    tap_text(rights ? "Erlauben" : "Installieren");
+    mc_tasks_wait_idle(1000);
+    pump(400);
+}
+
+/* Links as another MeshCore app shares them, in MeshCore's clipboard.txt. */
+static void clipboard_links(void)
+{
+    static const char links[] =
+        "meshcore://contact/add?name=Turm%20am%20Hang&public_key="
+        "4D6F6F73546F776572416D48616E674D6F6F73546F776572416D48616E670102&type=2\n"
+        "meshcore://channel/add?name=Wanderer&secret=57616E64657265722D4D6F6F732D3031\n";
+    if (mc_fs_app_write("os.mosscode.meshcore", "clipboard.txt", links, sizeof(links) - 1) != MC_OK) {
+        fprintf(stderr, "demo: clipboard.txt not written\n");
+        s_demo_failed = true;
+    }
+}
+
 static void run_demo(bool headless)
 {
     (void)headless;
@@ -222,138 +343,179 @@ static void run_demo(bool headless)
     pump(400);
     shot(); /* 1 home */
 
-    tap(TILE1_X, TILE_ROW1_Y); /* Uhr */
+    tap_text("Uhr");
     shot(); /* 2 clock */
-    tap(420, CLOCK_SECONDS_Y); /* seconds on */
+    tap_at("Sekunden anzeigen", 0, AT_SWITCH, 0);
     pump(2200);
     shot(); /* 3 clock with seconds */
-    tap(BACK_X, BACK_Y);
+    back_home();
 
-    tap(TILE2_X, TILE_ROW1_Y); /* Hallo */
+    tap_text("Hallo");
     for (int i = 0; i < 3; i++) {
-        tap(240, HELLO_SEND_Y);
+        tap_text("Mitteilung senden");
     }
     shot(); /* 4 hello */
-    tap(BACK_X, BACK_Y);
+    back_home();
 
-    tap(TILE1_X, TILE_ROW2_Y); /* Notizen */
-    tap(240, NOTES_INPUT_Y);
+    tap_text("Notizen");
+    tap_text("Neue Notiz");
     type("milch\n");
-    tap(240, NOTES_INPUT_Y);
+    tap_text("Neue Notiz");
     type("brot");
     shot(); /* 5 notes with keyboard */
     type("\n");
-    tap(240, NOTES_INPUT_Y);
+    tap_text("Neue Notiz");
     type("moos giessen\n");
-    tap(240, NOTES_FIRST_ITEM_Y + 64); /* tick off "brot" */
+    tap_text("brot"); /* tick off */
     shot(); /* 6 notes */
-    tap(BACK_X, BACK_Y);
+    back_home();
 
-    tap(TILE1_X, TILE_ROW3_Y); /* Store */
+    tap_text("Store");
     shot(); /* 7 store */
-    tap(240, STORE_FIRST_ITEM_Y); /* Zähler */
+    tap_text("Zähler");
     shot(); /* 8 details */
-    tap(240, STORE_INSTALL_Y);
+    tap_text("Installieren");
     shot(); /* 9 rights */
-    tap(240, STORE_CONFIRM_Y);
-    mc_tasks_sleep_ms(300);
-    pump(400);
+    confirm_install();
     shot(); /* 10 installed */
-    tap(BACK_X, BACK_Y);
+    back_home();
 
-    tap(TILE1_X, TILE_ROW4_Y); /* Zähler, a WebAssembly app from the card */
+    tap_text("Zähler"); /* a WebAssembly app from the card */
     for (int i = 0; i < 12; i++) {
-        tap(240, COUNTER_PLUS_Y);
+        tap_text("+1");
     }
     shot(); /* 11 counter */
-    tap(BACK_X, BACK_Y);
+    back_home();
 
-    tap(TILE1_X, TILE_ROW3_Y); /* Store again: the reader */
-    tap(240, STORE_THIRD_ITEM_Y);  /* sorted by id: counter, radiolog, reader */
+    tap_text("Store"); /* again: the reader */
+    tap_text("Leser");
     shot(); /* 12 reader details */
-    tap(240, STORE_READER_INSTALL_Y);
+    tap_text("Installieren");
     shot(); /* 13 reader rights */
-    tap(240, STORE_READER_CONFIRM_Y);
-    mc_tasks_sleep_ms(300);
-    pump(400);
-    tap(BACK_X, BACK_Y);
-    tap(TILE2_X, TILE_ROW4_Y); /* Leser */
+    confirm_install();
+    back_home();
+    tap_text("Leser");
     pump(400);
     shot(); /* 14 books */
-    tap(240, READER_FIRST_BOOK_Y);
+    tap_text("Vom Moos");
     pump(400);
     shot(); /* 15 first page */
     tap(400, 400); /* right side: next page */
     pump(400);
     shot(); /* 16 second page */
-    tap(BACK_X, BACK_Y);
+    back_home();
 
-    tap(TILE2_X, TILE_ROW3_Y);     /* MeshCore */
-    tap(240, MC_SETTINGS_Y);       /* Einstellungen */
-    tap(240, MC_ADVERT_Y);         /* Bekannt machen (ganzes Netz) */
-    pump(7000);                    /* the echo partner answers with its advert */
-    tap(240, MC_SETTINGS_BACK_Y);  /* "← Chats" */
-    tap(240, MC_CONTACTS_Y);       /* Kontakte */
-    shot(); /* 17 MeshCore: contacts */
-    tap(240, MC_FIRST_CONTACT_Y);
+    tap_text("MeshCore");
+    tap_text("Einstellungen");
+    tap_text("Bekannt machen");
+    tap_text("6 h"); /* and every 6 hours by itself */
+    scroll_to("Position");
+    shot(); /* 17 MeshCore settings: position, automatic advert */
+    pump(7000); /* the echo partner answers with its advert */
+    tap_text("← Chats");
+    shot(); /* 18 MeshCore: chats */
+    tap_text("Kontakte");
+    shot(); /* 19 contacts */
+    clipboard_links();
+    tap_text("Kontakt hinzufügen");
+    tap_text("Von der Karte laden");
     pump(400);
-    shot(); /* 18 contact details */
-    tap(240, MC_WRITE_Y);          /* Nachricht schreiben */
+    shot(); /* 20 new contact: a repeater and a channel from the card */
+    tap_text("← Kontakte");
+    tap_text("Turm am Hang");
+    tap_text("Weg von Hand");
+    type("ab cd\n"); /* over two repeaters */
     pump(400);
-    tap(240, MC_INPUT_Y);
+    tap_text("Trace");
+    pump(400);
+    scroll_to("Warte auf Antwort");
+    shot(); /* 21 repeater: path by hand, trace on its way */
+    tap_text("← Zurück");
+    tap_text("Echo");
+    pump(400);
+    shot(); /* 22 contact details */
+    tap_text("Ping");
+    pump(5000); /* there and back */
+    scroll_to("Antwort nach");
+    shot(); /* 23 ping: path and battery */
+    tap_text("Als Link teilen");
+    scroll_to("Mit der MeshCore-App");
+    shot(); /* 24 contact as QR code */
+    tap_text("Nachricht schreiben");
+    tap_text("Nachricht");
     type("hallo moos\n");
-    pump(6000);                    /* sent, confirmed, echo back */
-    shot(); /* 19 chat */
-    tap(240, MC_FIRST_MSG_Y);      /* own message: details */
+    pump(6000); /* sent, confirmed, echo back */
+    shot(); /* 25 chat */
+    tap_text("hallo moos");
+    shot(); /* 26 message details */
+    tap_text("← Zurück");
+    tap_text("← Chats");
+    shot(); /* 27 chats */
+    tap_text("Kanal hinzufügen");
+    tap_text("#name");
+    type("moos\n"); /* a new private channel */
     pump(400);
-    shot(); /* 20 message details */
-    tap(240, MC_MSG_BACK_Y);       /* "← Zurück" */
-    tap(240, MC_CHAT_BACK_Y);      /* "← Chats" */
+    tap_text("moos");
     pump(400);
-    shot(); /* 21 chats */
-    tap(240, MC_ADD_Y);            /* Kanal hinzufügen */
-    tap(240, MC_ADD_INPUT_Y);
-    type("moos\n");                 /* a new private channel */
-    pump(400);
-    tap(240, MC_CHANNEL_SETTINGS_Y);
-    pump(400);
-    shot(); /* 22 channel settings with its key */
-    tap(BACK_X, BACK_Y);
+    shot(); /* 28 channel settings with its key */
+    tap_text("Kanal teilen");
+    scroll_to("Mit der MeshCore-App");
+    shot(); /* 29 channel as QR code */
+    back_home();
 
-    tap(TILE1_X, TILE_ROW3_Y); /* Store: the radio log uses the mesh imports */
-    tap(240, STORE_SECOND_ITEM_Y);
-    shot(); /* 23 radiolog details */
-    tap(240, STORE_RADIOLOG_INSTALL_Y);
-    shot(); /* 24 radiolog rights */
-    tap(240, STORE_RADIOLOG_CONFIRM_Y);
-    mc_tasks_wait_idle(1000);
-    tap(BACK_X, BACK_Y);
+    tap_text("Store"); /* the radio log uses the mesh imports */
+    tap_text("Funkbuch");
+    shot(); /* 30 radiolog details */
+    tap_text("Installieren");
+    shot(); /* 31 radiolog rights */
+    confirm_install();
+    back_home();
     pump(400);
-    shot(); /* 25 home with Funkbuch */
-    tap(TILE1_X, TILE_ROW5_Y);
+    shot(); /* 32 home with Funkbuch */
+    tap_text("Funkbuch");
     pump(2500);
-    shot(); /* 26 Funkbuch */
-    tap(BACK_X, BACK_Y);
+    shot(); /* 33 Funkbuch */
+    back_home();
 
-    tap(TILE2_X, TILE_ROW2_Y); /* Einstellungen */
-    tap(420, SET_LIGHT_Y);     /* light on */
-    tap(360, SET_SLIDER_Y);    /* brightness ~75 % */
+    /* MeshCore is built in, but can be removed (here with its data: the next
+     * install is a new node) and installed again */
+    tap_text("Store");
+    tap_text("Meine Apps");
+    tap_text("MeshCore");
+    shot(); /* 34 MeshCore in the store */
+    tap_text("Entfernen");
+    shot(); /* 35 remove MeshCore */
+    tap_text("Entfernen");
+    mc_tasks_wait_idle(1000);
+    back_home();
+    pump(400);
+    shot(); /* 36 home without MeshCore */
+    tap_text("Store");
+    tap_text("MeshCore");
+    tap_text("Installieren");
+    confirm_install();
+    back_home();
+    pump(400);
+
+    tap_text("Einstellungen");
+    tap_at("Frontlicht", 0, AT_SWITCH, 0); /* light on */
+    tap_at(NULL, 0, AT_SLIDER, 75);        /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 27 settings with frontlight */
-    swipe(240, 700, 320);
+    shot(); /* 37 settings with frontlight */
+    scroll_to("Sendeleistung");
     sim_panel_poll(&s_panel);
-    shot(); /* 28 settings: radio */
-    tap(BACK_X, BACK_Y);
+    shot(); /* 38 settings: radio */
+    back_home();
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 29 home with notifications and frontlight */
+    shot(); /* 39 home with notifications and frontlight */
 
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
     pump(400);
-    shot(); /* 30 standby */
+    shot(); /* 40 standby */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
@@ -365,7 +527,7 @@ static void run_demo(bool headless)
         SDL_Delay(10);
     }
     pump(600);
-    shot(); /* 31 timer rings */
+    shot(); /* 41 timer rings */
     tap(240, 400); /* tap: stop */
     pump(400);
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");
@@ -541,7 +703,7 @@ int main(int argc, char **argv)
         run_interactive();
     }
 
-    int rc = 0;
+    int rc = s_demo_failed ? 1 : 0;
     mc_display_refresh_idle(10000);
     if (shot && sim_panel_save_bmp(&s_panel, shot, !s_clean) != MC_OK) {
         fprintf(stderr, "cannot save %s\n", shot);

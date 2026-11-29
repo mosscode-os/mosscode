@@ -14,13 +14,16 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 9 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 10 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
                                     full refresh, power, alarms and timer, mesh, radio;
                                0.9: mesh details (read/unread, retries, contact details and flags,
-                                    channel settings, blocking), local time of a timestamp */
+                                    channel settings, blocking), local time of a timestamp;
+                               0.10: widgets card, bubble, choice, chips, divider, image, QR code;
+                                     icons and counts on rows; more icons; mesh contacts by key,
+                                     own position, automatic advert, path by hand, ping, trace */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -37,6 +40,27 @@ extern "C" {
 #define MC_ICON_REFRESH   "\xEF\x80\xA1"
 #define MC_ICON_DOWNLOAD  "\xEF\x80\x99"
 #define MC_ICON_FILE      "\xEF\x85\x9B"
+/* since gate ABI 0.10 */
+#define MC_ICON_CLOCK     "\xEF\x80\x97"
+#define MC_ICON_BOOK      "\xEF\x80\xAD"
+#define MC_ICON_SLIDERS   "\xEF\x87\x9E"
+#define MC_ICON_TOWER     "\xEF\x94\x99"
+#define MC_ICON_SMILE     "\xEF\x84\x98"
+#define MC_ICON_COMMENT   "\xEF\x81\xB5"
+#define MC_ICON_USER      "\xEF\x80\x87"
+#define MC_ICON_HASHTAG   "\xEF\x8A\x92"
+#define MC_ICON_SEND      "\xEF\x87\x98"
+#define MC_ICON_SEARCH    "\xEF\x80\x82"
+#define MC_ICON_SEEDLING  "\xEF\x93\x98"
+#define MC_ICON_LEAF      "\xEF\x81\xAC"
+#define MC_ICON_INFO      "\xEF\x81\x9A"
+#define MC_ICON_TRASH     "\xEF\x8B\xAD"
+#define MC_ICON_STAR      "\xEF\x80\x85"
+#define MC_ICON_LOCK      "\xEF\x80\xA3"
+#define MC_ICON_LIGHT     "\xEF\x83\xAB"
+#define MC_ICON_MOON      "\xEF\x86\x86"
+#define MC_ICON_CHECK     "\xEF\x80\x8C"
+#define MC_ICON_WARNING   "\xEF\x81\xB1"
 
 typedef struct {
     const char *id;       /**< reverse DNS, e.g. "de.example.weather" */
@@ -251,6 +275,9 @@ typedef struct {
 
 typedef struct {
     bool notify_new_contacts; /* notification when a node is heard for the first time */
+    bool share_position;      /* 0.10: adverts carry the position below */
+    int32_t lat_e6, lon_e6;   /* 0.10: own position in millionths of a degree, 0/0 none */
+    uint16_t advert_hours;    /* 0.10: announce the node every so many hours, 0 = only by hand */
 } mc_gate_mesh_prefs_t;
 
 mc_err_t mc_gate_mesh_message_ex(mc_app_t *app, uint32_t index, mc_gate_mesh_message_ex_t *out);
@@ -281,6 +308,49 @@ mc_err_t mc_gate_mesh_set_prefs(mc_app_t *app, const mc_gate_mesh_prefs_t *prefs
 mc_err_t mc_gate_mesh_advert_local(mc_app_t *app);
 /* The node's full public key, to share it. */
 mc_err_t mc_gate_mesh_self_pub(mc_app_t *app, uint8_t out[32]);
+
+/* ---- Mesh tools (gate ABI 0.10, C apps) -----------------------------------
+ * Adding a contact, setting a path, ping and trace need LORA_TX, the result
+ * LORA_RX. One ping or trace at a time: a new one replaces the last. */
+#define MC_GATE_MESH_PROBE_HOPS 16
+
+typedef enum {
+    MC_GATE_MESH_PROBE_NONE = 0,
+    MC_GATE_MESH_PROBE_PING,  /* a request by flood: finds the path, answers with the battery */
+    MC_GATE_MESH_PROBE_TRACE, /* along the known path and back: the SNR at every hop */
+} mc_gate_mesh_probe_kind_t;
+
+typedef enum {
+    MC_GATE_MESH_PROBE_IDLE = 0,
+    MC_GATE_MESH_PROBE_WAITING,
+    MC_GATE_MESH_PROBE_DONE,
+    MC_GATE_MESH_PROBE_NO_ANSWER,
+} mc_gate_mesh_probe_state_t;
+
+typedef struct {
+    uint8_t kind;          /* mc_gate_mesh_probe_kind_t */
+    uint8_t state;         /* mc_gate_mesh_probe_state_t */
+    uint8_t key[MC_GATE_MESH_KEY_LEN];
+    uint32_t rtt_ms;       /* there and back */
+    uint8_t out_hops;      /* ping: hops to the contact */
+    uint8_t back_hops;     /* ping: hops of the answer */
+    uint8_t n;             /* hops in hash[] (trace: there and back) */
+    uint8_t hash[MC_GATE_MESH_PROBE_HOPS]; /* first byte of each repeater's key */
+    int8_t snr_x4[MC_GATE_MESH_PROBE_HOPS + 1]; /* trace: SNR at each hop, the last one here (1/4 dB) */
+    uint16_t battery_mv;   /* ping: the contact's battery, 0 unknown */
+} mc_gate_mesh_probe_t;
+
+/* Adds a contact by its full public key (from a link or QR code), or renames
+ * a known one. @p type 1 chat, 2 repeater, 3 room, 4 sensor. */
+mc_err_t mc_gate_mesh_contact_add(mc_app_t *app, const uint8_t pub[32], const char *name, uint32_t type);
+/* Sets the path by hand: @p n one-byte repeater hashes, 0 = direct neighbour. */
+mc_err_t mc_gate_mesh_set_path(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const uint8_t *hashes,
+                               uint32_t n);
+mc_err_t mc_gate_mesh_ping(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+/* Needs a known path of one-byte hashes with at least one repeater
+ * (MC_ERR_INVALID_STATE otherwise). */
+mc_err_t mc_gate_mesh_trace(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+mc_err_t mc_gate_mesh_probe(mc_app_t *app, mc_gate_mesh_probe_t *out);
 
 /* ---- Radio settings -------------------------------------------------------
  * Reading needs no capability, changing (for all apps) needs SYSTEM. Nodes
@@ -400,7 +470,25 @@ typedef enum {
                          its text as fits, ui_get_value = bytes shown; ui_set_value = text
                          size (0 normal, 1 large; clears the text, set it again); a tap
                          sends MC_UI_EV_CLICK with value = x position in percent (0..100) */
+    /* since gate ABI 0.10 */
+    MC_UI_CARD,       /* paper card with a black outline: holds other widgets (no cards) */
+    MC_UI_BUBBLE,     /* chat bubble: value 0 = received (left, gray), 1 = own (right,
+                         black); text after a '\n' is the small caption below it; a tap
+                         sends MC_UI_EV_CLICK */
+    MC_UI_CHOICE,     /* one of several: text = options separated by '|', value = the
+                         chosen one (0..); a tap sends MC_UI_EV_CHANGE with its index */
+    MC_UI_CHIPS,      /* round buttons that wrap: text = labels separated by '|'; a tap
+                         sends MC_UI_EV_CLICK with value = index */
+    MC_UI_DIVIDER,    /* line with a small centered text (may be empty) */
+    MC_UI_IMAGE,      /* built-in picture by name: "moos" (moss cushion, page width) */
+    MC_UI_QR,         /* QR code of the text (a link to share), 240 px square */
 } mc_ui_kind_t;
+
+/*
+ * Since gate ABI 0.10 a list is a card: its items are rows with thin lines
+ * between them. A row's text may have a second, smaller line after '\n';
+ * ui_set_value on a row shows a count at its end (0 hides it).
+ */
 
 #define MC_UI_INPUT_MAX_CHARS 80 /* characters in an input */
 /* Buffer for the text of an input: every character of the OS fonts takes at
@@ -432,6 +520,10 @@ mc_err_t mc_gate_ui_get_value(mc_app_t *app, mc_ui_id_t id, int32_t *out);
 mc_err_t mc_gate_ui_get_text(mc_app_t *app, mc_ui_id_t id, char *buf, size_t size);
 /* Removes a widget and its children. */
 mc_err_t mc_gate_ui_remove(mc_app_t *app, mc_ui_id_t id);
+/* Round icon at the start of a row, button or switch: an MC_ICON_* symbol
+ * (gray circle) or up to 2 letters (black circle, e.g. initials). NULL or
+ * "" removes it. Gate ABI 0.10. */
+mc_err_t mc_gate_ui_set_icon(mc_app_t *app, mc_ui_id_t id, const char *icon);
 /* Waits for the next event. MC_ERR_TIMEOUT if none came in time. */
 mc_err_t mc_gate_ui_next_event(mc_app_t *app, mc_ui_event_t *ev, uint32_t timeout_ms);
 

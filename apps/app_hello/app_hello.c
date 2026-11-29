@@ -5,12 +5,12 @@
 const mc_app_manifest_t app_hello_manifest = {
     .id = "os.mosscode.hello",
     .name = "Hallo",
-    .version = "0.2.0",
+    .version = "0.3.0",
     .caps = MC_CAP_NOTIFY,
     .psram_kib = 4,
     .internal_kib = 0,
     .stack_kib = 4,
-    .icon = MC_ICON_ENVELOPE,
+    .icon = MC_ICON_SMILE,
 };
 
 enum { MSG_LEN = 64 };
@@ -33,18 +33,22 @@ static mc_err_t count_start(mc_app_t *app, uint32_t *starts)
  * that adds the start number, a progress bar of greetings. */
 static mc_err_t run_page(mc_app_t *app, uint32_t starts, char *msg)
 {
-    mc_ui_id_t info, send, number, bar;
+    mc_ui_id_t info, send, number, bar, card;
     mc_err_t err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, "Hallo", NULL);
     if (err != MC_OK) {
         return err;
     }
     snprintf(msg, MSG_LEN, "Das ist Start Nr. %u.", (unsigned)starts);
-    if ((err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, msg, &info)) != MC_OK ||
-        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_SWITCH, "Mit Startnummer", &number)) != MC_OK ||
+    if ((err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_CARD, NULL, &card)) != MC_OK ||
+        (err = mc_gate_ui_add(app, card, MC_UI_TEXT, msg, &info)) != MC_OK ||
+        (err = mc_gate_ui_add(app, card, MC_UI_SWITCH, "Mit Startnummer", &number)) != MC_OK ||
+        (err = mc_gate_ui_add(app, card, MC_UI_PROGRESS, NULL, &bar)) != MC_OK ||
         (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BUTTON, "Mitteilung senden", &send)) != MC_OK ||
-        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_PROGRESS, NULL, &bar)) != MC_OK) {
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "moos", NULL)) != MC_OK) {
         return err;
     }
+    mc_gate_ui_set_icon(app, number, MC_ICON_HASHTAG);
+    mc_gate_ui_set_icon(app, send, MC_ICON_BELL);
     mc_gate_ui_set_value(app, number, 1);
 
     int sent = 0;

@@ -12,7 +12,7 @@
 const mc_app_manifest_t app_store_manifest = {
     .id = "os.mosscode.store",
     .name = "Store",
-    .version = "0.1.0",
+    .version = "0.2.0",
     .caps = MC_CAP_INSTALL | MC_CAP_SD | MC_CAP_NET,
     .psram_kib = 16,
     .stack_kib = 12, /* checking a package runs on this task */
@@ -132,18 +132,21 @@ static void load_catalog(store_t *s)
     s->loaded = s->load_err == MC_OK;
 }
 
-static void show_rights(store_t *s, mc_caps_t caps)
+/* The rights as rows of a list in a card, critical ones first and marked. */
+static void show_rights(store_t *s, mc_ui_id_t card, mc_caps_t caps)
 {
     if (!caps) {
-        add(s, MC_UI_ROOT, MC_UI_TEXT, "Braucht keine besonderen Rechte.");
+        add(s, card, MC_UI_TEXT, "Braucht keine besonderen Rechte.");
         return;
     }
+    mc_ui_id_t list = add(s, card, MC_UI_LIST, NULL);
     for (int pass = 0; pass < 2; pass++) { /* critical rights first */
         for (size_t i = 0; i < sizeof(s_rights) / sizeof(s_rights[0]); i++) {
             if ((caps & s_rights[i].cap) && s_rights[i].critical == (pass == 0)) {
                 char t[80];
-                snprintf(t, sizeof(t), "%s%s", s_rights[i].critical ? "Wichtig: " : "• ", s_rights[i].text);
-                add(s, MC_UI_ROOT, MC_UI_TEXT, t);
+                snprintf(t, sizeof(t), "%s%s", s_rights[i].text, s_rights[i].critical ? "\nWichtig" : "");
+                mc_gate_ui_set_icon(s->app, add(s, list, MC_UI_LIST_ITEM, t),
+                                    s_rights[i].critical ? MC_ICON_WARNING : MC_ICON_CHECK);
             }
         }
     }
@@ -166,15 +169,19 @@ static void build_list(store_t *s, bool mine)
         }
         char t[96];
         if (e.state == MC_STORE_UPDATE) {
-            snprintf(t, sizeof(t), "%s · %s → %s", e.name, e.installed, e.version);
+            snprintf(t, sizeof(t), "%s\nUpdate %s → %s", e.name, e.installed, e.version);
         } else {
-            snprintf(t, sizeof(t), "%s · %s · %s", e.name, e.version, state_text(&e));
+            snprintf(t, sizeof(t), "%s\nVersion %s · %s", e.name, e.version, state_text(&e));
         }
         s->item_index[s->n_items] = i;
-        s->items[s->n_items++] = add(s, list, MC_UI_LIST_ITEM, t);
+        mc_ui_id_t item = add(s, list, MC_UI_LIST_ITEM, t);
+        mc_gate_ui_set_icon(s->app, item, e.state == MC_STORE_INSTALLED ? MC_ICON_CHECK
+                                          : e.state == MC_STORE_UPDATE  ? MC_ICON_REFRESH
+                                                                        : MC_ICON_DOWNLOAD);
+        s->items[s->n_items++] = item;
     }
     if (s->n_items == 0) {
-        add(s, MC_UI_ROOT, MC_UI_TEXT, mine ? "Noch keine Apps von der SD-Karte." : "Der Katalog ist leer.");
+        add(s, MC_UI_ROOT, MC_UI_TEXT, mine ? "Keine Apps zum Entfernen." : "Der Katalog ist leer.");
     }
     if (s->page > 0) {
         s->prev = add(s, MC_UI_ROOT, MC_UI_BUTTON, "← Vorige Seite");
@@ -196,13 +203,13 @@ static void show_browse(store_t *s)
         snprintf(t, sizeof(t), "Katalog „%s“ vom %s · %u %s", s->info.name, date, (unsigned)s->info.count,
                  s->info.count == 1 ? "App" : "Apps");
         add(s, MC_UI_ROOT, MC_UI_TEXT, t);
-        build_list(s, false);
     } else {
         add(s, MC_UI_ROOT, MC_UI_TEXT,
             s->load_err == MC_ERR_NOT_FOUND ? "Kein Katalog auf der SD-Karte (store/index.json)."
             : s->load_err == MC_ERR_DENIED ? "Der Katalog ist nicht richtig signiert oder veraltet."
                                            : "Der Katalog lässt sich nicht lesen.");
     }
+    build_list(s, false); /* built-in apps show even without a catalog */
     s->mine = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Meine Apps");
     s->reload = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Katalog neu laden");
 }
@@ -222,19 +229,25 @@ static void show_detail(store_t *s)
     clear(s);
     s->screen = SCR_DETAIL;
     add(s, MC_UI_ROOT, MC_UI_HEADING, e->name);
+    mc_ui_id_t card = add(s, MC_UI_ROOT, MC_UI_CARD, NULL);
     char t[96];
-    snprintf(t, sizeof(t), "Version %s · %u KiB%s%s", e->version, (unsigned)e->size_kib, e->category[0] ? " · " : "",
-             e->category);
-    add(s, MC_UI_ROOT, MC_UI_TEXT, t);
+    if (e->size_kib) {
+        snprintf(t, sizeof(t), "Version %s · %u KiB%s%s", e->version, (unsigned)e->size_kib,
+                 e->category[0] ? " · " : "", e->category);
+    } else { /* built in: no package */
+        snprintf(t, sizeof(t), "Version %s%s%s", e->version, e->category[0] ? " · " : "", e->category);
+    }
+    add(s, card, MC_UI_DIVIDER, t);
     if (e->installed[0]) {
         snprintf(t, sizeof(t), "Installiert: %s%s", e->installed, e->verified ? "" : " (ohne Signatur)");
-        add(s, MC_UI_ROOT, MC_UI_TEXT, t);
+        add(s, card, MC_UI_TEXT, t);
     }
     if (e->description[0]) {
-        add(s, MC_UI_ROOT, MC_UI_TEXT, e->description);
+        add(s, card, MC_UI_TEXT, e->description);
     }
-    add(s, MC_UI_ROOT, MC_UI_HEADING, "Rechte");
-    show_rights(s, e->caps);
+    card = add(s, MC_UI_ROOT, MC_UI_CARD, NULL);
+    add(s, card, MC_UI_HEADING, "Rechte");
+    show_rights(s, card, e->caps);
     if (s->status[0]) {
         add(s, MC_UI_ROOT, MC_UI_TEXT, s->status);
     }
@@ -259,14 +272,15 @@ static void show_confirm_install(store_t *s)
     char t[96];
     snprintf(t, sizeof(t), "„%s“ %s?", e->name, e->state == MC_STORE_UPDATE ? "aktualisieren" : "installieren");
     add(s, MC_UI_ROOT, MC_UI_HEADING, t);
+    mc_ui_id_t card = add(s, MC_UI_ROOT, MC_UI_CARD, NULL);
     if (e->state == MC_STORE_UPDATE) {
-        add(s, MC_UI_ROOT, MC_UI_TEXT, e->new_caps ? "Die neue Version möchte zusätzlich:" : "Keine neuen Rechte.");
+        add(s, card, MC_UI_TEXT, e->new_caps ? "Die neue Version möchte zusätzlich:" : "Keine neuen Rechte.");
         if (e->new_caps) {
-            show_rights(s, e->new_caps);
+            show_rights(s, card, e->new_caps);
         }
     } else {
-        add(s, MC_UI_ROOT, MC_UI_TEXT, "Die App darf dann:");
-        show_rights(s, e->caps);
+        add(s, card, MC_UI_TEXT, "Die App darf dann:");
+        show_rights(s, card, e->caps);
     }
     s->confirm = add(s, MC_UI_ROOT, MC_UI_BUTTON, e->caps ? "Erlauben und installieren" : "Installieren");
     s->cancel = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Abbrechen");

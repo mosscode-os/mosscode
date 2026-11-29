@@ -1,7 +1,7 @@
 /*
  * mc_mesh_echo: a MeshCore node without a screen on the simulator radio, as
  * a partner for the simulator. Announces itself every few seconds and
- * answers every direct message with "Echo: <text>".
+ * answers every direct message with "Echo: <text>" (and a ping with its battery).
  *   mc_mesh_echo [NAME] [SECONDS]   (default "Echo", runs until stopped)
  */
 #include <stdio.h>
@@ -37,6 +37,12 @@ static void on_message(void *ctx, const mc_mesh_message_t *m)
     }
 }
 
+/* A full battery, for answers to a ping. */
+static uint16_t battery_mv(void)
+{
+    return 4120;
+}
+
 int main(int argc, char **argv)
 {
     const char *name = argc > 1 ? argv[1] : "Echo";
@@ -48,7 +54,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "no simulator radio\n");
         return 1;
     }
-    mc_mesh_config_t cfg = {.owner_app = NULL, .default_name = name};
+    mc_mesh_config_t cfg = {.owner_app = NULL, .default_name = name, .battery_mv = battery_mv};
     if (mc_mesh_init(&cfg) != MC_OK) {
         return 1;
     }

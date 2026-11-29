@@ -34,6 +34,7 @@ struct NodeHooks {
     uint32_t (*epoch)(void *ctx); /* 0 if the wall clock is unknown */
     void (*new_contact)(void *ctx, const char *name); /* optional */
     void (*contacts_full)(void *ctx);                 /* optional */
+    uint16_t (*battery_mv)(void *ctx);                /* optional: for answers to a ping */
 };
 
 class PortRadio : public mesh::Radio {
@@ -142,6 +143,17 @@ public:
     void selfPub(uint8_t out[32]) const;
     bool advert();
     bool advertLocal();
+    /* Forgets everything (contacts, own channels, messages, blocked names, the
+     * name) and takes a new identity; the public channel stays. */
+    void resetState();
+    /* Position for adverts (none if not shared or 0/0). */
+    void setPosition(int32_t lat_e6, int32_t lon_e6, bool share);
+
+    mc_err_t addContactKey(const uint8_t pub[32], const char *name, uint8_t type);
+    bool setPath(const uint8_t key[MC_MESH_KEY_LEN], const uint8_t *hashes, uint8_t n);
+    mc_err_t ping(const uint8_t key[MC_MESH_KEY_LEN]);
+    mc_err_t trace(const uint8_t key[MC_MESH_KEY_LEN]);
+    void probe(mc_mesh_probe_t *out) const { *out = _probe; }
 
     size_t contactCount();
     bool contact(size_t index, mc_mesh_contact_t *out);
@@ -211,10 +223,12 @@ protected:
     void onSendTimeout() override {}
     void onChannelMessageRecv(const mesh::GroupChannel &channel, mesh::Packet *pkt, uint32_t timestamp,
                               const char *text) override;
-    uint8_t onContactRequest(const ContactInfo &, uint32_t, const uint8_t *, uint8_t, uint8_t *) override
-    {
-        return 0;
-    }
+    uint8_t onContactRequest(const ContactInfo &contact, uint32_t sender_timestamp, const uint8_t *data, uint8_t len,
+                             uint8_t *reply) override;
+    bool onContactPathRecv(ContactInfo &from, uint8_t *in_path, uint8_t in_path_len, uint8_t *out_path,
+                           uint8_t out_path_len, uint8_t extra_type, uint8_t *extra, uint8_t extra_len) override;
+    void onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t *path_snrs,
+                     const uint8_t *path_hashes, uint8_t path_len) override;
     void onContactResponse(const ContactInfo &, const uint8_t *, uint8_t) override {}
     void sendFloodScoped(const mesh::GroupChannel &channel, mesh::Packet *pkt, uint32_t delay_millis) override;
 
@@ -245,6 +259,11 @@ private:
     bool _log_dirty = false;
     uint32_t _pending_channel_seq = 0; /* message whose flood packet is being sent */
     Pending _pending[8] = {};
+    int32_t _lat = 0, _lon = 0;
+    bool _share_pos = false;
+    mc_mesh_probe_t _probe = {};
+    uint32_t _probe_tag = 0, _probe_start = 0, _probe_deadline = 0;
+    mesh::Packet *selfAdvert();
 };
 
 } // namespace mosscode

@@ -28,7 +28,37 @@ gen() { # name, font file, size
         -o "$OUT/$1.c"
 }
 
+# Extra symbols for the round app icons and rows (Font Awesome 5): clock, book,
+# sliders, broadcast tower, smile, comment, user, hashtag, paper plane,
+# search, seedling, leaf, info, trash, star, lock, lightbulb, moon.
+ICONS="$SYMS,61463,61485,61918,62745,61720,61557,61447,62098,61912,61442,62680,61548,61530,61944,61445,61475,61675,61830"
+# Digits for the big clocks (home card, standby screen).
+DIGITS="0x20,0x2D,0x30-0x3A"
+
+# Only the Font Awesome symbols, for the round icons.
+gen_icons() { # name, size
+    echo "$1"
+    $CONV --no-compress --no-prefilter --bpp 4 --size "$2" \
+        --font "src/FontAwesome5-Solid+Brands+Regular.woff" -r "$ICONS" \
+        --format lvgl --force-fast-kern-format --lv-font-name "$1" \
+        -o "$OUT/$1.c"
+}
+
+# Only digits and the colon, for big clocks.
+gen_digits() { # name, font file, size
+    echo "$1"
+    $CONV --no-compress --no-prefilter --bpp 4 --size "$3" \
+        --font "$2" -r "$DIGITS" \
+        --format lvgl --force-fast-kern-format --lv-font-name "$1" \
+        -o "$OUT/$1.c"
+}
+
+gen mc_font_16 "$SANS" 16
 gen mc_font_20 "$SANS" 20
 gen mc_font_28 "$SANS" 28
 gen mc_font_mono_20 "$MONO" 20
 gen mc_font_mono_48 "$MONO" 48
+gen_icons mc_font_icons_20 20
+gen_icons mc_font_icons_32 32
+gen_digits mc_font_mono_72 "$MONO" 72
+gen_digits mc_font_mono_120 "$MONO" 120
