@@ -78,6 +78,14 @@ typedef struct {
     mc_err_t (*mesh_ping)(const uint8_t key[MC_GATE_MESH_KEY_LEN]);
     mc_err_t (*mesh_trace)(const uint8_t key[MC_GATE_MESH_KEY_LEN]);
     mc_err_t (*mesh_probe)(mc_gate_mesh_probe_t *out);
+    mc_err_t (*mesh_login)(const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *password);
+    mc_err_t (*mesh_logout)(const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+    mc_err_t (*mesh_session)(const uint8_t key[MC_GATE_MESH_KEY_LEN], mc_gate_mesh_session_t *out);
+    mc_err_t (*mesh_request)(const uint8_t key[MC_GATE_MESH_KEY_LEN], uint8_t kind);
+    mc_err_t (*mesh_remote)(mc_gate_mesh_remote_t *out);
+    mc_err_t (*mesh_command)(const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *text);
+    mc_err_t (*mesh_export)(const char *app_id);
+    mc_err_t (*mesh_import)(const char *app_id, mc_gate_mesh_import_t *out);
     mc_err_t (*time_from_epoch)(uint32_t epoch, mc_datetime_t *out);
     mc_err_t (*radio_get)(mc_gate_radio_t *out);
     mc_err_t (*radio_set)(const mc_gate_radio_t *cfg);
@@ -173,6 +181,14 @@ typedef enum {
     MC_OP_MESH_PING,
     MC_OP_MESH_TRACE,
     MC_OP_MESH_PROBE,
+    MC_OP_MESH_LOGIN,
+    MC_OP_MESH_LOGOUT,
+    MC_OP_MESH_SESSION,
+    MC_OP_MESH_REQUEST,
+    MC_OP_MESH_REMOTE,
+    MC_OP_MESH_COMMAND,
+    MC_OP_MESH_EXPORT,
+    MC_OP_MESH_IMPORT,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

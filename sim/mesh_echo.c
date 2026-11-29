@@ -59,6 +59,13 @@ int main(int argc, char **argv)
         return 1;
     }
     mc_mesh_set_listener(on_message, NULL);
+    /* standing on a hill north-east of the demo's own position, and saying so */
+    mc_mesh_prefs_t prefs;
+    mc_mesh_get_prefs(&prefs);
+    prefs.lat_e6 = 52548000;
+    prefs.lon_e6 = 13452000;
+    prefs.share_position = true;
+    mc_mesh_set_prefs(&prefs);
     for (int64_t t = 0; seconds == 0 || t < (int64_t)seconds * 1000; t += 100) {
         if (t % 5000 == 0) {
             mc_mesh_advert();

@@ -2,6 +2,8 @@
  * acknowledgement, the public channel, stored identity and contacts. */
 #include <string.h>
 
+#include "mc_mesh.h"
+#include "mc_radio.h"
 #include "mc_test.h"
 #include "mesh_node.h"
 
@@ -138,6 +140,121 @@ bool find_contact(Node &n, const char *name, mc_mesh_contact_t *out)
     }
     return false;
 }
+
+/* A repeater or room server as MeshCore firmware answers: login (password
+ * "geheim", or a guest with ""), status, regions, commands, room posts.
+ * Telemetry is the node's own answer. */
+class Server : public Node {
+public:
+    using Node::Node;
+    bool room = false;
+    int logins = 0;
+    char last_command[64] = "";
+
+    /* A post of @p author (4 key bytes) to the client @p to, as a room pushes it. */
+    bool pushPost(const uint8_t to[MC_MESH_KEY_LEN], const uint8_t author[4], const char *text)
+    {
+        ContactInfo *c = lookupContactByPubKey(to, MC_MESH_KEY_LEN);
+        if (!c) {
+            return false;
+        }
+        uint8_t d[160];
+        uint32_t ts = getRTCClock()->getCurrentTimeUnique();
+        memcpy(d, &ts, 4);
+        d[4] = TXT_TYPE_SIGNED_PLAIN << 2;
+        memcpy(d + 5, author, 4);
+        size_t n = strlen(text);
+        memcpy(d + 9, text, n);
+        mesh::Packet *pkt = createDatagram(PAYLOAD_TYPE_TXT_MSG, c->id, c->getSharedSecret(self_id), d, 9 + n);
+        if (!pkt) {
+            return false;
+        }
+        sendDirect(pkt, c->out_path, c->out_path_len == OUT_PATH_UNKNOWN ? 0 : c->out_path_len);
+        return true;
+    }
+
+protected:
+    void reply(mesh::Packet *packet, const mesh::Identity &to, const uint8_t *secret, const uint8_t *data, size_t len)
+    {
+        if (packet->isRouteFlood()) {
+            mesh::Packet *p = createPathReturn(to, secret, packet->path, packet->path_len, PAYLOAD_TYPE_RESPONSE,
+                                               data, len);
+            if (p) {
+                sendFlood(p);
+            }
+        } else {
+            mesh::Packet *p = createDatagram(PAYLOAD_TYPE_RESPONSE, to, secret, data, len);
+            if (p) {
+                sendDirect(p, nullptr, 0);
+            }
+        }
+    }
+
+    void onAnonDataRecv(mesh::Packet *packet, const uint8_t *secret, const mesh::Identity &sender, uint8_t *data,
+                        size_t len) override
+    {
+        if (packet->getPayloadType() != PAYLOAD_TYPE_ANON_REQ || len < 5) {
+            return;
+        }
+        uint8_t r[64];
+        uint32_t now = getRTCClock()->getCurrentTime();
+        if (data[4] == 0x01 && !room) { /* regions: only asked directly */
+            if (!packet->isRouteDirect()) {
+                return;
+            }
+            memcpy(r, data, 4); /* the tag */
+            memcpy(r + 4, &now, 4);
+            memcpy(r + 8, "*,de-by,", 8);
+            reply(packet, sender, secret, r, 16);
+            return;
+        }
+        data[len] = 0;
+        const char *pw = (const char *)data + (room ? 8 : 4);
+        bool admin = strcmp(pw, "geheim") == 0;
+        if (!admin && pw[0]) {
+            return; /* a wrong password: no answer, as MeshCore */
+        }
+        logins++;
+        memcpy(r, &now, 4);
+        r[4] = 0;  /* RESP_SERVER_LOGIN_OK */
+        r[5] = 0;
+        r[6] = admin ? 1 : 0;
+        r[7] = admin ? 3 : 0;
+        memset(r + 8, 0x55, 4);
+        r[12] = 2;
+        reply(packet, sender, secret, r, 13);
+    }
+
+    uint8_t onContactRequest(const ContactInfo &from, uint32_t ts, const uint8_t *data, uint8_t len,
+                             uint8_t *out) override
+    {
+        if (len >= 1 && data[0] == 0x01) { /* REQ_TYPE_GET_STATUS */
+            uint8_t st[56] = {};
+            uint16_t mv = 4100, posted = 7;
+            uint32_t up = 3600, recv = 123;
+            memcpy(st, &mv, 2);
+            memcpy(st + 8, &recv, 4);
+            memcpy(st + 20, &up, 4);
+            if (room) {
+                memcpy(st + 48, &posted, 2);
+            }
+            memcpy(out, &ts, 4);
+            memcpy(out + 4, st, room ? 52 : 56);
+            return (uint8_t)(4 + (room ? 52 : 56));
+        }
+        return Node::onContactRequest(from, ts, data, len, out);
+    }
+
+    void onCommandDataRecv(const ContactInfo &from, mesh::Packet *, uint32_t, const char *text) override
+    {
+        snprintf(last_command, sizeof(last_command), "%s", text);
+        ContactInfo *c = lookupContactByPubKey(from.id.pub_key, PUB_KEY_SIZE);
+        uint32_t timeout = 0;
+        if (c) {
+            sendCommandData(*c, getRTCClock()->getCurrentTimeUnique(), 0, TXT_TYPE_CLI_DATA, "v1.18 (Test)", timeout);
+        }
+    }
+};
 
 } // namespace
 
@@ -351,7 +468,7 @@ extern "C" void test_mesh(void)
     size_t id_len = a->identity(id, sizeof(id));
     size_t blob_len = a->saveContacts(blob, sizeof(blob));
     CHECK(id_len >= 64);
-    CHECK_EQ(blob_len, 147);
+    CHECK_EQ(blob_len, 151);
     static End ec;
     ec.peer = &eb;
     static Node *c = new Node(port(&ec), HOOKS);
@@ -440,6 +557,167 @@ extern "C" void test_mesh(void)
     CHECK_EQ(c->addContactKey(pub, "", 1), MC_ERR_INVALID_ARG);
     CHECK(c->removeContact(pub));
 
+    /* a repeater: c and the server d know each other from their adverts */
+    static End ed;
+    ed.peer = &ec;
+    ec.peer = &ed;
+    static Server *d = new Server(port(&ed), HOOKS);
+    d->start(nullptr, 0, "Turm");
+    d->setPosition(52520000, 13405000, true);
+    uint8_t kd[MC_MESH_KEY_LEN];
+    d->selfKey(kd);
+    CHECK(c->advert());
+    run(*c, *d, 3000);
+    CHECK(d->advert());
+    run(*c, *d, 3000);
+    uint8_t dpub[32];
+    d->selfPub(dpub);
+    CHECK_EQ(c->addContactKey(dpub, "Turm", 2), MC_OK); /* it is a repeater */
+    CHECK(c->resetPath(kd));
+    mc_mesh_remote_t rm;
+    mc_mesh_session_t ss;
+    CHECK(!c->session(kd, &ss));
+
+    /* login: a wrong password gets no answer, the right one admin rights */
+    CHECK_EQ(c->login(kd, "falsch"), MC_OK);
+    c->remote(&rm);
+    CHECK_EQ(rm.kind, MC_MESH_REMOTE_LOGIN);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_WAITING);
+    run(*c, *d, 30000);
+    c->remote(&rm);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_NO_ANSWER);
+    CHECK_EQ(c->login(kd, "geheim"), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_DONE);
+    CHECK(rm.admin);
+    CHECK_EQ(rm.permissions, 3);
+    CHECK_EQ(rm.fw_level, 2);
+    CHECK(rm.their_time > 0);
+    CHECK(c->session(kd, &ss) && ss.admin);
+    CHECK_EQ(d->logins, 1);
+    CHECK_EQ(c->login(unknown, ""), MC_ERR_NOT_FOUND);
+    CHECK_EQ(c->login(kb, ""), MC_ERR_INVALID_ARG); /* Bert is a chat */
+
+    /* status */
+    CHECK_EQ(c->request(kd, MC_MESH_REMOTE_STATUS), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.kind, MC_MESH_REMOTE_STATUS);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_DONE);
+    CHECK_EQ(rm.status.battery_mv, 4100);
+    CHECK_EQ(rm.status.packets_recv, 123u);
+    CHECK_EQ(rm.status.uptime_secs, 3600u);
+
+    /* telemetry: battery and the shared position (Cayenne LPP) */
+    CHECK_EQ(c->request(kd, MC_MESH_REMOTE_TELEMETRY), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_DONE);
+    CHECK_EQ(rm.n, 2);
+    CHECK_EQ(rm.readings[0].type, 116);
+    CHECK_EQ(rm.readings[0].v[0], 371); /* 3.71 V */
+    CHECK_EQ(rm.readings[1].type, 136);
+    CHECK_EQ(rm.readings[1].n, 3);
+    CHECK_EQ(rm.readings[1].v[0], 525200); /* 52.52° in 0.0001° */
+    CHECK_EQ(rm.readings[1].v[1], 134050);
+    /* southern and western positions come back signed */
+    d->setPosition(-33860000, 151210000, true);
+    CHECK_EQ(c->request(kd, MC_MESH_REMOTE_TELEMETRY), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.readings[1].v[0], -338600);
+    d->setPosition(0, 0, false);
+
+    /* regions: asked along the path learned above */
+    mc_mesh_contact_info_t di;
+    CHECK(c->contactInfo(kd, &di) && di.path_len == 0);
+    CHECK_EQ(c->request(kd, MC_MESH_REMOTE_REGIONS), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.kind, MC_MESH_REMOTE_REGIONS);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_DONE);
+    CHECK_STR(rm.text, "*,de-by");
+    CHECK(c->resetPath(kd));
+    CHECK_EQ(c->request(kd, MC_MESH_REMOTE_REGIONS), MC_ERR_INVALID_STATE);
+    CHECK_EQ(c->request(kd, 9), MC_ERR_INVALID_ARG);
+
+    /* a command: command and reply are console lines, not chat messages */
+    CHECK_EQ(c->command(kd, "ver"), MC_OK);
+    CHECK(c->message(0, &m));
+    CHECK(m.flags & MC_MESH_MSGF_CLI);
+    CHECK_EQ(m.state, MC_MESH_MSG_SENT);
+    run(*c, *d, 5000);
+    CHECK_STR(d->last_command, "ver");
+    CHECK(c->message(0, &m));
+    CHECK_EQ(m.state, MC_MESH_MSG_IN);
+    CHECK(m.flags & MC_MESH_MSGF_CLI);
+    CHECK(!(m.flags & MC_MESH_MSGF_UNREAD));
+    CHECK_STR(m.text, "v1.18 (Test)");
+    CHECK(c->logout(kd));
+    CHECK(!c->session(kd, &ss));
+    CHECK(!c->logout(kd));
+
+    /* a room: login as guest, then its posts come with their author */
+    d->room = true;
+    CHECK_EQ(c->addContactKey(dpub, "Raum", 3), MC_OK);
+    CHECK_EQ(c->login(kd, ""), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_DONE);
+    CHECK(!rm.admin);
+    uint8_t kc_now[MC_MESH_KEY_LEN];
+    c->selfKey(kc_now);
+    CHECK(d->pushPost(kc_now, kb, "Hallo Raum"));
+    run(*c, *d, 5000);
+    CHECK(c->message(0, &m));
+    CHECK_STR(m.text, "Hallo Raum");
+    CHECK_STR(m.peer, "Bert"); /* the author, known by his key */
+    CHECK(m.flags & MC_MESH_MSGF_ROOM);
+    CHECK(m.flags & MC_MESH_MSGF_UNREAD);
+    CHECK_EQ(memcmp(m.key, kd, MC_MESH_KEY_LEN), 0); /* in the room's chat */
+    const uint8_t stranger[4] = {0xDE, 0xAD, 0xBE, 0xEF};
+    CHECK(d->pushPost(kc_now, stranger, "Wer bin ich?"));
+    run(*c, *d, 5000);
+    CHECK(c->message(0, &m));
+    CHECK_STR(m.peer, "DEADBEEF");
+    /* the room's sync time is kept with the contacts */
+    CHECK_EQ(c->request(kd, MC_MESH_REMOTE_STATUS), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.status.posted, 7);
+    static uint8_t cblob[32 * 151];
+    size_t clen = c->saveContacts(cblob, sizeof(cblob));
+    CHECK_EQ(clen % 151, 0u);
+
+    /* a scope: floods carry a transport code, the other end still hears them */
+    c->setScope("de-by");
+    CHECK_EQ(c->sendChannel(0, "Im Bereich"), MC_OK);
+    run(*c, *d, 5000);
+    CHECK(d->message(0, &m));
+    CHECK_STR(m.text, "Im Bereich");
+    c->setScope("");
+
+    /* another identity (an import): the contacts stay, logins end */
+    size_t had_contacts = c->contactCount();
+    uint8_t bad[64] = {};
+    CHECK(!c->replaceIdentity(bad, cblob, sizeof(cblob)));
+    CHECK_EQ(c->login(kd, ""), MC_OK);
+    run(*c, *d, 5000);
+    CHECK(c->session(kd, &ss));
+    static End eg;
+    static Node *g = new Node(port(&eg), HOOKS); /* only for a valid new key */
+    g->start(nullptr, 0, "Neu");
+    uint8_t gid[128];
+    CHECK(g->identity(gid, sizeof(gid)) >= 64);
+    CHECK(c->replaceIdentity(gid, cblob, sizeof(cblob)));
+    uint8_t kc2[MC_MESH_KEY_LEN], kg[MC_MESH_KEY_LEN];
+    c->selfKey(kc2);
+    g->selfKey(kg);
+    CHECK_EQ(memcmp(kc2, kg, MC_MESH_KEY_LEN), 0);
+    CHECK_EQ(c->contactCount(), had_contacts);
+    CHECK(!c->session(kd, &ss));
+
     /* reset (MeshCore removed without its data, then installed again): a new node */
     CHECK(a->contactCount() > 0 && a->messageCount() > 0);
     CHECK(a->channel(sa, &cha));
@@ -452,4 +730,177 @@ extern "C" void test_mesh(void)
     CHECK(!a->channel(sa, &cha));
     CHECK(a->channel(0, &cha)); /* the public channel stays */
     /* The nodes stay (like the OS node they live for the whole run). */
+}
+
+/* ---- the service: export, import, scope -------------------------------------- */
+
+namespace {
+
+mc_err_t silent_start(void *, const mc_radio_config_t *)
+{
+    return MC_OK;
+}
+int silent_recv(void *, uint8_t *, int, float *, float *)
+{
+    return 0;
+}
+mc_err_t silent_send(void *, const uint8_t *, int)
+{
+    return MC_OK;
+}
+bool silent_done(void *)
+{
+    return true;
+}
+
+bool has_channel(const char *name)
+{
+    mc_mesh_channel_t ch;
+    for (uint8_t s = 0; s < MC_MESH_CHANNELS; s++) {
+        if (mc_mesh_channel_get(s, &ch) == MC_OK && strcmp(ch.name, name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+extern "C" void test_mesh_service(void)
+{
+    static const mc_radio_backend_t silent = {nullptr, silent_start, silent_recv, silent_send, silent_done, nullptr};
+    CHECK_EQ(mc_radio_init(&silent), MC_OK);
+    mc_mesh_config_t cfg = {nullptr, "Moos", nullptr};
+    CHECK_EQ(mc_mesh_init(&cfg), MC_OK);
+    CHECK(mc_mesh_ready());
+
+    /* settings with a scope; names MeshCore would not take are refused */
+    mc_mesh_prefs_t pr;
+    mc_mesh_get_prefs(&pr);
+    CHECK_STR(pr.scope, "");
+    snprintf(pr.scope, sizeof(pr.scope), "#de-by");
+    pr.lat_e6 = 48137000;
+    pr.lon_e6 = 11575000;
+    pr.share_position = true;
+    CHECK_EQ(mc_mesh_set_prefs(&pr), MC_OK);
+    snprintf(pr.scope, sizeof(pr.scope), "de by");
+    CHECK_EQ(mc_mesh_set_prefs(&pr), MC_ERR_INVALID_ARG);
+    snprintf(pr.scope, sizeof(pr.scope), "#");
+    CHECK_EQ(mc_mesh_set_prefs(&pr), MC_ERR_INVALID_ARG);
+    mc_mesh_get_prefs(&pr);
+    CHECK_STR(pr.scope, "#de-by");
+
+    /* something to export */
+    CHECK_EQ(mc_mesh_set_name(u8"Moos \"am\" Bach"), MC_OK);
+    uint8_t slot = 0;
+    CHECK_EQ(mc_mesh_channel_add("#moos", nullptr, &slot), MC_OK);
+    mc_mesh_channel_prefs_t cp = {MC_MESH_NOTIFY_MENTIONS, 7};
+    CHECK_EQ(mc_mesh_channel_set_prefs(slot, &cp), MC_OK);
+    uint8_t pub[32];
+    for (int i = 0; i < 32; i++) {
+        pub[i] = (uint8_t)(0x20 + i);
+    }
+    CHECK_EQ(mc_mesh_contact_add(pub, "Turm", 2), MC_OK);
+    CHECK_EQ(mc_mesh_contact_set_flags(pub, MC_MESH_CF_FAVOURITE), MC_OK);
+    CHECK_EQ(mc_mesh_block("Spam", true), MC_OK);
+    uint8_t self[32];
+    mc_mesh_self_pub(self);
+
+    static char json[16 * 1024];
+    size_t len = 0;
+    CHECK_EQ(mc_mesh_export(json, 16, &len), MC_ERR_BUF_TOO_SMALL);
+    CHECK_EQ(json[0], 0); /* nothing half written */
+    CHECK_EQ(mc_mesh_export(json, sizeof(json), &len), MC_OK);
+    CHECK(len > 100 && strlen(json) == len);
+    CHECK(strstr(json, "\"format\": \"mosscode-meshcore\"") != nullptr);
+    CHECK(strstr(json, "\"private_key\": \"") != nullptr);
+    CHECK(strstr(json, "Moos \\\"am\\\" Bach") != nullptr); /* quotes escaped */
+
+    /* forget it all, then import: everything is back, the identity stays */
+    CHECK_EQ(mc_mesh_contact_remove(pub), MC_OK);
+    CHECK_EQ(mc_mesh_channel_remove(slot), MC_OK);
+    CHECK_EQ(mc_mesh_block("Spam", false), MC_OK);
+    pr.scope[0] = '\0';
+    pr.share_position = false;
+    CHECK_EQ(mc_mesh_set_prefs(&pr), MC_OK);
+    CHECK_EQ(mc_mesh_set_name("Anders"), MC_OK);
+    mc_mesh_import_t im;
+    CHECK_EQ(mc_mesh_import(json, len, &im), MC_OK);
+    CHECK(!im.identity); /* the same key */
+    CHECK_EQ(im.contacts, 1);
+    CHECK_EQ(im.channels, 1);
+    char name[MC_MESH_NAME_MAX];
+    mc_mesh_get_name(name, sizeof(name));
+    CHECK_STR(name, u8"Moos \"am\" Bach");
+    mc_mesh_get_prefs(&pr);
+    CHECK_STR(pr.scope, "#de-by");
+    CHECK(pr.share_position);
+    CHECK_EQ(pr.lat_e6, 48137000);
+    CHECK(has_channel("#moos"));
+    mc_mesh_contact_info_t ci;
+    CHECK_EQ(mc_mesh_contact_info(pub, &ci), MC_OK);
+    CHECK_STR(ci.name, "Turm");
+    CHECK_EQ(ci.type, 2);
+    CHECK(ci.flags & MC_MESH_CF_FAVOURITE);
+    char blocked[MC_MESH_NAME_MAX];
+    CHECK_EQ(mc_mesh_blocked(0, blocked), MC_OK);
+    CHECK_STR(blocked, "Spam");
+    for (uint8_t s = 0; s < MC_MESH_CHANNELS; s++) {
+        mc_mesh_channel_t ch;
+        if (mc_mesh_channel_get(s, &ch) == MC_OK && strcmp(ch.name, "#moos") == 0) {
+            CHECK_EQ(mc_mesh_channel_prefs(s, &cp), MC_OK);
+            CHECK_EQ(cp.notify, MC_MESH_NOTIFY_MENTIONS);
+            CHECK_EQ(cp.keep_days, 7);
+        }
+    }
+    /* importing again adds nothing */
+    CHECK_EQ(mc_mesh_import(json, len, &im), MC_OK);
+    CHECK_EQ(im.channels, 0);
+
+    /* not an export */
+    const char *other = "{\"format\": \"x\"}";
+    const char *newer = "{\"format\": \"mosscode-meshcore\", \"version\": 2}";
+    CHECK_EQ(mc_mesh_import(other, strlen(other), &im), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_mesh_import(newer, strlen(newer), &im), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(mc_mesh_import("nicht json", 10, &im), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_mesh_import("abc", 3, &im), MC_ERR_INVALID_ARG); /* hex, but not 64 bytes */
+
+    /* only a private key (as the MeshCore app exports it): a new identity */
+    const char *pk = strstr(json, "\"private_key\": \"") + 16;
+    char key_hex[129];
+    memcpy(key_hex, pk, 128);
+    key_hex[128] = '\0';
+    /* another key: change byte 1 (byte 0 is clamped); a few keys MeshCore
+     * refuses (public key starting with 00 or FF), so try until one fits */
+    const char orig = key_hex[2];
+    mc_err_t ierr = MC_ERR_INVALID_ARG;
+    for (const char *h = "0123456789abcdef"; *h && ierr != MC_OK; h++) {
+        if (*h != orig) {
+            key_hex[2] = *h;
+            ierr = mc_mesh_import(key_hex, 128, &im);
+        }
+    }
+    CHECK_EQ(ierr, MC_OK);
+    CHECK(im.identity);
+    uint8_t now_pub[32];
+    mc_mesh_self_pub(now_pub);
+    CHECK(memcmp(now_pub, self, 32) != 0);
+    CHECK_EQ(mc_mesh_contact_info(pub, &ci), MC_OK); /* contacts stay */
+    /* and back: the export's key restores the old identity */
+    CHECK_EQ(mc_mesh_import(json, len, &im), MC_OK);
+    CHECK(im.identity);
+    mc_mesh_self_pub(now_pub);
+    CHECK_EQ(memcmp(now_pub, self, 32), 0);
+    memset(json, 0, sizeof(json));
+
+    /* remote requests need a known contact */
+    uint8_t nobody[MC_MESH_KEY_LEN] = {9, 9, 9, 9, 9, 9};
+    CHECK_EQ(mc_mesh_request(nobody, MC_MESH_REMOTE_STATUS), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_mesh_login(pub, "viel zu langes passwort"), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_mesh_login(pub, "x"), MC_OK);
+    mc_mesh_remote_t rm;
+    CHECK_EQ(mc_mesh_remote(&rm), MC_OK);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_WAITING);
+    CHECK_EQ(mc_mesh_command(pub, "ver"), MC_OK);
+    CHECK_EQ(mc_mesh_stop(), MC_OK);
 }

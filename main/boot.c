@@ -17,6 +17,7 @@
 #include "mc_fs.h"
 #include "mc_gate_os.h"
 #include "mc_log.h"
+#include "mc_mem.h"
 #include "mc_mesh.h"
 #include "mc_notify.h"
 #include "mc_pkg.h"
@@ -243,6 +244,8 @@ static mc_err_t mesh_prefs(mc_gate_mesh_prefs_t *out)
                                   .lat_e6 = p.lat_e6,
                                   .lon_e6 = p.lon_e6,
                                   .advert_hours = p.advert_hours};
+    _Static_assert(sizeof(out->scope) == sizeof(p.scope), "scope sizes");
+    memcpy(out->scope, p.scope, sizeof(out->scope));
     return MC_OK;
 }
 
@@ -253,6 +256,8 @@ static mc_err_t mesh_set_prefs(const mc_gate_mesh_prefs_t *in)
                          .lat_e6 = in->lat_e6,
                          .lon_e6 = in->lon_e6,
                          .advert_hours = in->advert_hours};
+    memcpy(p.scope, in->scope, sizeof(p.scope));
+    p.scope[sizeof(p.scope) - 1] = '\0';
     return mc_mesh_set_prefs(&p);
 }
 
@@ -275,6 +280,102 @@ static mc_err_t mesh_probe(mc_gate_mesh_probe_t *out)
         out->battery_mv = p.battery_mv;
     }
     return err;
+}
+
+/* Login, requests: the gate types have the service's fields (same order). */
+_Static_assert(sizeof(mc_gate_mesh_status_t) == sizeof(mc_mesh_status_t), "status layout");
+_Static_assert(sizeof(mc_gate_mesh_reading_t) == sizeof(mc_mesh_reading_t), "reading layout");
+_Static_assert(MC_GATE_MESH_READINGS_MAX == MC_MESH_READINGS_MAX, "readings");
+
+static mc_err_t mesh_remote(mc_gate_mesh_remote_t *out)
+{
+    mc_mesh_remote_t r;
+    mc_err_t err = mc_mesh_remote(&r);
+    if (err != MC_OK) {
+        return err;
+    }
+    memset(out, 0, sizeof(*out));
+    out->kind = r.kind;
+    out->state = r.state;
+    memcpy(out->key, r.key, sizeof(out->key));
+    out->rtt_ms = r.rtt_ms;
+    out->admin = r.admin;
+    out->permissions = r.permissions;
+    out->fw_level = r.fw_level;
+    out->their_time = r.their_time;
+    memcpy(&out->status, &r.status, sizeof(out->status));
+    out->n = r.n;
+    memcpy(out->readings, r.readings, sizeof(out->readings));
+    memcpy(out->text, r.text, sizeof(out->text));
+    return MC_OK;
+}
+
+static mc_err_t mesh_session(const uint8_t key[MC_GATE_MESH_KEY_LEN], mc_gate_mesh_session_t *out)
+{
+    mc_mesh_session_t s;
+    mc_err_t err = mc_mesh_session(key, &s);
+    if (err == MC_OK) {
+        *out = (mc_gate_mesh_session_t){.admin = s.admin, .permissions = s.permissions, .since = s.since};
+    }
+    return err;
+}
+
+/* Export and import go through a file in the app's data folder. */
+#define MESH_EXPORT_MAX (16 * 1024)
+static mc_mem_quota_t s_export_quota;
+static bool s_export_quota_ready;
+
+static char *export_buf(void)
+{
+    if (!s_export_quota_ready) {
+        mc_mem_quota_init(&s_export_quota, "os.boot", 0, 2 * MESH_EXPORT_MAX);
+        s_export_quota_ready = true;
+    }
+    return mc_mem_alloc(&s_export_quota, MC_MEM_PSRAM, MESH_EXPORT_MAX + 1);
+}
+
+static void export_free(char *buf)
+{
+    memset(buf, 0, MESH_EXPORT_MAX + 1); /* it held the private key */
+    mc_mem_free(&s_export_quota, buf);
+}
+
+static mc_err_t mesh_export(const char *app_id)
+{
+    char *buf = export_buf();
+    if (!buf) {
+        return MC_ERR_NO_MEM;
+    }
+    size_t len = 0;
+    mc_err_t err = mc_mesh_export(buf, MESH_EXPORT_MAX + 1, &len);
+    if (err == MC_OK) {
+        err = mc_fs_app_write(app_id, MC_GATE_MESH_EXPORT_FILE, buf, len);
+    }
+    export_free(buf);
+    return err;
+}
+
+static mc_err_t mesh_import(const char *app_id, mc_gate_mesh_import_t *out)
+{
+    char *buf = export_buf();
+    if (!buf) {
+        return MC_ERR_NO_MEM;
+    }
+    size_t got = 0;
+    mc_err_t err = mc_fs_app_read(app_id, MC_FS_AREA_DATA, MC_GATE_MESH_EXPORT_FILE, 0, buf, MESH_EXPORT_MAX, &got);
+    mc_mesh_import_t r = {0};
+    if (err == MC_OK) {
+        err = mc_mesh_import(buf, got, &r);
+    }
+    export_free(buf);
+    *out = (mc_gate_mesh_import_t){
+        .identity = r.identity, .contacts = r.contacts, .channels = r.channels, .skipped = r.skipped};
+    return err;
+}
+
+static mc_err_t mesh_request(const uint8_t key[MC_GATE_MESH_KEY_LEN], uint8_t kind)
+{
+    return mc_mesh_request(key, kind);
 }
 
 static mc_err_t mesh_self_pub(uint8_t out[32])
@@ -711,6 +812,14 @@ void mc_boot(const mc_board_t *board)
         .mesh_ping = mc_mesh_ping,
         .mesh_trace = mc_mesh_trace,
         .mesh_probe = mesh_probe,
+        .mesh_login = mc_mesh_login,
+        .mesh_logout = mc_mesh_logout,
+        .mesh_session = mesh_session,
+        .mesh_request = mesh_request,
+        .mesh_remote = mesh_remote,
+        .mesh_command = mc_mesh_command,
+        .mesh_export = mesh_export,
+        .mesh_import = mesh_import,
         .time_from_epoch = mc_clock_local,
         .radio_get = radio_get,
         .radio_set = radio_set,

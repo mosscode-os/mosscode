@@ -34,6 +34,7 @@
 #include "mc_crypto.h"
 #include "mc_display.h"
 #include "mc_fs.h"
+#include "mc_mesh.h"
 #include "mc_power.h"
 #include "mc_shell.h"
 #include "mc_tasks.h"
@@ -409,18 +410,34 @@ static void run_demo(bool headless)
     tap_text("Einstellungen");
     tap_text("Bekannt machen");
     tap_text("6 h"); /* and every 6 hours by itself */
+    /* no GPS: the own position is typed in by hand; digits sit on the
+     * keyboard's symbol layer, which the demo does not type, so it is stored
+     * directly here */
+    mc_mesh_prefs_t prefs;
+    mc_mesh_get_prefs(&prefs);
+    prefs.lat_e6 = 52520000;
+    prefs.lon_e6 = 13405000;
+    mc_mesh_set_prefs(&prefs);
+    tap_text("Bereich");
+    tap_text("← Chats");
+    tap_text("Einstellungen");
     scroll_to("Position");
     shot(); /* 17 MeshCore settings: position, automatic advert */
+    tap_text("Bereich, z. B.");
+    type("bayern\n"); /* floods only through repeaters of this region */
+    pump(400);
+    scroll_to("Floods tragen");
+    shot(); /* 18 MeshCore settings: flood scope */
     pump(7000); /* the echo partner answers with its advert */
     tap_text("← Chats");
-    shot(); /* 18 MeshCore: chats */
+    shot(); /* 19 MeshCore: chats */
     tap_text("Kontakte");
-    shot(); /* 19 contacts */
+    shot(); /* 20 contacts */
     clipboard_links();
     tap_text("Kontakt hinzufügen");
     tap_text("Von der Karte laden");
     pump(400);
-    shot(); /* 20 new contact: a repeater and a channel from the card */
+    shot(); /* 21 new contact: a repeater and a channel from the card */
     tap_text("← Kontakte");
     tap_text("Turm am Hang");
     tap_text("Weg von Hand");
@@ -429,52 +446,65 @@ static void run_demo(bool headless)
     tap_text("Trace");
     pump(400);
     scroll_to("Warte auf Antwort");
-    shot(); /* 21 repeater: path by hand, trace on its way */
+    shot(); /* 22 repeater: path by hand, trace on its way */
+    tap_text("Verwaltung");
+    scroll_to("Turm am Hang");
+    shot(); /* 23 repeater: login, status, telemetry, regions */
+    tap_text("← Zurück");
     tap_text("← Zurück");
     tap_text("Echo");
     pump(400);
-    shot(); /* 22 contact details */
+    shot(); /* 24 contact details */
     tap_text("Ping");
     pump(5000); /* there and back */
     scroll_to("Antwort nach");
-    shot(); /* 23 ping: path and battery */
+    shot(); /* 25 ping: path and battery */
+    tap_text("Telemetrie");
+    tap_text("Telemetrie abfragen");
+    pump(5000); /* there and back */
+    scroll_to("Spannung");
+    shot(); /* 26 telemetry: battery and the shared position */
+    tap_text("← Zurück");
     tap_text("Als Link teilen");
     scroll_to("Mit der MeshCore-App");
-    shot(); /* 24 contact as QR code */
+    shot(); /* 27 contact as QR code */
     tap_text("Nachricht schreiben");
     tap_text("Nachricht");
     type("hallo moos\n");
     pump(6000); /* sent, confirmed, echo back */
-    shot(); /* 25 chat */
+    shot(); /* 28 chat */
     tap_text("hallo moos");
-    shot(); /* 26 message details */
+    shot(); /* 29 message details */
     tap_text("← Zurück");
     tap_text("← Chats");
-    shot(); /* 27 chats */
+    shot(); /* 30 chats */
+    tap_text("Positionen");
+    shot(); /* 31 positions: distance and direction */
+    tap_text("← Chats");
     tap_text("Kanal hinzufügen");
     tap_text("#name");
     type("moos\n"); /* a new private channel */
     pump(400);
     tap_text("moos");
     pump(400);
-    shot(); /* 28 channel settings with its key */
+    shot(); /* 32 channel settings with its key */
     tap_text("Kanal teilen");
     scroll_to("Mit der MeshCore-App");
-    shot(); /* 29 channel as QR code */
+    shot(); /* 33 channel as QR code */
     back_home();
 
     tap_text("Store"); /* the radio log uses the mesh imports */
     tap_text("Funkbuch");
-    shot(); /* 30 radiolog details */
+    shot(); /* 34 radiolog details */
     tap_text("Installieren");
-    shot(); /* 31 radiolog rights */
+    shot(); /* 35 radiolog rights */
     confirm_install();
     back_home();
     pump(400);
-    shot(); /* 32 home with Funkbuch */
+    shot(); /* 36 home with Funkbuch */
     tap_text("Funkbuch");
     pump(2500);
-    shot(); /* 33 Funkbuch */
+    shot(); /* 37 Funkbuch */
     back_home();
 
     /* MeshCore is built in, but can be removed (here with its data: the next
@@ -482,14 +512,14 @@ static void run_demo(bool headless)
     tap_text("Store");
     tap_text("Meine Apps");
     tap_text("MeshCore");
-    shot(); /* 34 MeshCore in the store */
+    shot(); /* 38 MeshCore in the store */
     tap_text("Entfernen");
-    shot(); /* 35 remove MeshCore */
+    shot(); /* 39 remove MeshCore */
     tap_text("Entfernen");
     mc_tasks_wait_idle(1000);
     back_home();
     pump(400);
-    shot(); /* 36 home without MeshCore */
+    shot(); /* 40 home without MeshCore */
     tap_text("Store");
     tap_text("MeshCore");
     tap_text("Installieren");
@@ -501,21 +531,21 @@ static void run_demo(bool headless)
     tap_at("Frontlicht", 0, AT_SWITCH, 0); /* light on */
     tap_at(NULL, 0, AT_SLIDER, 75);        /* brightness ~75 % */
     sim_panel_poll(&s_panel);
-    shot(); /* 37 settings with frontlight */
+    shot(); /* 41 settings with frontlight */
     scroll_to("Sendeleistung");
     sim_panel_poll(&s_panel);
-    shot(); /* 38 settings: radio */
+    shot(); /* 42 settings: radio */
     back_home();
     mc_tasks_wait_idle(1000);
     pump(400);
-    shot(); /* 39 home with notifications and frontlight */
+    shot(); /* 43 home with notifications and frontlight */
 
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
     pump(400);
-    shot(); /* 40 standby */
+    shot(); /* 44 standby */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
@@ -527,7 +557,7 @@ static void run_demo(bool headless)
         SDL_Delay(10);
     }
     pump(600);
-    shot(); /* 41 timer rings */
+    shot(); /* 45 timer rings */
     tap(240, 400); /* tap: stop */
     pump(400);
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");

@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <SHA256.h>
+
 #include "mesh_node.h"
 
 namespace mosscode {
@@ -10,9 +12,11 @@ static const char PUBLIC_NAME[] = "Public";
 static const char PUBLIC_PSK[] = "izOH6cXN6mrJ5e26oRXNcg==";
 
 /* Contacts as stored: pub key, name, type, flags, path length, advert time,
- * path, then (since 0.21) last heard and position. */
+ * path, then (since 0.21) last heard and position, (since 0.23) the time of
+ * the last room post received. */
 static const size_t CONTACT_RECORD_V1 = 32 + 32 + 1 + 1 + 1 + 4 + MAX_PATH_SIZE;
-static const size_t CONTACT_RECORD = CONTACT_RECORD_V1 + 4 + 4 + 4;
+static const size_t CONTACT_RECORD_V2 = CONTACT_RECORD_V1 + 4 + 4 + 4;
+static const size_t CONTACT_RECORD = CONTACT_RECORD_V2 + 4;
 /* Channels as stored: slot, name, secret. */
 static const size_t CHANNEL_RECORD = 1 + 32 + 32;
 
@@ -195,6 +199,10 @@ void Node::resetState()
     _name[0] = '\0';
     _probe = {};
     _probe_tag = 0;
+    _remote = {};
+    _remote_tag = 0;
+    memset(_sessions, 0, sizeof(_sessions));
+    setScope("");
 }
 
 void Node::selfPub(uint8_t out[32]) const
@@ -224,7 +232,7 @@ bool Node::advert()
     if (!pkt) {
         return false;
     }
-    sendFlood(pkt);
+    floodScoped(pkt, 0);
     return true;
 }
 
@@ -244,6 +252,9 @@ void Node::loop()
     if (_probe.state == MC_MESH_PROBE_WAITING && (int32_t)(hooks.now_ms(hooks.ctx) - _probe_deadline) > 0) {
         _probe.state = MC_MESH_PROBE_NO_ANSWER;
         _probe_tag = 0;
+    }
+    if (_remote.state == MC_MESH_REMOTE_WAITING && (int32_t)(hooks.now_ms(hooks.ctx) - _remote_deadline) > 0) {
+        remoteDone(MC_MESH_REMOTE_NO_ANSWER);
     }
     tables.drain([this](uint32_t seq, uint8_t count) {
         mc_mesh_message_t *m = findSeq(seq);
@@ -299,12 +310,8 @@ bool Node::contact(size_t index, mc_mesh_contact_t *out)
     return true;
 }
 
-bool Node::contactInfo(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_contact_info_t *out)
+static void fill_info(const ContactInfo *c, mc_mesh_contact_info_t *out)
 {
-    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
-    if (!c) {
-        return false;
-    }
     memset(out, 0, sizeof(*out));
     snprintf(out->name, sizeof(out->name), "%s", c->name);
     memcpy(out->pub, c->id.pub_key, sizeof(out->pub));
@@ -323,6 +330,25 @@ bool Node::contactInfo(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_contact_info_
     out->lon_e6 = c->gps_lon;
     out->advert_time = c->last_advert_timestamp;
     out->heard = c->lastmod;
+}
+
+bool Node::contactInfo(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_contact_info_t *out)
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return false;
+    }
+    fill_info(c, out);
+    return true;
+}
+
+bool Node::contactInfoAt(size_t index, mc_mesh_contact_info_t *out)
+{
+    ContactInfo c;
+    if (!getContactByIdx((uint32_t)(index + MAX_ANON_CONTACTS), c)) {
+        return false;
+    }
+    fill_info(&c, out);
     return true;
 }
 
@@ -381,6 +407,7 @@ size_t Node::saveContacts(uint8_t *out, size_t size)
         memcpy(p + CONTACT_RECORD_V1, &c.lastmod, 4);
         memcpy(p + CONTACT_RECORD_V1 + 4, &c.gps_lat, 4);
         memcpy(p + CONTACT_RECORD_V1 + 8, &c.gps_lon, 4);
+        memcpy(p + CONTACT_RECORD_V2, &c.sync_since, 4);
         n += CONTACT_RECORD;
     }
     return n;
@@ -388,8 +415,13 @@ size_t Node::saveContacts(uint8_t *out, size_t size)
 
 void Node::loadContacts(const uint8_t *data, size_t len)
 {
-    /* records of 0.18 .. 0.20 have no last-heard time and position */
-    size_t rec = len % CONTACT_RECORD == 0 ? CONTACT_RECORD : len % CONTACT_RECORD_V1 == 0 ? CONTACT_RECORD_V1 : 0;
+    /* records of 0.18 .. 0.20 have no last-heard time and position, those
+     * up to 0.22 no room sync time (the sizes have no common multiple below
+     * a full list) */
+    size_t rec = len % CONTACT_RECORD == 0      ? CONTACT_RECORD
+                 : len % CONTACT_RECORD_V2 == 0 ? CONTACT_RECORD_V2
+                 : len % CONTACT_RECORD_V1 == 0 ? CONTACT_RECORD_V1
+                                                : 0;
     for (size_t o = 0; rec && o + rec <= len; o += rec) {
         const uint8_t *p = data + o;
         ContactInfo c = {};
@@ -401,10 +433,13 @@ void Node::loadContacts(const uint8_t *data, size_t len)
         c.out_path_len = p[66];
         memcpy(&c.last_advert_timestamp, p + 67, 4);
         memcpy(c.out_path, p + 71, MAX_PATH_SIZE);
-        if (rec == CONTACT_RECORD) {
+        if (rec >= CONTACT_RECORD_V2) {
             memcpy(&c.lastmod, p + CONTACT_RECORD_V1, 4);
             memcpy(&c.gps_lat, p + CONTACT_RECORD_V1 + 4, 4);
             memcpy(&c.gps_lon, p + CONTACT_RECORD_V1 + 8, 4);
+        }
+        if (rec == CONTACT_RECORD) {
+            memcpy(&c.sync_since, p + CONTACT_RECORD_V2, 4);
         }
         if (!addContact(c)) {
             break; /* full */
@@ -778,12 +813,17 @@ mc_err_t Node::send(const uint8_t key[MC_MESH_KEY_LEN], const char *text)
     return MC_OK;
 }
 
-void Node::sendFloodScoped(const mesh::GroupChannel &channel, mesh::Packet *pkt, uint32_t delay_millis)
+void Node::sendFloodScoped(const mesh::GroupChannel &, mesh::Packet *pkt, uint32_t delay_millis)
 {
     if (_pending_channel_seq) {
         tables.watch(pkt, _pending_channel_seq);
     }
-    BaseChatMesh::sendFloodScoped(channel, pkt, delay_millis);
+    floodScoped(pkt, delay_millis);
+}
+
+void Node::sendFloodScoped(const ContactInfo &, mesh::Packet *pkt, uint32_t delay_millis)
+{
+    floodScoped(pkt, delay_millis);
 }
 
 mc_err_t Node::sendChannel(uint8_t slot, const char *text)
@@ -916,6 +956,10 @@ bool Node::setPath(const uint8_t key[MC_MESH_KEY_LEN], const uint8_t *hashes, ui
 
 static const uint8_t REQ_TELEMETRY = 0x03;  /* REQ_TYPE_GET_TELEMETRY_DATA */
 static const uint8_t PERM_BASE = 0x01;      /* TELEM_PERM_BASE: battery */
+static const uint8_t PERM_LOCATION = 0x02;  /* TELEM_PERM_LOCATION */
+static const uint8_t ANON_REGIONS = 0x01;   /* ANON_REQ_TYPE_REGIONS of a repeater */
+static const uint8_t LOGIN_OK = 0x00;       /* RESP_SERVER_LOGIN_OK */
+static const uint8_t TXT_CLI = 0x01;        /* TXT_TYPE_CLI_DATA */
 
 mc_err_t Node::ping(const uint8_t key[MC_MESH_KEY_LEN])
 {
@@ -995,12 +1039,22 @@ mc_err_t Node::trace(const uint8_t key[MC_MESH_KEY_LEN])
     return MC_OK;
 }
 
-/* A ping from someone: answer with the battery voltage (Cayenne LPP), as
- * MeshCore nodes do; the answer travels with the path back. */
+static void put_be(uint8_t *out, int32_t v, int bytes)
+{
+    for (int i = bytes - 1; i >= 0; i--) {
+        out[i] = (uint8_t)v;
+        v >>= 8;
+    }
+}
+
+/* A telemetry request (also a ping): the battery voltage (Cayenne LPP), as
+ * MeshCore nodes do, and the position if it is shared and was asked for; the
+ * answer travels with the path back. */
 uint8_t Node::onContactRequest(const ContactInfo &, uint32_t sender_timestamp, const uint8_t *data, uint8_t len,
                                uint8_t *reply)
 {
-    if (len < 2 || data[0] != REQ_TELEMETRY || !(PERM_BASE & (uint8_t)~data[1])) {
+    uint8_t wanted = len >= 2 ? (uint8_t)~data[1] : 0; /* the request carries the inverse */
+    if (len < 2 || data[0] != REQ_TELEMETRY || !(PERM_BASE & wanted)) {
         return 0;
     }
     uint16_t cv = hooks.battery_mv ? (uint16_t)(hooks.battery_mv(hooks.ctx) / 10) : 0; /* 0.01 V */
@@ -1009,7 +1063,16 @@ uint8_t Node::onContactRequest(const ContactInfo &, uint32_t sender_timestamp, c
     reply[5] = 116; /* LPP voltage */
     reply[6] = (uint8_t)(cv >> 8);
     reply[7] = (uint8_t)cv;
-    return 8;
+    uint8_t n = 8;
+    if ((wanted & PERM_LOCATION) && _share_pos && (_lat || _lon)) {
+        reply[n++] = 1;
+        reply[n++] = 136;                  /* LPP GPS: lat, lon in 0.0001°, alt in 0.01 m */
+        put_be(reply + n, _lat / 100, 3);
+        put_be(reply + n + 3, _lon / 100, 3);
+        put_be(reply + n + 6, 0, 3);      /* no altitude without GPS */
+        n += 9;
+    }
+    return n;
 }
 
 bool Node::onContactPathRecv(ContactInfo &from, uint8_t *in_path, uint8_t in_path_len, uint8_t *out_path,
@@ -1058,6 +1121,382 @@ void Node::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t, uint8_t fla
     _probe.state = MC_MESH_PROBE_DONE;
     _probe.rtt_ms = hooks.now_ms(hooks.ctx) - _probe_start;
     _probe_tag = 0;
+}
+
+/* ---- scope, identity ------------------------------------------------------ */
+
+void Node::setScope(const char *name)
+{
+    char tag[MC_MESH_SCOPE_MAX + 1];
+    const char *n = name && name[0] == '#' ? name + 1 : name;
+    _scoped = n && n[0];
+    if (!_scoped) {
+        memset(_scope_key, 0, sizeof(_scope_key));
+        return;
+    }
+    /* as MeshCore's regions: the key of "name" is that of the hashtag "#name" */
+    snprintf(tag, sizeof(tag), "#%s", n);
+    mesh::Utils::sha256(_scope_key, sizeof(_scope_key), (const uint8_t *)tag, (int)strlen(tag));
+}
+
+/* The transport code of a packet in the scope (TransportKey::calcTransportCode). */
+void Node::floodScoped(mesh::Packet *pkt, uint32_t delay_millis)
+{
+    if (!_scoped) {
+        sendFlood(pkt, delay_millis);
+        return;
+    }
+    uint16_t code = 0;
+    SHA256 sha;
+    sha.resetHMAC(_scope_key, sizeof(_scope_key));
+    uint8_t type = pkt->getPayloadType();
+    sha.update(&type, 1);
+    sha.update(pkt->payload, pkt->payload_len);
+    sha.finalizeHMAC(_scope_key, sizeof(_scope_key), &code, 2);
+    code = code == 0 ? 1 : code == 0xFFFF ? 0xFFFE : code; /* 0000 and FFFF are reserved */
+    uint16_t codes[2] = {code, 0};
+    sendFlood(pkt, codes, delay_millis);
+}
+
+bool Node::replaceIdentity(const uint8_t prv[64], uint8_t *scratch, size_t scratch_size)
+{
+    if (!mesh::LocalIdentity::validatePrivateKey(prv)) {
+        return false;
+    }
+    size_t n = saveContacts(scratch, scratch_size);
+    self_id.readFrom(prv, 64); /* derives the public key */
+    resetContacts();           /* shared secrets belong to the old key */
+    loadContacts(scratch, n);
+    ContactInfo *me = lookupContactByPubKey(self_id.pub_key, PUB_KEY_SIZE);
+    if (me) {
+        BaseChatMesh::removeContact(*me); /* the imported node was a contact here */
+    }
+    memset(_sessions, 0, sizeof(_sessions));
+    memset(_pending, 0, sizeof(_pending));
+    _remote = {};
+    _remote_tag = 0;
+    _probe = {};
+    _probe_tag = 0;
+    if (hooks.contacts_changed) {
+        hooks.contacts_changed(hooks.ctx);
+    }
+    return true;
+}
+
+bool Node::setContactExtra(const uint8_t pub[32], uint8_t flags, int32_t lat_e6, int32_t lon_e6)
+{
+    ContactInfo *c = lookupContactByPubKey(pub, PUB_KEY_SIZE);
+    if (!c) {
+        return false;
+    }
+    c->flags = flags;
+    if (lat_e6 || lon_e6) {
+        c->gps_lat = lat_e6;
+        c->gps_lon = lon_e6;
+    }
+    if (hooks.contacts_changed) {
+        hooks.contacts_changed(hooks.ctx);
+    }
+    return true;
+}
+
+/* ---- login, status, telemetry, regions, commands ---------------------------- */
+
+void Node::remoteStart(uint8_t kind, const uint8_t key[MC_MESH_KEY_LEN], uint32_t tag, uint32_t timeout)
+{
+    uint32_t now = hooks.now_ms(hooks.ctx);
+    _remote = {};
+    _remote.kind = kind;
+    _remote.state = MC_MESH_REMOTE_WAITING;
+    memcpy(_remote.key, key, MC_MESH_KEY_LEN);
+    _remote_tag = tag;
+    _remote_start = now;
+    _remote_deadline = now + 2 * timeout + 3000; /* there and back */
+}
+
+void Node::remoteDone(uint8_t state)
+{
+    _remote.state = state;
+    _remote.rtt_ms = hooks.now_ms(hooks.ctx) - _remote_start;
+    _remote_tag = 0;
+}
+
+mc_err_t Node::login(const uint8_t key[MC_MESH_KEY_LEN], const char *password)
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return MC_ERR_NOT_FOUND;
+    }
+    if (c->type != ADV_TYPE_REPEATER && c->type != ADV_TYPE_ROOM && c->type != ADV_TYPE_SENSOR) {
+        return MC_ERR_INVALID_ARG; /* chats have no login */
+    }
+    uint32_t timeout = 0;
+    if (sendLogin(*c, password ? password : "", timeout) == MSG_SEND_FAILED) {
+        return MC_ERR_IO;
+    }
+    remoteStart(MC_MESH_REMOTE_LOGIN, key, 0, timeout);
+    return MC_OK;
+}
+
+mc_err_t Node::request(const uint8_t key[MC_MESH_KEY_LEN], uint8_t kind)
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return MC_ERR_NOT_FOUND;
+    }
+    uint32_t tag = 0, timeout = 0;
+    int r = MSG_SEND_FAILED;
+    if (kind == MC_MESH_REMOTE_STATUS) {
+        r = sendRequest(*c, (uint8_t)REQ_TYPE_GET_STATUS, tag, timeout);
+    } else if (kind == MC_MESH_REMOTE_TELEMETRY) {
+        uint8_t req[9] = {REQ_TELEMETRY, 0, 0, 0, 0}; /* inverse mask 0: everything it may give */
+        getRNG()->random(&req[5], 4);
+        r = sendRequest(*c, req, sizeof(req), tag, timeout);
+    } else if (kind == MC_MESH_REMOTE_REGIONS) {
+        /* repeaters answer only a direct request, along the reply path we name */
+        if (c->out_path_len == OUT_PATH_UNKNOWN) {
+            return MC_ERR_INVALID_STATE;
+        }
+        uint8_t hops = c->out_path_len & 63, size = (uint8_t)((c->out_path_len >> 6) + 1);
+        uint8_t req[2 + MAX_PATH_SIZE];
+        req[0] = ANON_REGIONS;
+        req[1] = c->out_path_len;
+        for (uint8_t h = 0; h < hops; h++) { /* the way back: the same repeaters, reversed */
+            memcpy(req + 2 + h * size, c->out_path + (hops - 1 - h) * size, size);
+        }
+        r = sendAnonReq(*c, req, (uint8_t)(2 + hops * size), tag, timeout);
+    } else {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (r == MSG_SEND_FAILED) {
+        return MC_ERR_IO;
+    }
+    remoteStart(kind, key, tag, timeout);
+    return MC_OK;
+}
+
+bool Node::session(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_session_t *out) const
+{
+    for (const Session &s : _sessions) {
+        if (s.used && memcmp(s.key, key, MC_MESH_KEY_LEN) == 0) {
+            *out = {s.admin, s.permissions, s.since};
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Node::logout(const uint8_t key[MC_MESH_KEY_LEN])
+{
+    for (Session &s : _sessions) {
+        if (s.used && memcmp(s.key, key, MC_MESH_KEY_LEN) == 0) {
+            s = {};
+            return true;
+        }
+    }
+    return false;
+}
+
+mc_err_t Node::command(const uint8_t key[MC_MESH_KEY_LEN], const char *text)
+{
+    ContactInfo *c = lookupContactByPubKey(key, MC_MESH_KEY_LEN);
+    if (!c) {
+        return MC_ERR_NOT_FOUND;
+    }
+    uint32_t ts = getRTCClock()->getCurrentTimeUnique(), timeout = 0;
+    if (sendCommandData(*c, ts, 0, TXT_CLI, text, timeout) == MSG_SEND_FAILED) {
+        return MC_ERR_IO;
+    }
+    mc_mesh_message_t *m = logNew();
+    m->time = ts;
+    memcpy(m->key, key, MC_MESH_KEY_LEN);
+    copy_text(m->peer, sizeof(m->peer), c->name);
+    copy_text(m->text, sizeof(m->text), text);
+    m->channel = MC_MESH_DIRECT;
+    m->state = MC_MESH_MSG_SENT; /* commands have no confirmation: the reply is one */
+    m->flags = MC_MESH_MSGF_CLI;
+    logChanged(m);
+    return MC_OK;
+}
+
+static uint32_t get_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static uint16_t get_le16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | p[1] << 8);
+}
+
+/* RepeaterStats / ServerStats: the same 48 bytes first, then their own. */
+static bool parse_status(const uint8_t *d, size_t len, uint8_t type, mc_mesh_status_t *s)
+{
+    if (len < 48) {
+        return false;
+    }
+    *s = {};
+    s->battery_mv = get_le16(d);
+    s->tx_queue = get_le16(d + 2);
+    s->noise_floor = (int16_t)get_le16(d + 4);
+    s->last_rssi = (int16_t)get_le16(d + 6);
+    s->packets_recv = get_le32(d + 8);
+    s->packets_sent = get_le32(d + 12);
+    s->air_secs = get_le32(d + 16);
+    s->uptime_secs = get_le32(d + 20);
+    s->sent_flood = get_le32(d + 24);
+    s->sent_direct = get_le32(d + 28);
+    s->recv_flood = get_le32(d + 32);
+    s->recv_direct = get_le32(d + 36);
+    s->err_events = get_le16(d + 40);
+    s->last_snr_x4 = (int16_t)get_le16(d + 42);
+    s->direct_dups = get_le16(d + 44);
+    s->flood_dups = get_le16(d + 46);
+    if (type == ADV_TYPE_ROOM && len >= 52) {
+        s->posted = get_le16(d + 48);
+        s->pushed = get_le16(d + 50);
+    } else if (type != ADV_TYPE_ROOM && len >= 56) {
+        s->rx_air_secs = get_le32(d + 48);
+        s->recv_errors = get_le32(d + 52);
+    }
+    return true;
+}
+
+/* Bytes of one Cayenne LPP value of @p type, 0 if unknown. */
+static uint8_t lpp_size(uint8_t type, uint8_t *count, bool *is_signed)
+{
+    *count = 1;
+    *is_signed = false;
+    switch (type) {
+    case 0: case 1: case 102: case 104: case 120: case 142: /* digital, presence, humidity, percent, switch */
+        return 1;
+    case 2: case 3: case 103: case 121: /* analog in/out, temperature, altitude */
+        *is_signed = true;
+        return 2;
+    case 101: case 115: case 116: case 117: case 125: case 128: case 132: /* lux, hPa, V, A, ppm, W, ° */
+        return 2;
+    case 100: case 118: case 130: case 131: case 133: /* generic, Hz, distance, energy, time */
+        return 4;
+    case 113: case 134: /* accelerometer, gyrometer: three axes */
+        *count = 3;
+        *is_signed = true;
+        return 2;
+    case 135: /* colour: R, G, B */
+        *count = 3;
+        return 1;
+    case 136: /* GPS: lat, lon, alt */
+        *count = 3;
+        *is_signed = true;
+        return 3;
+    default:
+        return 0;
+    }
+}
+
+uint8_t Node::decodeLpp(const uint8_t *data, size_t len, mc_mesh_reading_t *out, uint8_t max)
+{
+    uint8_t n = 0;
+    size_t o = 0;
+    while (n < max && o + 2 <= len && data[o] != 0) { /* channel 0 ends the data */
+        uint8_t count;
+        bool sig;
+        uint8_t size = lpp_size(data[o + 1], &count, &sig);
+        if (!size || o + 2 + (size_t)size * count > len) {
+            break; /* unknown type: the rest cannot be read */
+        }
+        mc_mesh_reading_t r = {};
+        r.channel = data[o];
+        r.type = data[o + 1];
+        r.n = count;
+        const uint8_t *p = data + o + 2;
+        for (uint8_t k = 0; k < count; k++, p += size) {
+            uint32_t v = 0;
+            for (uint8_t b = 0; b < size; b++) {
+                v = v << 8 | p[b];
+            }
+            if (sig && size < 4 && (v & (1u << (size * 8 - 1)))) {
+                v |= ~0u << (size * 8); /* sign-extend */
+            }
+            r.v[k] = (int32_t)v;
+        }
+        out[n++] = r;
+        o += 2 + (size_t)size * count;
+    }
+    return n;
+}
+
+void Node::onContactResponse(const ContactInfo &contact, const uint8_t *data, uint8_t len)
+{
+    if (_remote.state != MC_MESH_REMOTE_WAITING || len < 4 ||
+        memcmp(contact.id.pub_key, _remote.key, MC_MESH_KEY_LEN) != 0) {
+        return;
+    }
+    uint32_t tag = get_le32(data);
+    switch (_remote.kind) {
+    case MC_MESH_REMOTE_LOGIN: {
+        bool ok = (len >= 6 && memcmp(data + 4, "OK", 2) == 0) || (len >= 5 && data[4] == LOGIN_OK);
+        if (!ok) {
+            remoteDone(MC_MESH_REMOTE_DENIED);
+            return;
+        }
+        bool legacy = data[4] != LOGIN_OK;
+        _remote.admin = !legacy && len >= 7 && data[6] == 1;
+        _remote.permissions = !legacy && len >= 8 ? data[7] : 0;
+        _remote.fw_level = !legacy && len >= 13 ? data[12] : 0;
+        _remote.their_time = tag; /* login answers start with the server's clock */
+        Session *slot = nullptr;
+        for (Session &s : _sessions) {
+            if (s.used && memcmp(s.key, contact.id.pub_key, MC_MESH_KEY_LEN) == 0) {
+                slot = &s;
+                break;
+            }
+            if (!s.used && !slot) {
+                slot = &s;
+            }
+        }
+        if (!slot) {
+            slot = &_sessions[0]; /* all taken: the first goes */
+        }
+        memcpy(slot->key, contact.id.pub_key, MC_MESH_KEY_LEN);
+        slot->used = true;
+        slot->admin = _remote.admin;
+        slot->permissions = _remote.permissions;
+        slot->since = getRTCClock()->getCurrentTime();
+        remoteDone(MC_MESH_REMOTE_DONE);
+        return;
+    }
+    case MC_MESH_REMOTE_STATUS:
+        /* older firmware does not echo the tag: the sender is enough */
+        if (!parse_status(data + 4, len - 4u, contact.type, &_remote.status)) {
+            return;
+        }
+        remoteDone(MC_MESH_REMOTE_DONE);
+        return;
+    case MC_MESH_REMOTE_TELEMETRY:
+        if (tag != _remote_tag) {
+            return;
+        }
+        _remote.n = decodeLpp(data + 4, len - 4u, _remote.readings, MC_MESH_READINGS_MAX);
+        remoteDone(MC_MESH_REMOTE_DONE);
+        return;
+    case MC_MESH_REMOTE_REGIONS: {
+        if (tag != _remote_tag || len < 8) {
+            return;
+        }
+        _remote.their_time = get_le32(data + 4);
+        size_t n = len - 8u < MC_MESH_TEXT_MAX ? len - 8u : MC_MESH_TEXT_MAX;
+        memcpy(_remote.text, data + 8, n);
+        _remote.text[n] = '\0';
+        size_t e = strlen(_remote.text);
+        while (e && _remote.text[e - 1] == ',') { /* the list ends with a comma */
+            _remote.text[--e] = '\0';
+        }
+        remoteDone(MC_MESH_REMOTE_DONE);
+        return;
+    }
+    default:
+        return;
+    }
 }
 
 /* ---- receiving ----------------------------------------------------------- */
@@ -1121,10 +1560,50 @@ void Node::onMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t se
     logChanged(m);
 }
 
+/* Signed messages come from room servers: a post, with the first bytes of its
+ * author's key. MeshCore already moved the room's sync time on. */
 void Node::onSignedMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t sender_timestamp,
-                               const uint8_t *, const char *text)
+                               const uint8_t *author, const char *text)
 {
-    onMessageRecv(from, pkt, sender_timestamp, text);
+    char who[MC_MESH_NAME_MAX];
+    ContactInfo *a = lookupContactByPubKey(author, 4);
+    if (a) {
+        copy_text(who, sizeof(who), a->name);
+    } else if (memcmp(author, self_id.pub_key, 4) == 0) {
+        copy_text(who, sizeof(who), _name);
+    } else {
+        snprintf(who, sizeof(who), "%02X%02X%02X%02X", author[0], author[1], author[2], author[3]);
+    }
+    mc_mesh_message_t *m = logNew();
+    m->time = sender_timestamp;
+    memcpy(m->key, from.id.pub_key, MC_MESH_KEY_LEN);
+    copy_text(m->peer, sizeof(m->peer), who);
+    copy_text(m->text, sizeof(m->text), text);
+    m->channel = MC_MESH_DIRECT;
+    m->state = MC_MESH_MSG_IN;
+    m->hops = hops_of(pkt, from.out_path_len);
+    m->snr_x4 = pkt ? pkt->_snr : 0;
+    m->flags = (uint8_t)(MC_MESH_MSGF_UNREAD | MC_MESH_MSGF_ROOM | (mentionsMe(text) ? MC_MESH_MSGF_MENTION : 0));
+    logChanged(m);
+    if (hooks.contacts_changed) {
+        hooks.contacts_changed(hooks.ctx); /* the room's sync time is stored with the contacts */
+    }
+}
+
+/* A reply of a repeater or room to a command: a console line, no notification. */
+void Node::onCommandDataRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t sender_timestamp, const char *text)
+{
+    mc_mesh_message_t *m = logNew();
+    m->time = sender_timestamp;
+    memcpy(m->key, from.id.pub_key, MC_MESH_KEY_LEN);
+    copy_text(m->peer, sizeof(m->peer), from.name);
+    copy_text(m->text, sizeof(m->text), text);
+    m->channel = MC_MESH_DIRECT;
+    m->state = MC_MESH_MSG_IN;
+    m->hops = hops_of(pkt, from.out_path_len);
+    m->snr_x4 = pkt ? pkt->_snr : 0;
+    m->flags = MC_MESH_MSGF_CLI;
+    logChanged(m);
 }
 
 void Node::onChannelMessageRecv(const mesh::GroupChannel &ch, mesh::Packet *pkt, uint32_t timestamp, const char *text)

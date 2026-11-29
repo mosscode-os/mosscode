@@ -7,6 +7,7 @@
 
 #include "mc_clock.h"
 #include "mc_fs.h"
+#include "mc_json.h"
 #include "mc_log.h"
 #include "mc_mem.h"
 #include "mc_mesh.h"
@@ -23,7 +24,7 @@ static const char *TAG = "mc_mesh";
 static const char *OWNER = "os.mesh";
 
 #define LOOP_MS 10
-#define CONTACTS_BLOB (32u * 147u)
+#define CONTACTS_BLOB (32u * 151u) /* MAX_CONTACTS stored records */
 #define CHANNELS_BLOB (MC_MESH_CHANNELS * 65u)
 #define LOG_DIR "/sd/mesh"
 #define LOG_FILE "/sd/mesh/log.bin"
@@ -44,7 +45,7 @@ static mc_mesh_listener_t s_listener;
 static void *s_listener_ctx;
 static mc_mesh_channel_prefs_t s_chprefs[MC_MESH_CHANNELS];
 static const mc_mesh_prefs_t DEFAULT_PREFS = {
-    .notify_new_contacts = true, .share_position = false, .lat_e6 = 0, .lon_e6 = 0, .advert_hours = 0};
+    .notify_new_contacts = true, .share_position = false, .lat_e6 = 0, .lon_e6 = 0, .advert_hours = 0, .scope = ""};
 static mc_mesh_prefs_t s_prefs = DEFAULT_PREFS;
 static uint16_t (*s_battery_mv)(void);
 static char s_blocked[MC_MESH_BLOCKED_MAX][MC_MESH_NAME_MAX];
@@ -400,7 +401,9 @@ static mc_err_t start_node(void)
     if (mc_settings_get(OWNER, "prefs", pbuf, &plen) == MC_OK) {
         memcpy(&s_prefs, pbuf, plen < sizeof(s_prefs) ? plen : sizeof(s_prefs));
     }
+    s_prefs.scope[MC_MESH_SCOPE_MAX - 1] = '\0';
     s_node->setPosition(s_prefs.lat_e6, s_prefs.lon_e6, s_prefs.share_position);
+    s_node->setScope(s_prefs.scope);
     plen = sizeof(s_blocked);
     if (mc_settings_get(OWNER, "blocked", s_blocked, &plen) == MC_OK) {
         s_blocked_count = plen / MC_MESH_NAME_MAX;
@@ -478,7 +481,7 @@ extern "C" mc_err_t mc_mesh_restart(void)
         s_blocked_count = 0;
         memset(s_chprefs, 0, sizeof(s_chprefs));
         s_prefs = DEFAULT_PREFS;
-        s_node->setPosition(0, 0, false);
+        s_node->setPosition(0, 0, false); /* the scope went with resetState() */
         char name[MC_MESH_NAME_MAX];
         snprintf(name, sizeof(name), "%s", s_default_name);
         name_new_node(name, sizeof(name));
@@ -820,18 +823,38 @@ extern "C" void mc_mesh_get_prefs(mc_mesh_prefs_t *out)
     *out = s_prefs;
 }
 
+/* A region name as MeshCore takes it: letters, digits, '-', '_', '.', an
+ * optional '#' in front. */
+static bool scope_ok(const char *s)
+{
+    size_t n = strnlen(s, MC_MESH_SCOPE_MAX);
+    if (n >= MC_MESH_SCOPE_MAX) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+                  c == '_' || c == '.' || (c == '#' && i == 0);
+        if (!ok) {
+            return false;
+        }
+    }
+    return !(n == 1 && s[0] == '#');
+}
+
 extern "C" mc_err_t mc_mesh_set_prefs(const mc_mesh_prefs_t *prefs)
 {
     if (!prefs) {
         return MC_ERR_INVALID_ARG;
     }
     if (prefs->lat_e6 < -90000000 || prefs->lat_e6 > 90000000 || prefs->lon_e6 < -180000000 ||
-        prefs->lon_e6 > 180000000) {
+        prefs->lon_e6 > 180000000 || !scope_ok(prefs->scope)) {
         return MC_ERR_INVALID_ARG;
     }
     WITH_NODE({
         s_prefs = *prefs;
         s_node->setPosition(prefs->lat_e6, prefs->lon_e6, prefs->share_position);
+        s_node->setScope(prefs->scope);
     });
     return mc_settings_set(OWNER, "prefs", &s_prefs, sizeof(s_prefs));
 }
@@ -933,5 +956,466 @@ extern "C" mc_err_t mc_mesh_probe(mc_mesh_probe_t *out)
         return MC_ERR_INVALID_ARG;
     }
     WITH_NODE(s_node->probe(out));
+    return MC_OK;
+}
+
+/* ---- login, requests, commands (0.23) --------------------------------------- */
+
+extern "C" mc_err_t mc_mesh_login(const uint8_t key[MC_MESH_KEY_LEN], const char *password)
+{
+    if (!key || (password && strlen(password) > MC_MESH_PASSWORD_MAX)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!mc_mesh_ready()) { /* sends: not while stopped */
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_err_t err = MC_OK;
+    WITH_NODE(err = s_node->login(key, password));
+    return err;
+}
+
+extern "C" mc_err_t mc_mesh_logout(const uint8_t key[MC_MESH_KEY_LEN])
+{
+    if (!key) {
+        return MC_ERR_INVALID_ARG;
+    }
+    bool ok = false;
+    WITH_NODE(ok = s_node->logout(key));
+    return ok ? MC_OK : MC_ERR_NOT_FOUND;
+}
+
+extern "C" mc_err_t mc_mesh_session(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_session_t *out)
+{
+    if (!key || !out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    bool ok = false;
+    WITH_NODE(ok = s_node->session(key, out));
+    return ok ? MC_OK : MC_ERR_NOT_FOUND;
+}
+
+extern "C" mc_err_t mc_mesh_request(const uint8_t key[MC_MESH_KEY_LEN], uint8_t kind)
+{
+    if (!key) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!mc_mesh_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_err_t err = MC_OK;
+    WITH_NODE(err = s_node->request(key, kind));
+    return err;
+}
+
+extern "C" mc_err_t mc_mesh_remote(mc_mesh_remote_t *out)
+{
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    WITH_NODE(s_node->remote(out));
+    return MC_OK;
+}
+
+extern "C" mc_err_t mc_mesh_command(const uint8_t key[MC_MESH_KEY_LEN], const char *text)
+{
+    if (!key || !text_ok(text)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!mc_mesh_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_err_t err = MC_OK;
+    WITH_NODE(err = s_node->command(key, text));
+    return err;
+}
+
+/* ---- export and import -------------------------------------------------------- */
+
+#define EXPORT_FORMAT "mosscode-meshcore"
+#define IMPORT_TOKENS 1024
+
+namespace {
+
+/* Appends to a fixed buffer; remembers when it ran out. */
+struct Out {
+    char *buf;
+    size_t size, len;
+    bool full;
+
+    void put(const char *s, size_t n)
+    {
+        if (full || len + n >= size) {
+            full = true;
+            return;
+        }
+        memcpy(buf + len, s, n);
+        len += n;
+        buf[len] = '\0';
+    }
+    void put(const char *s) { put(s, strlen(s)); }
+    void fmt(const char *f, long a)
+    {
+        char t[32];
+        int n = snprintf(t, sizeof(t), f, a);
+        put(t, (size_t)n);
+    }
+    void str(const char *s) /* a JSON string */
+    {
+        put("\"");
+        for (const unsigned char *c = (const unsigned char *)s; *c; c++) {
+            if (*c == '"' || *c == '\\') {
+                char e[2] = {'\\', (char)*c};
+                put(e, 2);
+            } else if (*c < 0x20) {
+                char e[8];
+                snprintf(e, sizeof(e), "\\u%04x", *c);
+                put(e, 6);
+            } else {
+                put((const char *)c, 1);
+            }
+        }
+        put("\"");
+    }
+    void hex(const uint8_t *d, size_t n)
+    {
+        static const char digits[] = "0123456789abcdef";
+        put("\"");
+        for (size_t i = 0; i < n; i++) {
+            char h[2] = {digits[d[i] >> 4], digits[d[i] & 15]};
+            put(h, 2);
+        }
+        put("\"");
+    }
+};
+
+int hexval(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+/* Exactly @p n bytes from 2n hex digits. */
+bool from_hex(const char *s, size_t len, uint8_t *out, size_t n)
+{
+    if (len != 2 * n) {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        int h = hexval(s[2 * i]), l = hexval(s[2 * i + 1]);
+        if (h < 0 || l < 0) {
+            return false;
+        }
+        out[i] = (uint8_t)(h << 4 | l);
+    }
+    return true;
+}
+
+bool json_bool(const mc_json_t *doc, int obj, const char *key, bool *out)
+{
+    int t = mc_json_get(doc, obj, key);
+    mc_json_type_t ty = mc_json_type(doc, t);
+    if (ty != MC_JSON_TRUE && ty != MC_JSON_FALSE) {
+        return false;
+    }
+    *out = ty == MC_JSON_TRUE;
+    return true;
+}
+
+template <typename T> bool json_num(const mc_json_t *doc, int obj, const char *key, int64_t min, int64_t max, T *out)
+{
+    int64_t v = 0;
+    if (mc_json_get_int(doc, obj, key, min, max, &v) != MC_OK) {
+        return false;
+    }
+    *out = (T)v;
+    return true;
+}
+
+} // namespace
+
+extern "C" mc_err_t mc_mesh_export(char *buf, size_t size, size_t *len)
+{
+    if (!buf || !size || !len) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!s_node) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    Out o = {buf, size, 0, false};
+    buf[0] = '\0';
+    uint8_t id[128];
+    mc_mesh_contact_info_t ci;
+    mc_mesh_channel_t ch;
+    mc_mutex_lock(&s_mutex);
+    size_t id_len = s_node->identity(id, sizeof(id));
+    o.put("{\n  \"format\": \"" EXPORT_FORMAT "\",\n  \"version\": 1,\n  \"name\": ");
+    o.str(s_node->name());
+    o.put(",\n  \"private_key\": ");
+    o.hex(id, id_len >= 64 ? 64 : 0);
+    o.put(",\n  \"public_key\": ");
+    o.hex(id + 64, id_len >= 96 ? 32 : 0);
+    memset(id, 0, sizeof(id));
+    o.put(",\n  \"prefs\": {\"notify_new_contacts\": ");
+    o.put(s_prefs.notify_new_contacts ? "true" : "false");
+    o.put(", \"share_position\": ");
+    o.put(s_prefs.share_position ? "true" : "false");
+    o.fmt(", \"lat_e6\": %ld", (long)s_prefs.lat_e6);
+    o.fmt(", \"lon_e6\": %ld", (long)s_prefs.lon_e6);
+    o.fmt(", \"advert_hours\": %ld", (long)s_prefs.advert_hours);
+    o.put(", \"scope\": ");
+    o.str(s_prefs.scope);
+    o.put("},\n  \"channels\": [");
+    bool first = true;
+    for (uint8_t slot = 0; slot < MC_MESH_CHANNELS; slot++) {
+        if (!s_node->channel(slot, &ch)) {
+            continue;
+        }
+        o.put(first ? "\n    {\"name\": " : ",\n    {\"name\": ");
+        first = false;
+        o.str(ch.name);
+        o.put(", \"psk\": ");
+        o.str(ch.psk);
+        o.fmt(", \"notify\": %ld", (long)s_chprefs[slot].notify);
+        o.fmt(", \"keep_days\": %ld}", (long)s_chprefs[slot].keep_days);
+    }
+    o.put(first ? "],\n  \"contacts\": [" : "\n  ],\n  \"contacts\": [");
+    first = true;
+    for (size_t i = 0; s_node->contactInfoAt(i, &ci); i++) {
+        o.put(first ? "\n    {\"name\": " : ",\n    {\"name\": ");
+        first = false;
+        o.str(ci.name);
+        o.put(", \"public_key\": ");
+        o.hex(ci.pub, sizeof(ci.pub));
+        o.fmt(", \"type\": %ld", (long)ci.type);
+        o.fmt(", \"flags\": %ld", (long)ci.flags);
+        o.fmt(", \"lat_e6\": %ld", (long)ci.lat_e6);
+        o.fmt(", \"lon_e6\": %ld}", (long)ci.lon_e6);
+    }
+    o.put(first ? "],\n  \"blocked\": [" : "\n  ],\n  \"blocked\": [");
+    for (size_t i = 0; i < s_blocked_count; i++) {
+        if (i) {
+            o.put(", ");
+        }
+        o.str(s_blocked[i]);
+    }
+    o.put("]\n}\n");
+    mc_mutex_unlock(&s_mutex);
+    if (o.full) {
+        memset(buf, 0, size); /* no half export with a key in it */
+        return MC_ERR_BUF_TOO_SMALL;
+    }
+    *len = o.len;
+    return MC_OK;
+}
+
+/* A new private key: the node becomes the exported one. */
+static mc_err_t import_identity(const uint8_t prv[64], bool *changed)
+{
+    uint8_t cur[128];
+    *changed = false;
+    mc_mutex_lock(&s_mutex);
+    size_t n = s_node->identity(cur, sizeof(cur));
+    mc_mutex_unlock(&s_mutex);
+    bool same = n >= 64 && memcmp(cur, prv, 64) == 0;
+    memset(cur, 0, sizeof(cur));
+    if (same) {
+        return MC_OK;
+    }
+    uint8_t *scratch = (uint8_t *)mc_mem_alloc(&s_quota, MC_MEM_PSRAM, CONTACTS_BLOB);
+    if (!scratch) {
+        return MC_ERR_NO_MEM;
+    }
+    mc_mutex_lock(&s_mutex);
+    bool ok = s_node->replaceIdentity(prv, scratch, CONTACTS_BLOB);
+    size_t len = ok ? s_node->identity(cur, sizeof(cur)) : 0;
+    mc_mutex_unlock(&s_mutex);
+    mc_mem_free(&s_quota, scratch);
+    if (!ok) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_err_t err = mc_settings_set(OWNER, "identity", cur, len);
+    memset(cur, 0, sizeof(cur));
+    MC_LOGI(TAG, "identity imported");
+    *changed = true;
+    return err;
+}
+
+static bool only_hex(const char *t, size_t len, size_t *start, size_t *n)
+{
+    size_t a = 0, b = len;
+    while (a < b && (t[a] == ' ' || t[a] == '\n' || t[a] == '\r' || t[a] == '\t')) {
+        a++;
+    }
+    while (b > a && (t[b - 1] == ' ' || t[b - 1] == '\n' || t[b - 1] == '\r' || t[b - 1] == '\t')) {
+        b--;
+    }
+    for (size_t i = a; i < b; i++) {
+        if (hexval(t[i]) < 0) {
+            return false;
+        }
+    }
+    *start = a;
+    *n = b - a;
+    return b > a;
+}
+
+extern "C" mc_err_t mc_mesh_import(const char *text, size_t len, mc_mesh_import_t *out)
+{
+    if (!text || !out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!s_node) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    memset(out, 0, sizeof(*out));
+    uint8_t prv[64];
+    size_t hs = 0, hn = 0;
+    if (only_hex(text, len, &hs, &hn)) { /* just a private key, as the MeshCore app exports it */
+        if (!from_hex(text + hs, hn, prv, sizeof(prv))) {
+            return MC_ERR_INVALID_ARG;
+        }
+        mc_err_t err = import_identity(prv, &out->identity);
+        memset(prv, 0, sizeof(prv));
+        return err;
+    }
+
+    mc_json_tok_t *toks =
+        (mc_json_tok_t *)mc_mem_alloc(&s_quota, MC_MEM_PSRAM, sizeof(mc_json_tok_t) * IMPORT_TOKENS);
+    if (!toks) {
+        return MC_ERR_NO_MEM;
+    }
+    mc_json_t doc;
+    char s[160];
+    mc_err_t err = mc_json_parse(&doc, text, len, toks, IMPORT_TOKENS);
+    if (err == MC_OK && (mc_json_type(&doc, 0) != MC_JSON_OBJECT ||
+                         mc_json_get_string(&doc, 0, "format", s, sizeof(s)) != MC_OK || strcmp(s, EXPORT_FORMAT) != 0)) {
+        err = MC_ERR_INVALID_ARG;
+    }
+    int64_t version = 0;
+    if (err == MC_OK && (mc_json_get_int(&doc, 0, "version", 1, 1, &version) != MC_OK)) {
+        err = MC_ERR_NOT_SUPPORTED; /* a newer format */
+    }
+    if (err != MC_OK) {
+        mc_mem_free(&s_quota, toks);
+        return err;
+    }
+
+    /* identity first: contacts and channels are then added to the new node */
+    if (mc_json_get_string(&doc, 0, "private_key", s, sizeof(s)) == MC_OK && s[0]) {
+        if (!from_hex(s, strlen(s), prv, sizeof(prv))) {
+            err = MC_ERR_INVALID_ARG;
+        } else {
+            err = import_identity(prv, &out->identity);
+        }
+        memset(prv, 0, sizeof(prv));
+        memset(s, 0, sizeof(s));
+        if (err != MC_OK) {
+            mc_mem_free(&s_quota, toks);
+            return err;
+        }
+    }
+    if (mc_json_get_string(&doc, 0, "name", s, MC_MESH_NAME_MAX) == MC_OK && s[0]) {
+        mc_mesh_set_name(s);
+    }
+
+    int pr = mc_json_get(&doc, 0, "prefs");
+    if (mc_json_type(&doc, pr) == MC_JSON_OBJECT) {
+        mc_mesh_prefs_t p = s_prefs;
+        json_bool(&doc, pr, "notify_new_contacts", &p.notify_new_contacts);
+        json_bool(&doc, pr, "share_position", &p.share_position);
+        int32_t lat = p.lat_e6, lon = p.lon_e6;
+        if (json_num(&doc, pr, "lat_e6", -90000000, 90000000, &lat) &&
+            json_num(&doc, pr, "lon_e6", -180000000, 180000000, &lon)) {
+            p.lat_e6 = lat;
+            p.lon_e6 = lon;
+        }
+        json_num(&doc, pr, "advert_hours", 0, 24 * 7, &p.advert_hours);
+        char scope[MC_MESH_SCOPE_MAX];
+        if (mc_json_get_string(&doc, pr, "scope", scope, sizeof(scope)) == MC_OK && scope_ok(scope)) {
+            memcpy(p.scope, scope, sizeof(p.scope));
+        }
+        mc_mesh_set_prefs(&p);
+    }
+
+    int chs = mc_json_get(&doc, 0, "channels");
+    bool chprefs_changed = false;
+    for (size_t i = 0; mc_json_type(&doc, chs) == MC_JSON_ARRAY; i++) {
+        int c = mc_json_elem(&doc, chs, i);
+        if (c < 0) {
+            break;
+        }
+        char name[MC_MESH_NAME_MAX], psk[MC_MESH_PSK_MAX];
+        if (mc_json_get_string(&doc, c, "name", name, sizeof(name)) != MC_OK ||
+            mc_json_get_string(&doc, c, "psk", psk, sizeof(psk)) != MC_OK) {
+            continue;
+        }
+        uint8_t slot = 0;
+        mc_mutex_lock(&s_mutex);
+        bool known = false;
+        mc_mesh_channel_t have;
+        for (uint8_t k = 0; k < MC_MESH_CHANNELS && !known; k++) {
+            known = s_node->channel(k, &have) && strcmp(have.psk, psk) == 0;
+        }
+        mc_err_t e = s_node->channelAdd(name, psk, &slot);
+        if (e == MC_OK) {
+            json_num(&doc, c, "notify", 0, MC_MESH_NOTIFY_NONE, &s_chprefs[slot].notify);
+            json_num(&doc, c, "keep_days", 0, 255, &s_chprefs[slot].keep_days);
+            chprefs_changed = true;
+        }
+        mc_mutex_unlock(&s_mutex);
+        if (e == MC_OK && !known) {
+            out->channels++;
+        } else if (e == MC_ERR_FULL) {
+            out->skipped++;
+        }
+    }
+    save_channels();
+    if (chprefs_changed) {
+        mc_settings_set(OWNER, "chprefs", s_chprefs, sizeof(s_chprefs));
+    }
+
+    int cts = mc_json_get(&doc, 0, "contacts");
+    for (size_t i = 0; mc_json_type(&doc, cts) == MC_JSON_ARRAY; i++) {
+        int c = mc_json_elem(&doc, cts, i);
+        if (c < 0) {
+            break;
+        }
+        char name[MC_MESH_NAME_MAX];
+        uint8_t pub[32], type = 1, flags = 0;
+        int32_t lat = 0, lon = 0;
+        if (mc_json_get_string(&doc, c, "name", name, sizeof(name)) != MC_OK || !name[0] ||
+            mc_json_get_string(&doc, c, "public_key", s, sizeof(s)) != MC_OK || !from_hex(s, strlen(s), pub, 32)) {
+            continue;
+        }
+        json_num(&doc, c, "type", 1, 4, &type);
+        json_num(&doc, c, "flags", 0, 255, &flags);
+        json_num(&doc, c, "lat_e6", -90000000, 90000000, &lat);
+        json_num(&doc, c, "lon_e6", -180000000, 180000000, &lon);
+        mc_mutex_lock(&s_mutex);
+        mc_err_t e = s_node->addContactKey(pub, name, type);
+        if (e == MC_OK) {
+            s_node->setContactExtra(pub, flags, lat, lon);
+        }
+        mc_mutex_unlock(&s_mutex);
+        if (e == MC_OK) {
+            out->contacts++;
+        } else if (e == MC_ERR_FULL) {
+            out->skipped++;
+        }
+    }
+    save_contacts();
+
+    int bl = mc_json_get(&doc, 0, "blocked");
+    for (size_t i = 0; mc_json_type(&doc, bl) == MC_JSON_ARRAY; i++) {
+        int b = mc_json_elem(&doc, bl, i);
+        char name[MC_MESH_NAME_MAX];
+        if (b < 0) {
+            break;
+        }
+        if (mc_json_string(&doc, b, name, sizeof(name)) == MC_OK && name[0]) {
+            mc_mesh_block(name, true);
+        }
+    }
+    mc_mem_free(&s_quota, toks);
+    MC_LOGI(TAG, "imported: %u contacts, %u channels", (unsigned)out->contacts, (unsigned)out->channels);
     return MC_OK;
 }

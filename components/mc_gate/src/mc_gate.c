@@ -90,6 +90,14 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_MESH_PING] = {"mesh_ping", MC_CAP_LORA_TX},
     [MC_OP_MESH_TRACE] = {"mesh_trace", MC_CAP_LORA_TX},
     [MC_OP_MESH_PROBE] = {"mesh_probe", MC_CAP_LORA_RX},
+    [MC_OP_MESH_LOGIN] = {"mesh_login", MC_CAP_LORA_TX},
+    [MC_OP_MESH_LOGOUT] = {"mesh_logout", MC_CAP_LORA_TX},
+    [MC_OP_MESH_SESSION] = {"mesh_session", MC_CAP_LORA_RX},
+    [MC_OP_MESH_REQUEST] = {"mesh_request", MC_CAP_LORA_TX},
+    [MC_OP_MESH_REMOTE] = {"mesh_remote", MC_CAP_LORA_RX},
+    [MC_OP_MESH_COMMAND] = {"mesh_command", MC_CAP_LORA_TX},
+    [MC_OP_MESH_EXPORT] = {"mesh_export", MC_CAP_LORA_TX | MC_CAP_SD},
+    [MC_OP_MESH_IMPORT] = {"mesh_import", MC_CAP_LORA_TX | MC_CAP_SD},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -609,6 +617,75 @@ mc_err_t mc_gate_mesh_probe(mc_app_t *app, mc_gate_mesh_probe_t *out)
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.mesh_probe ? s_ops.mesh_probe(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_login(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *password)
+{
+    ENTER(app, MC_OP_MESH_LOGIN);
+    if (!key || (password && strlen(password) > MC_GATE_MESH_PASSWORD_MAX)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_login ? s_ops.mesh_login(key, password ? password : "") : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_logout(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN])
+{
+    ENTER(app, MC_OP_MESH_LOGOUT);
+    if (!key) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_logout ? s_ops.mesh_logout(key) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_session(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], mc_gate_mesh_session_t *out)
+{
+    ENTER(app, MC_OP_MESH_SESSION);
+    if (!key || !out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_session ? s_ops.mesh_session(key, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_request(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], uint32_t kind)
+{
+    ENTER(app, MC_OP_MESH_REQUEST);
+    if (!key || kind < MC_GATE_MESH_REMOTE_STATUS || kind > MC_GATE_MESH_REMOTE_REGIONS) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_request ? s_ops.mesh_request(key, (uint8_t)kind) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_remote(mc_app_t *app, mc_gate_mesh_remote_t *out)
+{
+    ENTER(app, MC_OP_MESH_REMOTE);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_remote ? s_ops.mesh_remote(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_command(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *text)
+{
+    ENTER(app, MC_OP_MESH_COMMAND);
+    if (!key || !text) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_command ? s_ops.mesh_command(key, text) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_export(mc_app_t *app)
+{
+    ENTER(app, MC_OP_MESH_EXPORT);
+    return s_ops.mesh_export ? s_ops.mesh_export(app->manifest->id) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_mesh_import(mc_app_t *app, mc_gate_mesh_import_t *out)
+{
+    ENTER(app, MC_OP_MESH_IMPORT);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.mesh_import ? s_ops.mesh_import(app->manifest->id, out) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_time_from_epoch(mc_app_t *app, uint32_t epoch, mc_datetime_t *out)

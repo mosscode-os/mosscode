@@ -149,7 +149,27 @@ public:
     /* Position for adverts (none if not shared or 0/0). */
     void setPosition(int32_t lat_e6, int32_t lon_e6, bool share);
 
+    /* Flood scope (region) for everything sent by flood; "" none. */
+    void setScope(const char *name);
+    /* Takes another identity (64-byte private key). False if it is not a
+     * valid MeshCore key. Contacts stay (their shared secrets are recomputed);
+     * logins, ping and requests end. @p scratch holds saveContacts(). */
+    bool replaceIdentity(const uint8_t prv[64], uint8_t *scratch, size_t scratch_size);
+
+    /* Login, status, telemetry, regions (see mc_mesh_login/request). */
+    mc_err_t login(const uint8_t key[MC_MESH_KEY_LEN], const char *password);
+    mc_err_t request(const uint8_t key[MC_MESH_KEY_LEN], uint8_t kind);
+    void remote(mc_mesh_remote_t *out) const { *out = _remote; }
+    bool session(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_session_t *out) const;
+    bool logout(const uint8_t key[MC_MESH_KEY_LEN]);
+    mc_err_t command(const uint8_t key[MC_MESH_KEY_LEN], const char *text);
+    /* Decodes Cayenne LPP; returns the values found (stops at an unknown type). */
+    static uint8_t decodeLpp(const uint8_t *data, size_t len, mc_mesh_reading_t *out, uint8_t max);
+
+    /* Adds a contact by its key, or renames a known one; MC_ERR_FULL if full. */
     mc_err_t addContactKey(const uint8_t pub[32], const char *name, uint8_t type);
+    /* Flags (all of them) and position of a known contact (import). */
+    bool setContactExtra(const uint8_t pub[32], uint8_t flags, int32_t lat_e6, int32_t lon_e6);
     bool setPath(const uint8_t key[MC_MESH_KEY_LEN], const uint8_t *hashes, uint8_t n);
     mc_err_t ping(const uint8_t key[MC_MESH_KEY_LEN]);
     mc_err_t trace(const uint8_t key[MC_MESH_KEY_LEN]);
@@ -158,6 +178,7 @@ public:
     size_t contactCount();
     bool contact(size_t index, mc_mesh_contact_t *out);
     bool contactInfo(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_contact_info_t *out);
+    bool contactInfoAt(size_t index, mc_mesh_contact_info_t *out);
     bool setContactFlags(const uint8_t key[MC_MESH_KEY_LEN], uint8_t flags);
     uint8_t contactFlags(const uint8_t key[MC_MESH_KEY_LEN]);
     bool resetPath(const uint8_t key[MC_MESH_KEY_LEN]);
@@ -211,7 +232,8 @@ protected:
     void onContactPathUpdated(const ContactInfo &contact) override;
     void onMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t sender_timestamp,
                        const char *text) override;
-    void onCommandDataRecv(const ContactInfo &, mesh::Packet *, uint32_t, const char *) override {}
+    void onCommandDataRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t sender_timestamp,
+                           const char *text) override;
     void onCLICommandRecv(const ContactInfo &, mesh::Packet *, uint32_t, const char *, char *) override {}
     void onSignedMessageRecv(const ContactInfo &from, mesh::Packet *pkt, uint32_t sender_timestamp,
                              const uint8_t *sender_prefix, const char *text) override;
@@ -229,10 +251,23 @@ protected:
                            uint8_t out_path_len, uint8_t extra_type, uint8_t *extra, uint8_t extra_len) override;
     void onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t auth_code, uint8_t flags, const uint8_t *path_snrs,
                      const uint8_t *path_hashes, uint8_t path_len) override;
-    void onContactResponse(const ContactInfo &, const uint8_t *, uint8_t) override {}
+    void onContactResponse(const ContactInfo &contact, const uint8_t *data, uint8_t len) override;
     void sendFloodScoped(const mesh::GroupChannel &channel, mesh::Packet *pkt, uint32_t delay_millis) override;
+    void sendFloodScoped(const ContactInfo &recipient, mesh::Packet *pkt, uint32_t delay_millis) override;
 
 private:
+    struct Session {
+        uint8_t key[MC_MESH_KEY_LEN];
+        bool used, admin;
+        uint8_t permissions;
+        uint32_t since;
+    };
+    static const int SESSIONS = 8;
+
+    /* A flood with the scope's transport code (none without a scope). */
+    void floodScoped(mesh::Packet *pkt, uint32_t delay_millis);
+    void remoteStart(uint8_t kind, const uint8_t key[MC_MESH_KEY_LEN], uint32_t tag, uint32_t timeout);
+    void remoteDone(uint8_t state);
     struct Pending {
         uint32_t ack;
         uint32_t seq;
@@ -263,6 +298,11 @@ private:
     bool _share_pos = false;
     mc_mesh_probe_t _probe = {};
     uint32_t _probe_tag = 0, _probe_start = 0, _probe_deadline = 0;
+    mc_mesh_remote_t _remote = {};
+    uint32_t _remote_tag = 0, _remote_start = 0, _remote_deadline = 0;
+    Session _sessions[SESSIONS] = {};
+    bool _scoped = false;
+    uint8_t _scope_key[16] = {};
     mesh::Packet *selfAdvert();
 };
 

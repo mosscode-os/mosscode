@@ -27,6 +27,9 @@ extern "C" {
 /* mc_mesh_message_t.flags */
 #define MC_MESH_MSGF_UNREAD  0x01 /* received and not yet shown */
 #define MC_MESH_MSGF_MENTION 0x02 /* mentions this node: "@[name]" */
+#define MC_MESH_MSGF_CLI     0x04 /* a command to a repeater or room, or its reply (remote admin) */
+#define MC_MESH_MSGF_ROOM    0x08 /* a post in a room (key: the room): peer is its author */
+#define MC_MESH_SCOPE_MAX    32   /* flood scope (region) name, incl. NUL */
 
 /* Contact flags (as MeshCore): favourite, telemetry permissions, remote CLI;
  * MUTED is local to Mosscode. */
@@ -68,7 +71,92 @@ typedef struct {
     bool share_position;      /* adverts carry the position below */
     int32_t lat_e6, lon_e6;   /* own position (no GPS: entered by hand), 0/0 none */
     uint16_t advert_hours;    /* announce the node every so many hours, 0 = only by hand */
+    /* Flood scope: floods carry the transport code of this region (key from
+     * "#name", as MeshCore), so repeaters that filter by region pass them on.
+     * "" = unscoped. A leading '#' is optional. */
+    char scope[MC_MESH_SCOPE_MAX];
 } mc_mesh_prefs_t;
+
+/* Requests to another node (repeater, room, sensor or chat): login, status,
+ * telemetry, regions. One at a time; a new one replaces the last. */
+#define MC_MESH_READINGS_MAX 12
+#define MC_MESH_PASSWORD_MAX 15 /* bytes MeshCore sends of a password */
+typedef enum {
+    MC_MESH_REMOTE_NONE = 0,
+    MC_MESH_REMOTE_LOGIN,     /* password, "" = guest (or known in its access list) */
+    MC_MESH_REMOTE_STATUS,    /* statistics of a repeater or room */
+    MC_MESH_REMOTE_TELEMETRY, /* sensors (Cayenne LPP) */
+    MC_MESH_REMOTE_REGIONS,   /* regions a repeater passes floods for (needs a known path) */
+} mc_mesh_remote_kind_t;
+typedef enum {
+    MC_MESH_REMOTE_IDLE = 0,
+    MC_MESH_REMOTE_WAITING,
+    MC_MESH_REMOTE_DONE,
+    MC_MESH_REMOTE_DENIED,    /* login: wrong password */
+    MC_MESH_REMOTE_NO_ANSWER,
+} mc_mesh_remote_state_t;
+
+/* One value of a telemetry answer, as Cayenne LPP encodes it: v[] are the
+ * raw integers (sign-extended), the scale depends on the type (e.g. 103
+ * temperature 0.1 °C, 116 voltage 0.01 V, 136 GPS: lat, lon 0.0001°, alt 0.01 m). */
+typedef struct {
+    uint8_t channel;  /* 1 = the node itself */
+    uint8_t type;     /* LPP type */
+    uint8_t n;        /* values in v[] */
+    int32_t v[3];
+} mc_mesh_reading_t;
+
+/* Statistics of a repeater or room server (their RepeaterStats/ServerStats). */
+typedef struct {
+    uint16_t battery_mv;
+    uint16_t tx_queue;
+    int16_t noise_floor;     /* dBm */
+    int16_t last_rssi;       /* dBm */
+    int16_t last_snr_x4;
+    uint16_t err_events;
+    uint32_t packets_recv, packets_sent;
+    uint32_t air_secs;       /* sending */
+    uint32_t uptime_secs;
+    uint32_t sent_flood, sent_direct, recv_flood, recv_direct;
+    uint16_t direct_dups, flood_dups;
+    uint32_t rx_air_secs;    /* repeater: receiving */
+    uint32_t recv_errors;    /* repeater */
+    uint16_t posted, pushed; /* room: posts stored, posts delivered */
+} mc_mesh_status_t;
+
+typedef struct {
+    uint8_t kind;           /* mc_mesh_remote_kind_t */
+    uint8_t state;          /* mc_mesh_remote_state_t */
+    uint8_t key[MC_MESH_KEY_LEN];
+    uint32_t rtt_ms;
+    /* login */
+    bool admin;
+    uint8_t permissions;    /* MeshCore ACL: 0 guest, 1 read only, 2 read/write, 3 admin */
+    uint8_t fw_level;
+    uint32_t their_time;    /* their clock in the answer, 0 unknown */
+    /* status */
+    mc_mesh_status_t status;
+    /* telemetry */
+    uint8_t n;
+    mc_mesh_reading_t readings[MC_MESH_READINGS_MAX];
+    /* regions: names separated by commas ("*" = also unscoped floods) */
+    char text[MC_MESH_TEXT_MAX + 1];
+} mc_mesh_remote_t;
+
+/* A login that succeeded (until logout or a new identity). */
+typedef struct {
+    bool admin;
+    uint8_t permissions;
+    uint32_t since;         /* our clock, seconds since 1970 (0 unknown) */
+} mc_mesh_session_t;
+
+/* What an import took over. */
+typedef struct {
+    bool identity;          /* the private key: this node is now the exported one */
+    uint16_t contacts;      /* added or updated */
+    uint16_t channels;      /* added */
+    uint16_t skipped;       /* contacts or channels without room */
+} mc_mesh_import_t;
 
 /* Ping (path discovery by flood, answered with the path both ways) and
  * trace (along the known path and back, every hop adds its SNR). */
@@ -206,6 +294,32 @@ mc_err_t mc_mesh_message_delete(uint32_t seq);
 mc_err_t mc_mesh_chat_clear(uint8_t channel, const uint8_t key[MC_MESH_KEY_LEN]);
 /** Sends an own message again (a direct one with a new attempt, by flood after a failure). */
 mc_err_t mc_mesh_resend(uint32_t seq);
+
+/** Logs in to a repeater or room (@p password "" for a guest); the answer
+ *  comes as MC_MESH_REMOTE_LOGIN in mc_mesh_remote(). After a login to a
+ *  room, it sends the posts since the last one (MC_MESH_MSGF_ROOM). */
+mc_err_t mc_mesh_login(const uint8_t key[MC_MESH_KEY_LEN], const char *password);
+/** Forgets a login (MeshCore has no logout message). */
+mc_err_t mc_mesh_logout(const uint8_t key[MC_MESH_KEY_LEN]);
+/** MC_ERR_NOT_FOUND if not logged in to @p key. */
+mc_err_t mc_mesh_session(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_session_t *out);
+/** Asks for status, telemetry or regions (mc_mesh_remote_kind_t). Regions
+ *  need a known path: MC_ERR_INVALID_STATE without. */
+mc_err_t mc_mesh_request(const uint8_t key[MC_MESH_KEY_LEN], uint8_t kind);
+/** State and answer of the last login or request. */
+mc_err_t mc_mesh_remote(mc_mesh_remote_t *out);
+/** Sends a command line to a repeater or room (admins only, they answer as
+ *  text). Command and reply land in the log with MC_MESH_MSGF_CLI. */
+mc_err_t mc_mesh_command(const uint8_t key[MC_MESH_KEY_LEN], const char *text);
+
+/** Writes the node's identity (private key!) and configuration as JSON to
+ *  @p buf: name, position, scope, settings, own channels, contacts, blocked.
+ *  MC_ERR_BUF_TOO_SMALL if it does not fit. */
+mc_err_t mc_mesh_export(char *buf, size_t size, size_t *len);
+/** Takes over an export (merging contacts and channels), or just a private
+ *  key as 128 hex digits (as the MeshCore app exports it). A new private key
+ *  makes this node that one: logins end, the contacts stay. */
+mc_err_t mc_mesh_import(const char *text, size_t len, mc_mesh_import_t *out);
 
 /** Called from the mesh task for every new or changed message. */
 void mc_mesh_set_listener(mc_mesh_listener_t listener, void *ctx);

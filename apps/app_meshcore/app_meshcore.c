@@ -12,7 +12,11 @@
  * forget), adding contacts by key or link (also from clipboard.txt on the
  * card), channel settings (rename, share, notifications, retention,
  * participants, blocked senders, clear, remove), search over all messages and
- * the node settings (name, own position, automatic advert).
+ * the node settings (name, own position, automatic advert, flood scope, export
+ * and import). Repeaters, rooms and sensors: login, status, telemetry, regions
+ * and a console for commands; rooms show their posts in their chat. Every
+ * contact can be asked for telemetry. Positions: contacts by distance and
+ * direction from the own position.
  */
 #include <stdio.h>
 #include <string.h>
@@ -22,7 +26,7 @@
 const mc_app_manifest_t app_meshcore_manifest = {
     .id = "os.mosscode.meshcore",
     .name = "MeshCore",
-    .version = "0.5.0",
+    .version = "0.6.0",
     .caps = MC_CAP_LORA_TX | MC_CAP_LORA_RX | MC_CAP_SD, /* SD: links in clipboard.txt */
     .psram_kib = 32,
     .stack_kib = 8,
@@ -48,7 +52,7 @@ enum {
 
 typedef enum {
     S_HOME, S_CHAT, S_MESSAGE, S_CONTACTS, S_CONTACT, S_CHANNEL, S_SETTINGS, S_QUICK, S_SEARCH, S_ADD,
-    S_NEW_CONTACT,
+    S_NEW_CONTACT, S_REMOTE, S_CONSOLE, S_MAP,
 } screen_t;
 
 typedef enum {
@@ -58,6 +62,8 @@ typedef enum {
     A_NOTIFY, A_KEEP, A_UNBLOCK, A_CLEAR, A_REMOVE_CHANNEL,
     A_ADVERT, A_ADVERT_LOCAL, A_NEW_CONTACTS, A_EDIT_QUICK, A_QUICK_PICK,
     A_NEW_CONTACT, A_NEW_TYPE, A_CLIPBOARD, A_COPY, A_PING, A_TRACE, A_SHARE_POS, A_AUTO_ADVERT,
+    A_REMOTE, A_LOGIN_GUEST, A_LOGOUT, A_STATUS, A_TELEMETRY, A_REGIONS, A_CONSOLE, A_REGION_PICK, A_CLI_PICK,
+    A_MAP, A_SCOPE_CLEAR, A_EXPORT, A_IMPORT,
 } action_t;
 
 typedef enum { F_ALL, F_FAVOURITES, F_CHAT, F_REPEATER, F_ROOM, F_SENSOR, F_COUNT_ } filter_t;
@@ -86,7 +92,8 @@ typedef struct {
     tap_t taps[MAX_TAPS];
     int n_taps;
     mc_ui_id_t input;            /* the input of the screen, 0 none */
-    mc_ui_id_t input2;           /* a second one (position, key), 0 none */
+    mc_ui_id_t input2;           /* a second one (position, key, password), 0 none */
+    mc_ui_id_t input3;           /* a third one (scope), 0 none */
     mc_ui_id_t confirm;          /* tapped once, waiting for the second tap */
     const char *hint;            /* result of the last action, shown once */
     char hint_buf[128];          /* for hints with numbers */
@@ -109,6 +116,8 @@ typedef struct {
     bool share_shown;
     bool probing;                /* a ping or trace of this contact was started here */
     uint8_t probe_seen;          /* its state when the page was built */
+    bool remote_mine;            /* a login or request to this contact was started here */
+    uint8_t remote_seen;         /* its state when the page was built */
     char new_name[32];           /* new contact: the name typed first */
     uint8_t new_type;            /* new contact: 0 chat .. 3 sensor */
     char query[MC_UI_INPUT_BUF];
@@ -121,6 +130,7 @@ typedef struct {
     int n_chats;
     mc_gate_mesh_message_ex_t msg;   /* scratch, too big for the stack */
     mc_gate_mesh_contact_info_t info;
+    mc_gate_mesh_remote_t remote;
     char text[512];
     char link[LINK_MAX];
     char clip[CLIP_MAX + 1];
@@ -132,6 +142,8 @@ static const uint8_t KEEP_DAYS[] = {0, 1, 7, 30};
 static const uint16_t ADVERT_HOURS[] = {0, 1, 6, 12, 24};
 static const char *const DEFAULT_QUICK[] = {"OK", "Bin unterwegs", "Alles gut hier", "Melde mich später",
                                             "Wo bist du?"};
+static const char CLI_CHIPS[] = "ver|clock|clock sync|neighbors|get radio|advert";
+static const char *const ROLE_NAMES[4] = {"Gast", "nur lesen", "lesen und schreiben", "Admin"};
 
 /* ---- helpers --------------------------------------------------------------- */
 
@@ -236,6 +248,18 @@ static bool chat_direct(const page_t *p)
     return p->chat_channel == MC_GATE_MESH_DIRECT;
 }
 
+/* Console lines (commands to a repeater or room and their replies) are not chat. */
+static bool is_cli(const mc_gate_mesh_message_ex_t *x)
+{
+    return (x->flags & MC_GATE_MESH_MSGF_CLI) != 0;
+}
+
+/* Contacts that answer a login: repeater, room, sensor. */
+static bool is_server(uint8_t type)
+{
+    return type >= 2 && type <= 4;
+}
+
 /* ---- page building --------------------------------------------------------- */
 
 static mc_ui_id_t add(page_t *p, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text)
@@ -331,7 +355,7 @@ static void clear(page_t *p, screen_t screen)
         mc_gate_ui_remove(p->app, p->root[i]);
     }
     p->n_root = p->n_taps = 0;
-    p->input = p->input2 = p->confirm = 0;
+    p->input = p->input2 = p->input3 = p->confirm = 0;
     p->screen = screen;
 }
 
@@ -458,9 +482,15 @@ static void chats_collect(page_t *p)
     }
     for (uint32_t i = 0; mc_gate_mesh_message_ex(p->app, i, &p->msg) == MC_OK; i++) {
         const mc_gate_mesh_message_t *m = &p->msg.m;
+        if (is_cli(&p->msg)) {
+            continue;
+        }
         chat_t *c = chat_find(p, m->channel, m->key);
         if (!c && m->channel == MC_GATE_MESH_DIRECT) {
-            c = chat_add(p, m->channel, m->key, m->peer);
+            /* named after the contact: in a room, peer is the author of a post */
+            bool known = mc_gate_mesh_contact_info(p->app, m->key, &p->info) == MC_OK;
+            c = chat_add(p, m->channel, m->key,
+                         known ? p->info.name : (p->msg.flags & MC_GATE_MESH_MSGF_ROOM) ? "Raum" : m->peer);
         } else if (!c && m->channel == MC_GATE_MESH_GONE) {
             c = chat_add(p, m->channel, NULL, "Entfernte Kanäle");
         }
@@ -469,7 +499,9 @@ static void chats_collect(page_t *p)
         }
         if (!c->newest) {
             c->newest = m->seq;
-            const char *who = m->state != MC_GATE_MESH_IN ? "Ich" : m->channel == MC_GATE_MESH_DIRECT ? NULL : m->peer;
+            const char *who = m->state != MC_GATE_MESH_IN                                    ? "Ich"
+                              : m->channel != MC_GATE_MESH_DIRECT                          ? m->peer
+                              : (p->msg.flags & MC_GATE_MESH_MSGF_ROOM) ? m->peer : NULL;
             snprintf(p->text, sizeof(p->text), "%s%s%s", who ? who : "", who ? ": " : "", m->text);
             cut(p->text, PREVIEW);
             copy(c->preview, sizeof(c->preview), p->text);
@@ -564,6 +596,7 @@ static void show_home(page_t *p)
     mc_ui_id_t nav = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
     snprintf(p->text, sizeof(p->text), "Kontakte (%u)\nNeuer Chat, Details, Favoriten", (unsigned)info.contacts);
     icon_item(p, nav, p->text, MC_ICON_USER, A_CONTACTS, 0);
+    icon_item(p, nav, "Positionen\nKontakte nach Entfernung und Richtung", MC_ICON_GPS, A_MAP, 0);
     icon_item(p, nav, "Kanal hinzufügen", MC_ICON_HASHTAG, A_ADD, 0);
     icon_item(p, nav, "Nachrichten durchsuchen", MC_ICON_SEARCH, A_SEARCH, 0);
     icon_item(p, nav, "Einstellungen", MC_ICON_SETTINGS, A_SETTINGS, 0);
@@ -574,9 +607,10 @@ static void caption(page_t *p, const mc_gate_mesh_message_ex_t *x, char *out, si
 {
     const mc_gate_mesh_message_t *m = &x->m;
     bool own = m->state != MC_GATE_MESH_IN, direct = m->channel == MC_GATE_MESH_DIRECT;
+    bool post = (x->flags & MC_GATE_MESH_MSGF_ROOM) != 0;
     size_t o = 0;
     out[0] = '\0';
-    if (!own && !direct && m->peer[0]) {
+    if (!own && (!direct || post) && m->peer[0]) {
         o += (size_t)snprintf(out + o, size - o, "%s · ", m->peer);
     }
     mc_datetime_t dt;
@@ -641,6 +675,11 @@ static void show_chat(page_t *p)
     if (direct) {
         if (mc_gate_mesh_contact_info(p->app, p->chat_key, &p->info) != MC_OK) {
             snprintf(sub, sizeof(sub), "nicht mehr in den Kontakten");
+        } else if (p->info.type == 3) {
+            mc_gate_mesh_session_t ss;
+            snprintf(sub, sizeof(sub), "Raum · %s", mc_gate_mesh_session(p->app, p->chat_key, &ss) == MC_OK
+                                                        ? "angemeldet · Details"
+                                                        : "erst anmelden (Details)");
         } else if (p->info.path_len == 0xFF) {
             snprintf(sub, sizeof(sub), "Weg unbekannt · Details");
         } else if (p->info.path_len == 0) {
@@ -662,7 +701,7 @@ static void show_chat(page_t *p)
     uint32_t idx[CHAT_PAGE + 1];
     int n = 0, skip = p->older * CHAT_PAGE;
     for (uint32_t i = 0; n <= CHAT_PAGE && mc_gate_mesh_message_ex(p->app, i, &p->msg) == MC_OK; i++) {
-        if (in_chat(p, &p->msg.m) && skip-- <= 0) {
+        if (in_chat(p, &p->msg.m) && !is_cli(&p->msg) && skip-- <= 0) {
             idx[n++] = i;
         }
     }
@@ -1354,12 +1393,17 @@ static void show_contact(page_t *p)
     if (can_trace) {
         icon_item(p, tools, "Trace\nSignal an jedem Sprung, hin und zurück", MC_ICON_TOWER, A_TRACE, 0);
     }
+    if (is_server(type)) {
+        icon_item(p, tools, "Verwaltung\nAnmelden, Status, Telemetrie, Konsole", MC_ICON_SETTINGS, A_REMOTE, 0);
+    } else {
+        icon_item(p, tools, "Telemetrie\nAkku, Position und Sensoren abfragen", MC_ICON_SLIDERS, A_REMOTE, 0);
+    }
     probe_card(p);
     input(p, MC_UI_ROOT, "Weg von Hand: z. B. A1 7F oder direkt");
 
     mc_ui_id_t list = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
     if (type == 1 || type == 3) {
-        icon_item(p, list, "Nachricht schreiben", MC_ICON_COMMENT, A_WRITE, 0);
+        icon_item(p, list, type == 3 ? "Beiträge im Raum" : "Nachricht schreiben", MC_ICON_COMMENT, A_WRITE, 0);
     }
     if (path_len != 0xFF) {
         icon_item(p, list, "Weg zurücksetzen\nDie nächste Nachricht sucht einen neuen", MC_ICON_REFRESH,
@@ -1492,11 +1536,30 @@ static void show_settings(page_t *p)
     }
     on_tap(p, every, A_AUTO_ADVERT, 0);
 
+    card = add(p, MC_UI_ROOT, MC_UI_CARD, NULL);
+    add(p, card, MC_UI_DIVIDER, "Bereich (Region)");
+    if (prefs.scope[0]) {
+        snprintf(p->text, sizeof(p->text),
+                 "Floods tragen den Bereich %s%s: Repeater mit Regionen geben sie nur weiter, wenn sie ihn kennen.",
+                 prefs.scope[0] == '#' ? "" : "#", prefs.scope);
+    } else {
+        snprintf(p->text, sizeof(p->text), "Kein Bereich: Floods gehen an alle Repeater, die Floods ohne Bereich weitergeben.");
+    }
+    add(p, card, MC_UI_TEXT, p->text);
+    p->input3 = add(p, card, MC_UI_INPUT, "Bereich, z. B. de-by");
+    if (prefs.scope[0]) {
+        mc_ui_id_t sc = add(p, card, MC_UI_LIST, NULL);
+        icon_item(p, sc, "Bereich entfernen", MC_ICON_TRASH, A_SCOPE_CLEAR, 0);
+    }
+
     mc_ui_id_t adv = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
     icon_item(p, adv, "Bekannt machen\nIm ganzen Netz", MC_ICON_TOWER, A_ADVERT, 0);
     icon_item(p, adv, "Bekannt machen\nNur bei direkten Nachbarn", MC_ICON_TOWER, A_ADVERT_LOCAL, 0);
     mc_ui_id_t menu = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
     icon_item(p, menu, "Schnellnachrichten bearbeiten", MC_ICON_COMMENT, A_EDIT_QUICK, 0);
+    icon_item(p, menu, "Exportieren\nIdentität und Einstellungen auf die Karte", MC_ICON_DOWNLOAD, A_EXPORT, 0);
+    icon_item(p, menu, "Importieren\nAus " MC_GATE_MESH_EXPORT_FILE " im Ordner der App", MC_ICON_FILE, A_IMPORT,
+              0);
     if (!p->share_shown) {
         icon_item(p, menu, "Mein Kontakt teilen\nAls QR-Code und Link", MC_ICON_SEND, A_SHARE, 0);
     }
@@ -1582,6 +1645,459 @@ static void show_new_contact(page_t *p)
     item(p, list, "← Kontakte", A_BACK, 0);
 }
 
+/* ---- servers: login, status, telemetry, regions, console --------------------- */
+
+/* @p v / 10^@p dec with a decimal comma: "12,34". */
+static void fixed(char *out, size_t size, int32_t v, int dec)
+{
+    static const char *const FRAC[] = {"", "%s%lld,%01lld", "%s%lld,%02lld", "%s%lld,%03lld", "%s%lld,%04lld"};
+    static const int32_t POW10[] = {1, 10, 100, 1000, 10000};
+    int d = dec < 0 ? 0 : dec > 4 ? 4 : dec;
+    long long a = v < 0 ? -(long long)v : v;
+    if (d == 0) {
+        snprintf(out, size, "%s%lld", v < 0 ? "-" : "", a);
+    } else {
+        snprintf(out, size, FRAC[d], v < 0 ? "-" : "", a / POW10[d], a % POW10[d]);
+    }
+}
+
+/* Cayenne LPP types as MeshCore sensors send them: name, unit, decimals. */
+typedef struct {
+    uint8_t type;
+    uint8_t dec;
+    const char *name;
+    const char *unit;
+} lpp_kind_t;
+
+static const lpp_kind_t LPP_KINDS[] = {
+    {0, 0, "Digitaleingang", ""}, {1, 0, "Digitalausgang", ""}, {2, 2, "Analogeingang", ""},
+    {3, 2, "Analogausgang", ""},  {100, 0, "Messwert", ""},      {101, 0, "Helligkeit", " lx"},
+    {102, 0, "Anwesenheit", ""},  {103, 1, "Temperatur", " °C"}, {104, 1, "Luftfeuchte", " %"},
+    {113, 3, "Beschleunigung", " g"}, {115, 1, "Luftdruck", " hPa"}, {116, 2, "Spannung", " V"},
+    {117, 3, "Strom", " A"},      {118, 0, "Frequenz", " Hz"},   {120, 0, "Anteil", " %"},
+    {121, 0, "Höhe", " m"},       {125, 0, "Konzentration", " ppm"}, {128, 0, "Leistung", " W"},
+    {130, 3, "Entfernung", " m"}, {131, 3, "Energie", " kWh"},   {132, 0, "Richtung", "°"},
+    {133, 0, "Zeit", ""},         {134, 2, "Drehrate", " °/s"},  {135, 0, "Farbe", ""},
+    {136, 4, "Position", ""},     {142, 0, "Schalter", ""},
+};
+
+static void reading_line(page_t *p, const mc_gate_mesh_reading_t *r, char *out, size_t size)
+{
+    const lpp_kind_t *k = NULL;
+    for (size_t i = 0; i < sizeof(LPP_KINDS) / sizeof(LPP_KINDS[0]); i++) {
+        if (LPP_KINDS[i].type == r->type) {
+            k = &LPP_KINDS[i];
+        }
+    }
+    char a[24], b[24], c[24];
+    size_t o;
+    if (!k) {
+        o = (size_t)snprintf(out, size, "Typ %u: %ld", r->type, (long)r->v[0]);
+    } else if (r->type == 136) { /* lat, lon in 0.0001°, alt in 0.01 m */
+        fixed(a, sizeof(a), r->v[0], 4);
+        fixed(b, sizeof(b), r->v[1], 4);
+        o = (size_t)snprintf(out, size, "Position: %s, %s", a, b);
+        if (r->v[2] && o < size) { /* nodes without GPS send no altitude */
+            fixed(c, sizeof(c), r->v[2], 2);
+            o += (size_t)snprintf(out + o, size - o, " · Höhe %s m", c);
+        }
+    } else if (r->type == 0 || r->type == 1 || r->type == 102 || r->type == 142) {
+        o = (size_t)snprintf(out, size, "%s: %s", k->name, r->v[0] ? "an" : "aus");
+    } else if (r->type == 133) {
+        when(p, (uint32_t)r->v[0], a, sizeof(a));
+        o = (size_t)snprintf(out, size, "%s: %s", k->name, a);
+    } else if (r->type == 135) {
+        o = (size_t)snprintf(out, size, "Farbe: R %ld, G %ld, B %ld", (long)r->v[0], (long)r->v[1], (long)r->v[2]);
+    } else if (r->n == 3) {
+        fixed(a, sizeof(a), r->v[0], k->dec);
+        fixed(b, sizeof(b), r->v[1], k->dec);
+        fixed(c, sizeof(c), r->v[2], k->dec);
+        o = (size_t)snprintf(out, size, "%s: %s / %s / %s%s", k->name, a, b, c, k->unit);
+    } else {
+        fixed(a, sizeof(a), r->type == 104 ? r->v[0] * 5 : r->v[0], k->dec); /* humidity in 0.5 % */
+        o = (size_t)snprintf(out, size, "%s: %s%s", k->name, a, k->unit);
+    }
+    if (r->channel != 1 && o < size) {
+        snprintf(out + o, size - o, " (Kanal %u)", r->channel);
+    }
+}
+
+/* "3 T 4 h", "4 h 12 min", "12 min". */
+static void duration(char *out, size_t size, uint32_t secs)
+{
+    uint32_t m = secs / 60, h = m / 60, d = h / 24;
+    if (d) {
+        snprintf(out, size, "%u T %u h", (unsigned)d, (unsigned)(h % 24));
+    } else if (h) {
+        snprintf(out, size, "%u h %u min", (unsigned)h, (unsigned)(m % 60));
+    } else {
+        snprintf(out, size, "%u min", (unsigned)m);
+    }
+}
+
+static void status_text(const mc_gate_mesh_status_t *st, uint8_t type, char *out, size_t size)
+{
+    char v[16], up[24], air[24], snr[12];
+    fixed(v, sizeof(v), st->battery_mv / 10, 2);
+    duration(up, sizeof(up), st->uptime_secs);
+    duration(air, sizeof(air), st->air_secs);
+    snr_text(snr, sizeof(snr), (int8_t)(st->last_snr_x4 < -128 ? -128 : st->last_snr_x4 > 127 ? 127 : st->last_snr_x4));
+    size_t o = (size_t)snprintf(out, size,
+                                "Akku %s V · läuft seit %s\n"
+                                "Empfangen %u (Flut %u, direkt %u)\n"
+                                "Gesendet %u (Flut %u, direkt %u) · Sendezeit %s\n"
+                                "Rauschen %d dBm · zuletzt RSSI %d dBm, SNR %s dB\n"
+                                "Warteschlange %u · doppelt %u Flut, %u direkt",
+                                v, up, (unsigned)st->packets_recv, (unsigned)st->recv_flood,
+                                (unsigned)st->recv_direct, (unsigned)st->packets_sent, (unsigned)st->sent_flood,
+                                (unsigned)st->sent_direct, air, st->noise_floor, st->last_rssi, snr,
+                                st->tx_queue, st->flood_dups, st->direct_dups);
+    if (o >= size) {
+        return;
+    }
+    if (type == 3) {
+        snprintf(out + o, size - o, "\nBeiträge: %u gespeichert, %u zugestellt", st->posted, st->pushed);
+    } else if (st->rx_air_secs || st->recv_errors) {
+        duration(air, sizeof(air), st->rx_air_secs);
+        snprintf(out + o, size - o, "\nEmpfangszeit %s · Empfangsfehler %u", air, (unsigned)st->recv_errors);
+    }
+}
+
+/* State of the last login or request, if it was started here. */
+static uint8_t remote_state(page_t *p)
+{
+    return p->remote_mine && mc_gate_mesh_remote(p->app, &p->remote) == MC_OK ? p->remote.state : 0;
+}
+
+/* Region @p n of the last answer ("*" left out); false past the end. */
+static bool region_at(const char *list, int n, char *out, size_t size)
+{
+    int i = 0;
+    for (const char *c = list; *c;) {
+        const char *e = strchr(c, ',');
+        size_t len = e ? (size_t)(e - c) : strlen(c);
+        if (len && !(len == 1 && c[0] == '*')) {
+            if (i++ == n) {
+                snprintf(out, size, "%.*s", (int)(len < size ? len : size - 1), c);
+                return true;
+            }
+        }
+        c += len + (e ? 1 : 0);
+    }
+    return false;
+}
+
+static void remote_card(page_t *p, uint8_t type)
+{
+    p->remote_seen = remote_state(p);
+    mc_gate_mesh_remote_t *r = &p->remote;
+    if (!p->remote_mine || mc_gate_mesh_remote(p->app, r) != MC_OK || r->kind == MC_GATE_MESH_REMOTE_NONE ||
+        memcmp(r->key, p->contact_key, MC_GATE_MESH_KEY_LEN) != 0) {
+        return;
+    }
+    static const char *const TITLES[] = {"", "Anmelden", "Status", "Telemetrie", "Regionen"};
+    mc_ui_id_t card = add(p, MC_UI_ROOT, MC_UI_CARD, NULL);
+    add(p, card, MC_UI_DIVIDER, TITLES[r->kind < 5 ? r->kind : 0]);
+    switch (r->state) {
+    case MC_GATE_MESH_REMOTE_WAITING:
+        add(p, card, MC_UI_TEXT, "Warte auf Antwort …");
+        return;
+    case MC_GATE_MESH_REMOTE_DENIED:
+        add(p, card, MC_UI_TEXT, "Abgelehnt.");
+        return;
+    case MC_GATE_MESH_REMOTE_NO_ANSWER:
+        add(p, card, MC_UI_TEXT,
+            r->kind == MC_GATE_MESH_REMOTE_LOGIN
+                ? "Keine Antwort: falsches Passwort, oder der Knoten ist nicht erreichbar."
+                : "Keine Antwort. Der Knoten ist nicht erreichbar oder gibt das nicht heraus.");
+        return;
+    default:
+        break;
+    }
+    switch (r->kind) {
+    case MC_GATE_MESH_REMOTE_LOGIN:
+        snprintf(p->text, sizeof(p->text), "Angemeldet als %s.%s", r->admin ? "Admin" : ROLE_NAMES[r->permissions & 3],
+                 type == 3 ? "\nNeue Beiträge kommen im Chat des Raums an." : "");
+        add(p, card, MC_UI_TEXT, p->text);
+        break;
+    case MC_GATE_MESH_REMOTE_STATUS:
+        status_text(&r->status, type, p->text, sizeof(p->text));
+        add(p, card, MC_UI_TEXT, p->text);
+        break;
+    case MC_GATE_MESH_REMOTE_TELEMETRY:
+        if (!r->n) {
+            add(p, card, MC_UI_TEXT, "Keine Werte: Er gibt nichts heraus, oder nur angemeldeten Kontakten.");
+        }
+        for (unsigned i = 0; i < r->n && i < MC_GATE_MESH_READINGS_MAX; i++) {
+            reading_line(p, &r->readings[i], p->text, sizeof(p->text));
+            add(p, card, MC_UI_TEXT, p->text);
+        }
+        break;
+    case MC_GATE_MESH_REMOTE_REGIONS: {
+        char chips[MC_GATE_MESH_TEXT_MAX + 1] = "", name[32];
+        for (int i = 0; region_at(r->text, i, name, sizeof(name)); i++) {
+            size_t o = strlen(chips);
+            snprintf(chips + o, sizeof(chips) - o, "%s%s", i ? "|" : "", name);
+        }
+        bool wildcard = strcmp(r->text, "*") == 0 || strncmp(r->text, "*,", 2) == 0 || strstr(r->text, ",*") != NULL;
+        if (!chips[0]) {
+            add(p, card, MC_UI_TEXT,
+                wildcard ? "Keine Regionen: gibt alle Floods weiter." : "Gibt keine Floods weiter.");
+            break;
+        }
+        add(p, card, MC_UI_TEXT, "Gibt Floods dieser Regionen weiter. Antippen nimmt sie als eigenen Bereich:");
+        on_tap(p, add(p, card, MC_UI_CHIPS, chips), A_REGION_PICK, -1);
+        add(p, card, MC_UI_TEXT, wildcard ? "Floods ohne Bereich gibt er auch weiter." : "Floods ohne Bereich nicht.");
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static void show_remote(page_t *p)
+{
+    if (mc_gate_mesh_contact_info(p->app, p->contact_key, &p->info) != MC_OK) {
+        p->hint = "Kontakt nicht mehr da.";
+        show(p, S_CONTACTS);
+        return;
+    }
+    uint8_t type = p->info.type;
+    add(p, MC_UI_ROOT, MC_UI_HEADING, p->info.name);
+    hint(p);
+    mc_gate_mesh_session_t ss;
+    bool in = is_server(type) && mc_gate_mesh_session(p->app, p->contact_key, &ss) == MC_OK;
+    if (is_server(type)) {
+        mc_ui_id_t card = add(p, MC_UI_ROOT, MC_UI_CARD, NULL);
+        if (in) {
+            char t[32];
+            when(p, ss.since, t, sizeof(t));
+            snprintf(p->text, sizeof(p->text), "Angemeldet als %s%s%s", ss.admin ? "Admin" : ROLE_NAMES[ss.permissions & 3],
+                     ss.since > 1735689600u ? " seit " : "", ss.since > 1735689600u ? t : "");
+            add(p, card, MC_UI_TEXT, p->text);
+        } else {
+            add(p, card, MC_UI_TEXT,
+                type == 3 ? "Nicht angemeldet. Ein Raum schickt seine Beiträge, Status und Telemetrie erst nach "
+                            "dem Anmelden."
+                          : "Nicht angemeldet. Status und Telemetrie gibt es nach dem Anmelden (auch als Gast), "
+                            "die Konsole nur für Admins.");
+            p->input2 = add(p, card, MC_UI_INPUT, "Passwort …");
+        }
+    }
+    mc_ui_id_t list = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
+    if (is_server(type) && !in) {
+        icon_item(p, list, "Als Gast anmelden\nOhne Passwort, oder wenn er mich kennt", MC_ICON_USER, A_LOGIN_GUEST, 0);
+    }
+    /* servers answer requests only to those in their access list: after a login */
+    if (in) {
+        icon_item(p, list, "Status abfragen\nAkku, Laufzeit, Pakete, Signal", MC_ICON_LIST, A_STATUS, 0);
+    }
+    if (in || !is_server(type)) {
+        icon_item(p, list, "Telemetrie abfragen\nAkku, Position, Sensoren", MC_ICON_SLIDERS, A_TELEMETRY, 0);
+    }
+    if (type == 2) {
+        icon_item(p, list, "Regionen abfragen\nFür welche Bereiche er Floods weitergibt", MC_ICON_TOWER, A_REGIONS, 0);
+    }
+    if (in && ss.admin) {
+        icon_item(p, list, "Konsole\nBefehle an den Knoten", MC_ICON_EDIT, A_CONSOLE, 0);
+    }
+    if (in) {
+        icon_item(p, list, "Abmelden", MC_ICON_LOCK, A_LOGOUT, 0);
+    }
+    remote_card(p, type);
+    mc_ui_id_t menu = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
+    item(p, menu, "← Zurück", A_BACK, 0);
+}
+
+static void show_console(page_t *p)
+{
+    char name[32] = "";
+    if (mc_gate_mesh_contact_info(p->app, p->contact_key, &p->info) == MC_OK) {
+        snprintf(name, sizeof(name), "%s", p->info.name);
+    }
+    snprintf(p->text, sizeof(p->text), "Konsole: %s", name);
+    add(p, MC_UI_ROOT, MC_UI_HEADING, p->text);
+    hint(p);
+    uint32_t idx[CHAT_PAGE];
+    int n = 0;
+    for (uint32_t i = 0; n < CHAT_PAGE && mc_gate_mesh_message_ex(p->app, i, &p->msg) == MC_OK; i++) {
+        const mc_gate_mesh_message_t *m = &p->msg.m;
+        if (is_cli(&p->msg) && m->channel == MC_GATE_MESH_DIRECT &&
+            memcmp(m->key, p->contact_key, MC_GATE_MESH_KEY_LEN) == 0) {
+            idx[n++] = i;
+        }
+    }
+    if (!n) {
+        add(p, MC_UI_ROOT, MC_UI_TEXT, "Noch keine Befehle. Er antwortet nur Admins.");
+    }
+    for (int k = n - 1; k >= 0; k--) {
+        if (mc_gate_mesh_message_ex(p->app, idx[k], &p->msg) != MC_OK) {
+            continue;
+        }
+        char t[32];
+        when(p, p->msg.m.time, t, sizeof(t));
+        snprintf(p->text, sizeof(p->text), "%s\n%s", p->msg.m.text, t);
+        mc_ui_id_t b = add(p, MC_UI_ROOT, MC_UI_BUBBLE, p->text);
+        mc_gate_ui_set_value(p->app, b, p->msg.m.state != MC_GATE_MESH_IN);
+    }
+    on_tap(p, add(p, MC_UI_ROOT, MC_UI_CHIPS, CLI_CHIPS), A_CLI_PICK, -1);
+    input(p, MC_UI_ROOT, "Befehl …");
+    mc_ui_id_t menu = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
+    item(p, menu, "← Zurück", A_BACK, 0);
+}
+
+/* ---- positions -------------------------------------------------------------- */
+
+/* cos of degrees, without libm (series, enough for distances on the ground). */
+static double cos_deg(double d)
+{
+    double x = d * 3.14159265358979 / 180.0, x2 = x * x;
+    return 1 - x2 / 2 * (1 - x2 / 12 * (1 - x2 / 30 * (1 - x2 / 56 * (1 - x2 / 90 * (1 - x2 / 132)))));
+}
+
+static double sqrt_d(double v)
+{
+    if (v <= 0) {
+        return 0;
+    }
+    double r = v > 1 ? v / 2 : 1;
+    for (int i = 0; i < 64; i++) {
+        r = 0.5 * (r + v / r);
+    }
+    return r;
+}
+
+/* Metres and compass direction (8 points) from @p a to @p b, flat-earth
+ * approximation (fine within radio range). */
+static uint32_t distance(int32_t lat_a, int32_t lon_a, int32_t lat_b, int32_t lon_b, const char **dir)
+{
+    static const char *const DIRS[8] = {"N", "NO", "O", "SO", "S", "SW", "W", "NW"};
+    double dlat = (lat_b - lat_a) / 1e6, dlon = (lon_b - lon_a) / 1e6;
+    if (dlon > 180) {
+        dlon -= 360;
+    } else if (dlon < -180) {
+        dlon += 360;
+    }
+    double north = dlat * 111195.0, east = dlon * 111195.0 * cos_deg((lat_a + lat_b) / 2e6);
+    double ax = east < 0 ? -east : east, ay = north < 0 ? -north : north;
+    int s;
+    if (ax <= ay * 0.41421) {
+        s = north >= 0 ? 0 : 4;
+    } else if (ay <= ax * 0.41421) {
+        s = east >= 0 ? 2 : 6;
+    } else {
+        s = east >= 0 ? (north >= 0 ? 1 : 3) : (north >= 0 ? 7 : 5);
+    }
+    *dir = DIRS[s];
+    double m = sqrt_d(north * north + east * east);
+    return m > 4e9 ? 4000000000u : (uint32_t)m;
+}
+
+static void distance_text(char *out, size_t size, uint32_t m)
+{
+    if (m < 1000) {
+        snprintf(out, size, "%u m", (unsigned)m);
+    } else if (m < 10000) {
+        snprintf(out, size, "%u,%u km", (unsigned)(m / 1000), (unsigned)(m % 1000 / 100));
+    } else {
+        snprintf(out, size, "%u km", (unsigned)((m + 500) / 1000));
+    }
+}
+
+static void show_map(page_t *p)
+{
+    add(p, MC_UI_ROOT, MC_UI_HEADING, "Positionen");
+    hint(p);
+    mc_gate_mesh_prefs_t prefs = {0};
+    mc_gate_mesh_info_t info = {0};
+    mc_gate_mesh_prefs(p->app, &prefs);
+    mc_gate_mesh_info(p->app, &info);
+    bool own = prefs.lat_e6 || prefs.lon_e6;
+    typedef struct {
+        uint8_t key[MC_GATE_MESH_KEY_LEN];
+        uint32_t dist;
+        const char *dir;
+        char name[32];
+    } row_t;
+    row_t rows[MAX_CONTACTS_SHOWN];
+    int n = 0, without = 0, more = 0;
+    for (uint32_t i = 0; i < info.contacts; i++) {
+        mc_gate_mesh_contact_t c;
+        if (mc_gate_mesh_contact(p->app, i, &c) != MC_OK || mc_gate_mesh_contact_info(p->app, c.key, &p->info) != MC_OK) {
+            continue;
+        }
+        if (!p->info.lat_e6 && !p->info.lon_e6) {
+            without++;
+            continue;
+        }
+        row_t r = {.dir = ""};
+        memcpy(r.key, c.key, MC_GATE_MESH_KEY_LEN);
+        snprintf(r.name, sizeof(r.name), "%s", p->info.name);
+        r.dist = own ? distance(prefs.lat_e6, prefs.lon_e6, p->info.lat_e6, p->info.lon_e6, &r.dir) : 0;
+        /* the nearest (or, without an own position, by name) */
+        int at = n;
+        while (at > 0 && (own ? rows[at - 1].dist > r.dist : strcmp(rows[at - 1].name, r.name) > 0)) {
+            at--;
+        }
+        if (at >= MAX_CONTACTS_SHOWN) {
+            more++;
+            continue;
+        }
+        if (n == MAX_CONTACTS_SHOWN) {
+            more++;
+            n--;
+        }
+        memmove(&rows[at + 1], &rows[at], sizeof(rows[0]) * (size_t)(n - at));
+        rows[at] = r;
+        n++;
+    }
+    if (own) {
+        char la[16], lo[16];
+        coord(la, sizeof(la), prefs.lat_e6);
+        coord(lo, sizeof(lo), prefs.lon_e6);
+        snprintf(p->text, sizeof(p->text), "Von meiner Position %s, %s aus, die nächsten zuerst.", la, lo);
+        add(p, MC_UI_ROOT, MC_UI_TEXT, p->text);
+    } else {
+        add(p, MC_UI_ROOT, MC_UI_TEXT,
+            "Ohne eigene Position fehlen Entfernung und Richtung. Sie steht in den Einstellungen.");
+    }
+    mc_ui_id_t list = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
+    for (int i = 0; i < n; i++) {
+        if (mc_gate_mesh_contact_info(p->app, rows[i].key, &p->info) != MC_OK) {
+            continue;
+        }
+        char la[16], lo[16], d[24], icon[8];
+        coord(la, sizeof(la), p->info.lat_e6);
+        coord(lo, sizeof(lo), p->info.lon_e6);
+        if (own) {
+            distance_text(d, sizeof(d), rows[i].dist);
+            snprintf(p->text, sizeof(p->text), "%s\n%s %s · %s · %s, %s", p->info.name, d, rows[i].dir,
+                     type_name(p->info.type), la, lo);
+        } else {
+            snprintf(p->text, sizeof(p->text), "%s\n%s · %s, %s", p->info.name, type_name(p->info.type), la, lo);
+        }
+        memcpy(p->keys[i], rows[i].key, MC_GATE_MESH_KEY_LEN);
+        initials(p->info.name, icon);
+        icon_item(p, list, p->text, icon, A_CONTACT, i);
+    }
+    if (!n) {
+        add(p, MC_UI_ROOT, MC_UI_TEXT, "Noch hat kein Kontakt eine Position gesendet.");
+    }
+    if (more || without) {
+        size_t o = 0;
+        p->text[0] = '\0';
+        if (more) {
+            o = (size_t)snprintf(p->text, sizeof(p->text), own ? "%d weitere, weiter weg." : "%d weitere.", more);
+        }
+        if (without && o < sizeof(p->text)) {
+            snprintf(p->text + o, sizeof(p->text) - o, "%s%d ohne Position.", o ? " " : "", without);
+        }
+        add(p, MC_UI_ROOT, MC_UI_TEXT, p->text);
+    }
+    mc_ui_id_t menu = add(p, MC_UI_ROOT, MC_UI_LIST, NULL);
+    item(p, menu, "← Chats", A_BACK, 0);
+}
+
 static void show(page_t *p, screen_t screen)
 {
     draft_save(p);
@@ -1598,6 +2114,9 @@ static void show(page_t *p, screen_t screen)
     case S_SEARCH: show_search(p); break;
     case S_ADD: show_add(p); break;
     case S_NEW_CONTACT: show_new_contact(p); break;
+    case S_REMOTE: show_remote(p); break;
+    case S_CONSOLE: show_console(p); break;
+    case S_MAP: show_map(p); break;
     }
     p->seen = log_signature(p);
 }
@@ -1632,6 +2151,13 @@ static void back(page_t *p)
         break;
     case S_QUICK:
         show(p, S_SETTINGS);
+        break;
+    case S_REMOTE:
+        p->remote_mine = false;
+        show(p, S_CONTACT);
+        break;
+    case S_CONSOLE:
+        show(p, S_REMOTE);
         break;
     default:
         show(p, S_HOME);
@@ -1765,6 +2291,13 @@ static void on_input(page_t *p)
             show(p, S_CONTACT);
         }
         break;
+    case S_CONSOLE:
+        if (t[0]) {
+            mc_err_t err = mc_gate_mesh_command(p->app, p->contact_key, t);
+            p->hint = err == MC_OK ? NULL : "Senden ging nicht.";
+            show(p, S_CONSOLE);
+        }
+        break;
     case S_QUICK:
         if (t[0] && p->n_quick < QUICK_MAX) {
             copy(p->quick[p->n_quick++], QUICK_LEN, t);
@@ -1806,6 +2339,14 @@ static void on_input2(page_t *p)
                   : lat || lon ? "Position gespeichert."
                                : "Position entfernt.";
         show(p, S_SETTINGS);
+    } else if (p->screen == S_REMOTE) {
+        mc_err_t err = strlen(t) > MC_GATE_MESH_PASSWORD_MAX ? MC_ERR_INVALID_ARG
+                                                             : mc_gate_mesh_login(p->app, p->contact_key, t);
+        p->remote_mine = err == MC_OK;
+        p->hint = err == MC_OK              ? NULL
+                  : err == MC_ERR_INVALID_ARG ? "Passwort zu lang: MeshCore nimmt bis 15 Zeichen."
+                                              : "Senden ging nicht.";
+        show(p, S_REMOTE);
     } else if (p->screen == S_NEW_CONTACT) {
         uint8_t pub[32];
         mc_err_t err = MC_ERR_INVALID_ARG;
@@ -1828,6 +2369,45 @@ static void on_input2(page_t *p)
         }
         show(p, S_NEW_CONTACT);
     }
+}
+
+/* The third input: the flood scope (settings). */
+static void set_scope(page_t *p, const char *name)
+{
+    mc_gate_mesh_prefs_t prefs;
+    if (mc_gate_mesh_prefs(p->app, &prefs) != MC_OK) {
+        return;
+    }
+    snprintf(prefs.scope, sizeof(prefs.scope), "%s", name);
+    mc_err_t err = strlen(name) < sizeof(prefs.scope) ? mc_gate_mesh_set_prefs(p->app, &prefs) : MC_ERR_INVALID_ARG;
+    if (err != MC_OK) {
+        p->hint = "Bereich ungültig: Buchstaben, Ziffern, - _ . (bis 31 Zeichen).";
+    } else if (name[0]) {
+        snprintf(p->hint_buf, sizeof(p->hint_buf), "Bereich %s%s gesetzt.", name[0] == '#' ? "" : "#", name);
+        p->hint = p->hint_buf;
+    } else {
+        p->hint = "Bereich entfernt: Floods gehen ohne Bereich.";
+    }
+}
+
+static void on_input3(page_t *p)
+{
+    char t[MC_UI_INPUT_BUF];
+    if (mc_gate_ui_get_text(p->app, p->input3, t, sizeof(t)) != MC_OK || !t[0] || p->screen != S_SETTINGS) {
+        return;
+    }
+    set_scope(p, t);
+    show(p, S_SETTINGS);
+}
+
+/* Starts a login or request here; the page shows its answer. */
+static void remote_start(page_t *p, mc_err_t err)
+{
+    p->remote_mine = err == MC_OK;
+    p->hint = err == MC_OK              ? NULL
+              : err == MC_ERR_INVALID_STATE ? "Regionen brauchen einen bekannten Weg: erst Ping oder eine Nachricht."
+                                            : "Senden ging nicht.";
+    show(p, S_REMOTE);
 }
 
 static void on_click(page_t *p, mc_ui_id_t id, const tap_t *tap, int32_t value)
@@ -1943,7 +2523,7 @@ static void on_click(page_t *p, mc_ui_id_t id, const tap_t *tap, int32_t value)
     case A_CONTACT:
         if (tap->arg < MAX_CONTACTS_SHOWN) {
             memcpy(p->contact_key, p->keys[tap->arg], MC_GATE_MESH_KEY_LEN);
-            p->contact_from = S_CONTACTS;
+            p->contact_from = p->screen == S_MAP ? S_MAP : S_CONTACTS;
             p->share_shown = p->probing = false;
             show(p, S_CONTACT);
         }
@@ -2071,6 +2651,91 @@ static void on_click(page_t *p, mc_ui_id_t id, const tap_t *tap, int32_t value)
                                                 : "Senden ging nicht.";
         show(p, S_CONTACT);
         break;
+    case A_REMOTE:
+        p->remote_mine = false;
+        show(p, S_REMOTE);
+        break;
+    case A_LOGIN_GUEST:
+        remote_start(p, mc_gate_mesh_login(p->app, p->contact_key, ""));
+        break;
+    case A_LOGOUT:
+        mc_gate_mesh_logout(p->app, p->contact_key);
+        p->remote_mine = false;
+        p->hint = "Abgemeldet.";
+        show(p, S_REMOTE);
+        break;
+    case A_STATUS:
+    case A_TELEMETRY:
+    case A_REGIONS: {
+        uint32_t kind = tap->action == A_STATUS      ? MC_GATE_MESH_REMOTE_STATUS
+                        : tap->action == A_TELEMETRY ? MC_GATE_MESH_REMOTE_TELEMETRY
+                                                     : MC_GATE_MESH_REMOTE_REGIONS;
+        remote_start(p, mc_gate_mesh_request(p->app, p->contact_key, kind));
+        break;
+    }
+    case A_CONSOLE:
+        show(p, S_CONSOLE);
+        break;
+    case A_REGION_PICK: {
+        char name[32];
+        if (mc_gate_mesh_remote(p->app, &p->remote) == MC_OK && region_at(p->remote.text, value, name, sizeof(name))) {
+            set_scope(p, name);
+            show(p, S_REMOTE);
+        }
+        break;
+    }
+    case A_CLI_PICK: {
+        char cmd[24]; /* chip @p value of CLI_CHIPS */
+        int i = 0;
+        const char *c = CLI_CHIPS;
+        while (i < value && (c = strchr(c, '|')) != NULL) {
+            c++;
+            i++;
+        }
+        if (!c || value < 0) {
+            break;
+        }
+        const char *e = strchr(c, '|');
+        snprintf(cmd, sizeof(cmd), "%.*s", (int)(e ? (size_t)(e - c) : strlen(c)), c);
+        err = mc_gate_mesh_command(p->app, p->contact_key, cmd);
+        p->hint = err == MC_OK ? NULL : "Senden ging nicht.";
+        show(p, S_CONSOLE);
+        break;
+    }
+    case A_MAP:
+        show(p, S_MAP);
+        break;
+    case A_SCOPE_CLEAR:
+        set_scope(p, "");
+        show(p, S_SETTINGS);
+        break;
+    case A_EXPORT:
+        if (confirmed(p, id, "Enthält den privaten Schlüssel!\nNochmal tippen zum Exportieren")) {
+            err = mc_gate_mesh_export(p->app);
+            mc_gate_ui_set_text(p->app, id,
+                                err == MC_OK ? "Exportiert\n" MC_GATE_MESH_EXPORT_FILE " – sicher aufbewahren"
+                                : err == MC_ERR_NOT_SUPPORTED ? "Export ging nicht\nIst eine Karte eingelegt?"
+                                                              : "Export ging nicht");
+        }
+        break;
+    case A_IMPORT:
+        if (confirmed(p, id, "Übernimmt Identität und Einstellungen\nNochmal tippen zum Importieren")) {
+            mc_gate_mesh_import_t im = {0};
+            err = mc_gate_mesh_import(p->app, &im);
+            if (err == MC_OK) {
+                snprintf(p->hint_buf, sizeof(p->hint_buf), "Importiert%s: %u Kontakte, %u Kanäle%s.",
+                         im.identity ? " (mit Identität)" : "", im.contacts, im.channels,
+                         im.skipped ? ", einige ohne Platz" : "");
+                p->hint = p->hint_buf;
+            } else {
+                p->hint = err == MC_ERR_INVALID_ARG ? "Datei ungültig: keine Mosscode-Sicherung und kein privater Schlüssel."
+                          : err == MC_ERR_NOT_SUPPORTED
+                              ? "Keine Karte, oder die Datei stammt aus einer neueren Version."
+                              : "Keine " MC_GATE_MESH_EXPORT_FILE " im Ordner data/os.mosscode.meshcore der Karte.";
+            }
+            show(p, S_SETTINGS);
+        }
+        break;
     }
 }
 
@@ -2098,7 +2763,8 @@ mc_err_t app_meshcore_main(mc_app_t *app)
         if (err == MC_ERR_TIMEOUT) {
             /* new, read or delivered messages, new contacts: show them (not while typing a search) */
             if (p->screen != S_ADD && p->screen != S_SEARCH && p->screen != S_NEW_CONTACT &&
-                (log_signature(p) != p->seen || (p->screen == S_CONTACT && probe_state(p) != p->probe_seen))) {
+                (log_signature(p) != p->seen || (p->screen == S_CONTACT && probe_state(p) != p->probe_seen) ||
+                 (p->screen == S_REMOTE && remote_state(p) != p->remote_seen))) {
                 show(p, p->screen);
             }
             continue;
@@ -2112,6 +2778,8 @@ mc_err_t app_meshcore_main(mc_app_t *app)
             on_input(p);
         } else if (ev.kind == MC_UI_EV_CHANGE && ev.id == p->input2 && p->input2) {
             on_input2(p);
+        } else if (ev.kind == MC_UI_EV_CHANGE && ev.id == p->input3 && p->input3) {
+            on_input3(p);
         } else if (ev.kind == MC_UI_EV_CLICK || ev.kind == MC_UI_EV_CHANGE) {
             for (int i = 0; i < p->n_taps; i++) {
                 if (p->taps[i].id == ev.id) {

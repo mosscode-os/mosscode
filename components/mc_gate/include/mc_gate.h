@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 10 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 11 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -23,7 +23,9 @@ extern "C" {
                                     channel settings, blocking), local time of a timestamp;
                                0.10: widgets card, bubble, choice, chips, divider, image, QR code;
                                      icons and counts on rows; more icons; mesh contacts by key,
-                                     own position, automatic advert, path by hand, ping, trace */
+                                     own position, automatic advert, path by hand, ping, trace;
+                               0.11: mesh login to repeaters and rooms, status, telemetry, regions,
+                                     remote commands, room posts, flood scope, export and import */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -237,6 +239,8 @@ mc_err_t mc_gate_mesh_channel_remove(mc_app_t *app, uint32_t slot);
 #define MC_GATE_MESH_BLOCKED_MAX 8
 #define MC_GATE_MESH_MSGF_UNREAD  0x01 /* received and not yet read */
 #define MC_GATE_MESH_MSGF_MENTION 0x02 /* names this node: "@[name]" */
+#define MC_GATE_MESH_MSGF_CLI     0x04 /* 0.11: a command to a repeater or room, or its reply */
+#define MC_GATE_MESH_MSGF_ROOM    0x08 /* 0.11: a post in a room (key: the room), peer: its author */
 #define MC_GATE_MESH_CF_FAVOURITE 0x01 /* contact flags */
 #define MC_GATE_MESH_CF_MUTED     0x80
 
@@ -278,6 +282,7 @@ typedef struct {
     bool share_position;      /* 0.10: adverts carry the position below */
     int32_t lat_e6, lon_e6;   /* 0.10: own position in millionths of a degree, 0/0 none */
     uint16_t advert_hours;    /* 0.10: announce the node every so many hours, 0 = only by hand */
+    char scope[32];           /* 0.11: flood scope (region), "" none; letters, digits, - _ . */
 } mc_gate_mesh_prefs_t;
 
 mc_err_t mc_gate_mesh_message_ex(mc_app_t *app, uint32_t index, mc_gate_mesh_message_ex_t *out);
@@ -351,6 +356,103 @@ mc_err_t mc_gate_mesh_ping(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN
  * (MC_ERR_INVALID_STATE otherwise). */
 mc_err_t mc_gate_mesh_trace(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
 mc_err_t mc_gate_mesh_probe(mc_app_t *app, mc_gate_mesh_probe_t *out);
+
+/* ---- Mesh servers (gate ABI 0.11, C apps) ---------------------------------
+ * Login, requests and commands need LORA_TX, their result LORA_RX. One login
+ * or request at a time: a new one replaces the last. Export and import need
+ * LORA_TX and SD and use MC_GATE_MESH_EXPORT_FILE in the app's data folder. */
+#define MC_GATE_MESH_READINGS_MAX 12
+#define MC_GATE_MESH_PASSWORD_MAX 15
+#define MC_GATE_MESH_EXPORT_FILE "meshcore-export.json"
+
+typedef enum {
+    MC_GATE_MESH_REMOTE_NONE = 0,
+    MC_GATE_MESH_REMOTE_LOGIN,
+    MC_GATE_MESH_REMOTE_STATUS,    /* statistics of a repeater or room */
+    MC_GATE_MESH_REMOTE_TELEMETRY, /* sensors as Cayenne LPP */
+    MC_GATE_MESH_REMOTE_REGIONS,   /* regions a repeater passes floods for; needs a known path */
+} mc_gate_mesh_remote_kind_t;
+
+typedef enum {
+    MC_GATE_MESH_REMOTE_IDLE = 0,
+    MC_GATE_MESH_REMOTE_WAITING,
+    MC_GATE_MESH_REMOTE_DONE,
+    MC_GATE_MESH_REMOTE_DENIED,    /* login refused */
+    MC_GATE_MESH_REMOTE_NO_ANSWER, /* also a wrong password: servers stay silent */
+} mc_gate_mesh_remote_state_t;
+
+/* A telemetry value as Cayenne LPP encodes it (raw integers, sign-extended):
+ * 103 temperature 0.1 °C, 104 humidity 0.5 %, 115 pressure 0.1 hPa,
+ * 116 voltage 0.01 V, 117 current 0.001 A, 136 GPS lat, lon 0.0001°, alt 0.01 m … */
+typedef struct {
+    uint8_t channel;       /* 1 = the node itself */
+    uint8_t type;
+    uint8_t n;             /* values in v[] */
+    int32_t v[3];
+} mc_gate_mesh_reading_t;
+
+typedef struct {
+    uint16_t battery_mv;
+    uint16_t tx_queue;
+    int16_t noise_floor;   /* dBm */
+    int16_t last_rssi;     /* dBm */
+    int16_t last_snr_x4;
+    uint16_t err_events;
+    uint32_t packets_recv, packets_sent;
+    uint32_t air_secs;     /* time spent sending */
+    uint32_t uptime_secs;
+    uint32_t sent_flood, sent_direct, recv_flood, recv_direct;
+    uint16_t direct_dups, flood_dups;
+    uint32_t rx_air_secs;  /* repeater: time spent receiving */
+    uint32_t recv_errors;  /* repeater */
+    uint16_t posted, pushed; /* room: posts stored, posts delivered */
+} mc_gate_mesh_status_t;
+
+typedef struct {
+    uint8_t kind;          /* mc_gate_mesh_remote_kind_t */
+    uint8_t state;         /* mc_gate_mesh_remote_state_t */
+    uint8_t key[MC_GATE_MESH_KEY_LEN];
+    uint32_t rtt_ms;
+    bool admin;            /* login */
+    uint8_t permissions;   /* login: 0 guest, 1 read only, 2 read/write, 3 admin */
+    uint8_t fw_level;
+    uint32_t their_time;   /* their clock in the answer, 0 unknown */
+    mc_gate_mesh_status_t status;
+    uint8_t n;             /* telemetry: values in readings[] */
+    mc_gate_mesh_reading_t readings[MC_GATE_MESH_READINGS_MAX];
+    char text[MC_GATE_MESH_TEXT_MAX + 1]; /* regions, separated by commas ("*": also unscoped) */
+} mc_gate_mesh_remote_t;
+
+typedef struct {
+    bool admin;
+    uint8_t permissions;
+    uint32_t since;        /* seconds since 1970, 0 unknown */
+} mc_gate_mesh_session_t;
+
+typedef struct {
+    bool identity;         /* the private key was taken over */
+    uint16_t contacts;     /* added or updated */
+    uint16_t channels;     /* added */
+    uint16_t skipped;      /* no room left */
+} mc_gate_mesh_import_t;
+
+/* Logs in to a repeater, room or sensor; @p password "" for a guest. A room
+ * then sends its posts since the last one (MC_GATE_MESH_MSGF_ROOM). */
+mc_err_t mc_gate_mesh_login(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *password);
+mc_err_t mc_gate_mesh_logout(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
+/* MC_ERR_NOT_FOUND if not logged in. */
+mc_err_t mc_gate_mesh_session(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], mc_gate_mesh_session_t *out);
+/* Status, telemetry or regions (mc_gate_mesh_remote_kind_t). */
+mc_err_t mc_gate_mesh_request(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], uint32_t kind);
+mc_err_t mc_gate_mesh_remote(mc_app_t *app, mc_gate_mesh_remote_t *out);
+/* A command line for a repeater or room (admins); command and reply land in
+ * the messages with MC_GATE_MESH_MSGF_CLI. */
+mc_err_t mc_gate_mesh_command(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], const char *text);
+/* Writes identity (with the private key!) and configuration to the export
+ * file; reads it back, merging contacts and channels. The file may also hold
+ * only a private key as 128 hex digits (as the MeshCore app exports it). */
+mc_err_t mc_gate_mesh_export(mc_app_t *app);
+mc_err_t mc_gate_mesh_import(mc_app_t *app, mc_gate_mesh_import_t *out);
 
 /* ---- Radio settings -------------------------------------------------------
  * Reading needs no capability, changing (for all apps) needs SYSTEM. Nodes
