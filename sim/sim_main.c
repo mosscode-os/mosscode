@@ -562,13 +562,13 @@ static void run_demo(bool headless)
     pump(400);
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");
 
-    /* The name badge draws its own picture (CANVAS) from files in its package. */
+    /* The 40C3 name badge draws its own picture (CANVAS) from files in its package. */
     tap_text("Store");
-    tap_text("Namensschild");
+    tap_text("40C3_Namebadge");
     tap_text("Installieren");
     confirm_install();
     back_home();
-    tap_text("Namensschild");
+    tap_text("40C3_Namebadge");
     pump(400);
     shot(); /* 46 badge: the name first */
     tap_text("Vorname");
@@ -578,6 +578,9 @@ static void run_demo(bool headless)
     tap(400, 507); /* head: next */
     tap(400, 559); /* eyes: next */
     tap(80, 663);  /* mouth: back */
+    for (int i = 0; i < 3; i++) {
+        tap(400, 611); /* nose: forward up to "nichts" */
+    }
     pump(400);
     shot(); /* 48 editor with other parts */
     tap(360, 766); /* FERTIG */

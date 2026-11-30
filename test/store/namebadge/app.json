@@ -1,12 +1,12 @@
 {
   "id": "org.mosscode.namebadge",
-  "name": "Namensschild",
-  "version": "1.0.0",
+  "name": "40C3_Namebadge",
+  "version": "1.1.0",
   "os_min": "0.12",
   "entry": "app.wasm",
   "caps": ["CANVAS"],
   "psram_kib": 160,
   "icon": "user",
   "category": "Werkzeuge",
-  "description": "Namensschild im Stil des 40C3 „Model Citizens“: eigener Citizen aus Kopf, Augen, Nase, Mund und Körper, darunter „HELLO my name is“ und der Name. Bleibt im Ruhezustand stehen."
+  "description": "Namensschild im Stil des 40C3 „Model Citizens“: eigener Citizen (jedes Teil wählbar oder weglassbar), „HELLO my name is“ und der Name. Bleibt im Ruhezustand stehen."
 }
