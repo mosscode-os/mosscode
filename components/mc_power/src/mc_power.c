@@ -17,6 +17,8 @@ static mc_lock_t s_lock = MC_LOCK_INIT;
 static mc_power_backend_t s_backend;
 static mc_power_listener_t s_listener;
 static void *s_listener_ctx;
+static mc_power_off_listener_t s_off_listener;
+static void *s_off_ctx;
 static int64_t s_last_activity;
 static uint32_t s_idle_s = MC_POWER_DEFAULT_IDLE_S;
 static bool s_sleep_req;
@@ -57,6 +59,39 @@ void mc_power_set_listener(mc_power_listener_t listener, void *ctx)
     s_listener = listener;
     s_listener_ctx = ctx;
     mc_unlock(&s_lock);
+}
+
+void mc_power_set_off_listener(mc_power_off_listener_t listener, void *ctx)
+{
+    mc_lock(&s_lock);
+    s_off_listener = listener;
+    s_off_ctx = ctx;
+    mc_unlock(&s_lock);
+}
+
+mc_err_t mc_power_off(void)
+{
+    mc_lock(&s_lock);
+    mc_power_backend_t b = s_backend;
+    mc_power_off_listener_t l = s_off_listener;
+    void *ctx = s_off_ctx;
+    mc_unlock(&s_lock);
+    if (!b.power_off) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    MC_LOGI(TAG, "switching off");
+    if (l) {
+        l(ctx, true);
+    }
+    mc_frontlight_suspend(true); /* the stored state stays for the next start */
+    b.power_off(b.ctx);
+    mc_tasks_sleep_ms(3000); /* the power goes in this time, unless USB keeps it */
+    MC_LOGW(TAG, "still on (USB power?)");
+    mc_frontlight_suspend(false);
+    if (l) {
+        l(ctx, false);
+    }
+    return MC_ERR_INVALID_STATE;
 }
 
 uint32_t mc_power_idle_timeout_s(void)

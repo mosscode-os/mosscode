@@ -2,6 +2,8 @@
 
 Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMap, Schaltplan V0.6.2) und den MIT-Projekten `m5stack/M5PaperMono-OTP-Demo`, `m5stack/M5IOE1` und `m5stack/M5PM1`. Sie bauen, sind aber ungetestet. Diese Liste in der Reihenfolge abarbeiten; jeder Schritt baut auf dem vorigen auf.
 
+Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (MIT), die auf dem PaperMono läuft (ab 2.9, Darstellung und Touch dort auf dem Gerät behoben): Pins, M5IOE1-Belegung (EPD-Strom/-Reset, Touch-Strom/-Reset, SD-Strom), SD 4 Bit, Touch 0x38/GPIO 4 und Tasten 2/3 stimmen mit unseren überein; die SSD1677-Register (Booster, Gate-Zeilen, Border, `0x22` = `0xF7` voll / `0xFF` teilweise) auch. Übernommen (v0.25.0): M5IOE1-I2C-Schlaf aus, M5PM1-Watchdog aus, LDO-Haltung an, Laden/DC-DC/LDO an, „lädt“ über die Stromquelle (USB), Frontlicht 5 kHz mit Gamma 2, Ausschalten über den M5PM1. Launchers Panel-Treiber (DisplayDrivers, GPL-3.0, von GxEPD2 abgeleitet) ist **nicht** übernommen, nur verglichen.
+
 ## Vorher
 
 - [ ] MeshCore-Identität sichern, falls schon eine andere Firmware drauf war (`/backup/` auf SD).
@@ -16,6 +18,8 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 ## 2. I2C-Bus (`mc_board`, 100 kHz)
 
 - [ ] `M5IOE1 firmware …` und `M5PM1 firmware …` im Log. Wenn nicht: Adressen 0x4F/0x6E, SDA 47/SCL 48.
+- [ ] Gerät bleibt an, nachdem die Ein-Taste losgelassen wurde (LDO-Haltung, PM1-Register 0x07 Bit 5), und startet nicht nach einiger Zeit neu (Watchdog 0x0A = 0).
+- [ ] Nach einigen Minuten Ruhe antworten M5PM1 und M5IOE1 noch (I2C-Schlaf aus: PM1 0x09, IOE 0x23).
 - [ ] Touch meldet `touch chip id …` (0x38).
 - [ ] RTC antwortet (0x32); beim ersten Start „RTC lost its time“ ist normal.
 
@@ -29,13 +33,13 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 
 ## 4. Touch (`mc_drv_ft6336`)
 
-- [ ] Tipp auf eine Kachel öffnet die richtige App. Sonst Achsen in `touch_task` tauschen/spiegeln.
+- [ ] Tipp auf eine Kachel öffnet die richtige App. Sonst in `board_papermono.c` `TOUCH_SWAP_XY`/`TOUCH_MIRROR_X`/`TOUCH_MIRROR_Y` setzen (Launchers Tabelle steht dort; sein Hochformat nimmt die Rohwerte unverändert).
 - [ ] Ränder: aktive Fläche laut M5Stack x 5…475, y 5…795.
 
 ## 5. Frontlicht (`mc_drv_pm1`, PWM0 an PM1-GPIO3)
 
 - [ ] Einstellungen → Licht an, Regler bewegen: Helligkeit ändert sich.
-- [ ] Kein hörbares Pfeifen, kein Flackern bei 20 kHz; sonst Frequenz anpassen.
+- [ ] Kein hörbares Pfeifen, kein Flackern bei 5 kHz (wie M5GFX und Launcher); Helligkeit wirkt über den Regler gleichmäßig (Gamma 2).
 
 ## 6. Uhr (`mc_drv_rx8130`)
 
@@ -50,6 +54,8 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 ## 8. Ruhezustand und Akku (`mc_power`)
 
 - [ ] Statusleiste zeigt den Akku (Spannung vom M5PM1, Prozent aus der Li-Ion-Kurve); mit Netzteil-Messung vergleichen.
+- [ ] Am USB zeigt sie „lädt“ (PM1-Stromquelle 5VIN), am Akku nicht.
+- [ ] Einstellungen → „Ausschalten“, zweimal tippen: „Ausgeschaltet“ erscheint, am Akku geht das Gerät aus; die Ein-Taste startet es wieder. Am USB bleibt es an, die Einstellungen sagen das.
 - [ ] Einstellungen → „Jetzt in den Ruhezustand“: Ruhebildschirm erscheint (Voll-Refresh), Frontlicht geht aus.
 - [ ] Antippen weckt das Gerät, ebenso beide Tasten; der Tipp löst nichts auf der Seite darunter aus.
 - [ ] Stromaufnahme im Ruhezustand und im Betrieb messen (Ziel festlegen, Akku-Strategie entscheiden).
@@ -83,7 +89,8 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 | M5PM1 Schlafmodus | I2C-Schlaf abgeschaltet (Register 0x09) | M5PM1-Bibliothek |
 | IP2315 (Lader) | nicht dauerhaft am Bus lassen, PYG11 bleibt aus | M5Stack-Doku |
 | Wecken aus Light Sleep | FT6336-INT (GPIO 4) und Tasten (GPIO 2, 3) sind low-aktiv, Pull-ups intern; der Touch-Controller meldet im Ruhezustand eine Berührung per INT | Schaltplan, FT6336-Datenblatt (Modus „Monitor“) |
-| Ladezustand | nicht auslesbar (Lader IP2315 nicht angebunden), Anzeige ohne „lädt“ | M5Stack-Doku |
+| Ladezustand | Lader IP2315 nicht angebunden; „lädt“ heißt: am USB (PM1-Stromquelle 5VIN) mit eingeschaltetem Laden, auch bei vollem Akku | M5PM1-Bibliothek, Launcher |
+| Panel-Reset | 10 ms low, 10 ms high (Launcher: 8 ms/2 ms; GxEPD2 nennt 10 ms) | GxEPD2, Launcher |
 | Summer | passiver Piezo an GPIO 42, per PWM (LEDC) | Pinout |
 | SX1262 TCXO | 1,6 V an DIO3 wie bei MeshCore, sonst ohne TCXO | MeshCore-Standard, Schaltplan prüfen |
 | SX1262 Antennenpfad | DIO2 schaltet TX/RX, IOE PYG2 (LORA_ANT_SW) high | Annahme, Schaltplan prüfen |

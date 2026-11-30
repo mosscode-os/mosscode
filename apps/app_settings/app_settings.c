@@ -44,7 +44,7 @@ static const int8_t POWER[] = {22, 17, 14, 10};
 typedef struct {
     mc_app_t *app;
     mc_ui_id_t light_on, level_text, level, refresh, devmode, version, uptime, apps, notes;
-    mc_ui_id_t idle, sleep, battery;
+    mc_ui_id_t idle, sleep, off, battery;
     mc_ui_id_t radio_text, radio_stats, preset_items[PRESET_N], radio_input, radio_hint, power;
     bool on;
     int brightness;
@@ -225,6 +225,10 @@ static mc_err_t build(page_t *p)
         return err;
     }
     mc_gate_ui_set_icon(a, p->sleep, MC_ICON_MOON);
+    if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, "Ausschalten", &p->off)) != MC_OK) {
+        return err;
+    }
+    mc_gate_ui_set_icon(a, p->off, MC_ICON_LIGHT);
     ADD(MC_UI_TEXT, "", &p->battery);
 
     CARD(); /* radio */
@@ -277,6 +281,7 @@ mc_err_t app_settings_main(mc_app_t *app)
     mc_gate_ui_set_value(app, p.devmode, dev);
     show_level(&p);
     show_info(&p);
+    bool off_asked = false;
 
     for (;;) {
         mc_ui_event_t ev;
@@ -332,6 +337,15 @@ mc_err_t app_settings_main(mc_app_t *app)
                 mc_gate_display_full_refresh(app);
             } else if (ev.id == p.sleep) {
                 mc_gate_power_sleep(app);
+            } else if (ev.id == p.off && !off_asked) {
+                off_asked = true; /* a second tap switches off */
+                mc_gate_ui_set_text(app, p.off, "Ausschalten?\nNochmal tippen zum Ausschalten");
+            } else if (ev.id == p.off) {
+                off_asked = false;
+                mc_err_t e = mc_gate_power_off(app); /* returns only if it stays on */
+                mc_gate_ui_set_text(app, p.off, e == MC_ERR_INVALID_STATE
+                                                    ? "Ausschalten\nAm USB-Strom bleibt das Gerät an"
+                                                    : "Ausschalten\nGeht auf diesem Gerät nicht");
             }
             for (size_t i = 0; i < PRESET_N; i++) {
                 mc_gate_radio_t r;

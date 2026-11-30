@@ -27,8 +27,16 @@
 
 static const char *TAG = "board";
 
-#define FRONTLIGHT_PWM_HZ 20000 /* above hearing, no visible flicker */
+#define FRONTLIGHT_PWM_HZ 5000 /* as M5GFX and the Launcher firmware drive it */
 #define TOUCH_POLL_MS 25
+/* Touch axes against the picture. The FT6336 reports portrait coordinates
+ * (active area x 5..475, y 5..795, M5Stack). Should taps land mirrored or
+ * turned on the device, set these; the Launcher firmware uses for the
+ * PaperMono per rotation (swap, mirror x, mirror y): 0 = 1/0/1, 1 = 0/1/1,
+ * 2 = 1/1/0, 3 = 0/0/0, and its portrait mode is rotation 3, untouched. */
+#define TOUCH_SWAP_XY  0
+#define TOUCH_MIRROR_X 0
+#define TOUCH_MIRROR_Y 0
 
 static mc_ioe_t s_ioe;
 static mc_pm1_t s_pm1;
@@ -96,7 +104,10 @@ static bool epd_init(void)
 static void frontlight_apply(void *ctx, int level)
 {
     (void)ctx;
-    uint16_t duty = (uint16_t)(level <= 0 ? 0 : level >= 100 ? 4095 : level * 4095 / 100);
+    /* Gamma 2 like M5GFX: brightness 0..255 squared, as a 12-bit duty. Even
+     * steps of the slider then look even, low levels stay usable. */
+    uint32_t v = (uint32_t)(level <= 0 ? 0 : level >= 100 ? 255 : level * 255 / 100);
+    uint16_t duty = (uint16_t)((v * v) >> 4);
     if (mc_pm1_pwm(&s_pm1, 0, FRONTLIGHT_PWM_HZ, duty) != MC_OK) {
         MC_LOGW(TAG, "frontlight: PM1 does not answer");
     }
@@ -112,7 +123,17 @@ static void touch_task(void *arg)
         int x = 0, y = 0;
         bool pressed = false;
         if (mc_ft6336_read(&s_touch, &x, &y, &pressed) == MC_OK && (pressed || was)) {
-            /* Active area per M5Stack: x 5..475, y 5..795; orientation to check on hardware. */
+            if (TOUCH_SWAP_XY) {
+                int t = x;
+                x = y;
+                y = t;
+            }
+            if (TOUCH_MIRROR_X) {
+                x = MC_DISPLAY_W - 1 - x;
+            }
+            if (TOUCH_MIRROR_Y) {
+                y = MC_DISPLAY_H - 1 - y;
+            }
             mc_display_pointer(x, y, pressed);
             was = pressed;
         }
@@ -159,6 +180,23 @@ static int power_battery_mv(void *ctx)
     (void)ctx;
     uint16_t mv = 0;
     return s_has_pm1 && mc_pm1_battery_mv(&s_pm1, &mv) == MC_OK ? (int)mv : -1;
+}
+
+/* The PM1 has no charging flag; on USB with charging enabled it charges
+ * (or the cell is full), as the Launcher firmware shows it too. */
+static int power_charging(void *ctx)
+{
+    (void)ctx;
+    bool usb = false;
+    return s_has_pm1 && mc_pm1_on_usb(&s_pm1, &usb) == MC_OK ? (int)usb : -1;
+}
+
+static void power_off(void *ctx)
+{
+    (void)ctx;
+    if (s_has_pm1 && mc_pm1_power_off(&s_pm1) != MC_OK) {
+        MC_LOGW(TAG, "power off: PM1 does not answer");
+    }
 }
 
 /* ---- LoRa ---------------------------------------------------------------- */
@@ -350,7 +388,8 @@ const mc_board_t *mc_board_papermono_init(void)
         s_board.frontlight = &s_light;
     }
     keys_init();
-    s_power = (mc_power_backend_t){.sleep = power_sleep, .battery_mv = power_battery_mv};
+    s_power = (mc_power_backend_t){
+        .sleep = power_sleep, .battery_mv = power_battery_mv, .charging = power_charging, .power_off = power_off};
     s_board.power = &s_power;
     if (buzzer_init()) {
         s_buzzer = (mc_alarm_backend_t){.ring = buzzer_ring};

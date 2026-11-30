@@ -22,6 +22,21 @@ static int fake_mv(void *ctx)
     return 3850;
 }
 
+static atomic_int s_offs, s_off_shown, s_off_gone;
+
+/* Like a device on USB power: the command goes out, the power stays. */
+static void fake_off(void *ctx)
+{
+    (void)ctx;
+    atomic_fetch_add(&s_offs, 1);
+}
+
+static void off_listener(void *ctx, bool off)
+{
+    (void)ctx;
+    atomic_fetch_add(off ? &s_off_shown : &s_off_gone, 1);
+}
+
 static void listener(void *ctx, bool sleeping)
 {
     (void)ctx;
@@ -52,7 +67,7 @@ void test_power(void)
 
     CHECK_EQ(mc_power_sleep_now(), MC_ERR_NOT_SUPPORTED); /* not started */
     mc_sem_init(&s_wake);
-    mc_power_backend_t b = {.sleep = fake_sleep, .battery_mv = fake_mv};
+    mc_power_backend_t b = {.sleep = fake_sleep, .battery_mv = fake_mv, .power_off = fake_off};
     CHECK_EQ(mc_power_init(&b), MC_OK);
     CHECK_EQ(mc_power_init(&b), MC_ERR_INVALID_STATE);
     mc_power_set_listener(listener, NULL);
@@ -97,4 +112,13 @@ void test_power(void)
     CHECK(wait_for(&s_events_wake, 3, 4000));
     CHECK(mc_alarm_ringing());
     mc_alarm_dismiss();
+
+    /* switching off: the screen first, then the command; if the device is
+     * still on afterwards (USB), the screen goes again */
+    mc_power_set_off_listener(off_listener, NULL);
+    CHECK_EQ(mc_power_off(), MC_ERR_INVALID_STATE);
+    CHECK_EQ(atomic_load(&s_offs), 1);
+    CHECK_EQ(atomic_load(&s_off_shown), 1);
+    CHECK_EQ(atomic_load(&s_off_gone), 1);
+    mc_power_set_off_listener(NULL, NULL);
 }

@@ -27,6 +27,9 @@ typedef struct {
     int (*battery_mv)(void *ctx);
     /** 1 charging, 0 not, < 0 unknown. */
     int (*charging)(void *ctx);
+    /** Switches the device off. Returns only if that failed, or while USB
+     *  keeps it powered. NULL: the device cannot switch itself off. */
+    void (*power_off)(void *ctx);
 } mc_power_backend_t;
 
 typedef struct {
@@ -38,10 +41,15 @@ typedef struct {
 /** Called by the power task before the device sleeps (true) and after it woke (false). */
 typedef void (*mc_power_listener_t)(void *ctx, bool sleeping);
 
+/** Called before the device switches off (true; the picture stays on the
+ *  E-paper) and, if it stayed on, afterwards (false). */
+typedef void (*mc_power_off_listener_t)(void *ctx, bool off);
+
 /** Plugs in the backend (may be NULL), loads the timeout and starts the power task. */
 mc_err_t mc_power_init(const mc_power_backend_t *backend);
 
 void mc_power_set_listener(mc_power_listener_t listener, void *ctx);
+void mc_power_set_off_listener(mc_power_off_listener_t listener, void *ctx);
 
 /** The user did something (touch, key): restarts the idle time. Any thread. */
 void mc_power_activity(void);
@@ -54,6 +62,12 @@ mc_err_t mc_power_set_idle_timeout_s(uint32_t seconds);
 mc_err_t mc_power_sleep_now(void);
 
 bool mc_power_sleeping(void);
+
+/** Switches the device off (settings). The off listener shows it on the
+ *  screen first. MC_ERR_NOT_SUPPORTED without a way to switch off;
+ *  MC_ERR_INVALID_STATE if the device is still on a few seconds later (USB
+ *  power keeps it running). */
+mc_err_t mc_power_off(void);
 
 mc_err_t mc_power_battery(mc_power_battery_t *out);
 

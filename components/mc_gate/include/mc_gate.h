@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 12 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 13 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -26,7 +26,8 @@ extern "C" {
                                      own position, automatic advert, path by hand, ping, trace;
                                0.11: mesh login to repeaters and rooms, status, telemetry, regions,
                                      remote commands, room posts, flood scope, export and import;
-                               0.12: canvas (own full-screen picture, taps), files of the package */
+                               0.12: canvas (own full-screen picture, taps), files of the package;
+                               0.13: switching the device off (C apps) */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -496,6 +497,9 @@ mc_err_t mc_gate_power_info(mc_app_t *app, mc_power_info_t *out);
 mc_err_t mc_gate_power_set_idle(mc_app_t *app, uint32_t seconds);
 /* Goes to standby now. Needs SYSTEM. */
 mc_err_t mc_gate_power_sleep(mc_app_t *app);
+/* Switches the device off (gate ABI 0.13, C apps). Needs SYSTEM. Returns
+ * MC_ERR_INVALID_STATE if USB power keeps it on. */
+mc_err_t mc_gate_power_off(mc_app_t *app);
 
 /* Developer mode: unsigned apps from the microSD card load too. Switching it
  * reloads the apps on the card. Needs SYSTEM. */

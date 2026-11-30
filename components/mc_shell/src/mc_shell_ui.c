@@ -51,6 +51,7 @@ static lv_obj_t *s_battery;
 static int s_battery_shown = -2;  /* percent * 2 + charging, to skip unchanged texts */
 static uint32_t s_battery_ticks;
 static lv_obj_t *s_standby;       /* standby screen on the top layer while the device sleeps */
+static lv_obj_t *s_off;           /* "switched off" on the top layer; stays on the E-paper */
 static lv_obj_t *s_ringing;       /* alarm notice on the top layer */
 static mc_lock_t s_ring_lock = MC_LOCK_INIT;
 static char s_ring_text[48];      /* under s_ring_lock; the UI timer shows it */
@@ -874,6 +875,37 @@ static void on_power(void *ctx, bool sleeping)
     mc_display_ui_render_now();
 }
 
+/* Off listener (the task that switches off): a calm last picture, since the
+ * E-paper keeps it while the device is off. Removed again if it stays on. */
+static void on_off(void *ctx, bool off)
+{
+    (void)ctx;
+    mc_display_ui_lock();
+    mc_shell_keyboard_hide_locked();
+    if (off && !s_off) {
+        s_off = box(lv_layer_top());
+        lv_obj_set_size(s_off, MC_DISPLAY_W, MC_DISPLAY_H);
+        lv_obj_set_style_bg_color(s_off, PAPER, 0);
+        lv_obj_set_style_bg_opa(s_off, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_color(s_off, INK, 0);
+        lv_obj_set_clickable(s_off, true);
+        lv_obj_t *moss = lv_image_create(s_off);
+        lv_image_set_src(moss, &mc_art_moss_hill);
+        lv_obj_align(moss, LV_ALIGN_BOTTOM_MID, 0, 0);
+        lv_obj_t *t = label(s_off, &mc_font_28, "Ausgeschaltet");
+        lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 260);
+        lv_obj_t *h = label(s_off, &mc_font_16, "Zum Einschalten die Ein-Taste drücken");
+        lv_obj_set_style_text_color(h, DARK, 0);
+        lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 310);
+    } else if (!off && s_off) {
+        lv_obj_delete(s_off);
+        s_off = NULL;
+    }
+    mc_display_ui_unlock();
+    mc_display_ui_render_now(); /* the whole screen changes: full refresh */
+    mc_display_refresh_idle(10000);
+}
+
 mc_err_t mc_shell_ui_start(void)
 {
     if (!mc_display_ready()) {
@@ -896,6 +928,7 @@ mc_err_t mc_shell_ui_start(void)
 
     mc_notify_set_listener(on_notify_change, NULL);
     mc_power_set_listener(on_power, NULL);
+    mc_power_set_off_listener(on_off, NULL);
     mc_alarm_set_listener(on_alarm, NULL);
     atomic_store(&s_notify_dirty, true); /* catch posts made before the listener was set */
     return MC_OK;

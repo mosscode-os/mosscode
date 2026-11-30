@@ -769,6 +769,7 @@ void mc_boot(const mc_board_t *board)
         .power_info = power_info,
         .power_set_idle = mc_power_set_idle_timeout_s,
         .power_sleep = mc_power_sleep_now,
+        .power_off = mc_power_off,
         .fs_read = fs_read,
         .fs_size = fs_size,
         .fs_list = fs_list,

@@ -2,7 +2,12 @@
 #include "mc_pm1.h"
 
 #define REG_SW_REV     0x03
+#define REG_PWR_SRC    0x04 /* [2:0] 0 = 5VIN (USB), 1 = 5VINOUT, 2 = battery */
+#define REG_PWR_CFG    0x06 /* [2] LDO 3.3 V, [1] DCDC 5 V, [0] charging; cleared on reset events */
+#define REG_HOLD_CFG   0x07 /* [5] keep the LDO (3.3 V) on; cleared on reset and shutdown */
 #define REG_I2C_CFG    0x09 /* [3:0] sleep timeout, 0 = never sleep */
+#define REG_WDT_CNT    0x0A /* watchdog in seconds, 0 = off */
+#define REG_SYS_CMD    0x0C /* 0xA0 | command: 1 shutdown, 2 reboot */
 #define REG_GPIO_MODE  0x10 /* 1 = output */
 #define REG_GPIO_OUT   0x11
 #define REG_GPIO_DRV   0x13 /* 1 = open drain */
@@ -61,9 +66,16 @@ mc_err_t mc_pm1_init(mc_pm1_t *pm, i2c_master_bus_handle_t bus, uint8_t addr)
         return MC_ERR_IO;
     }
     MC_LOGI(TAG, "M5PM1 firmware %u", rev);
-    /* The PM1 can sleep after I2C idle time; keep it awake for now (power
-     * management comes later). */
-    return update(pm, REG_I2C_CFG, 0x0F, 0x00);
+    /* As M5Stack's own setup and the Launcher firmware (bmorcelli/Launcher,
+     * MIT) do it on the PaperMono: the PM1 stays awake on I2C, its watchdog
+     * is off (nobody feeds it), charging and both supplies are on (the bits
+     * clear on reset events), and the 3.3 V LDO is held, so the device stays
+     * on after the power key is let go. */
+    mc_err_t err = update(pm, REG_I2C_CFG, 0x0F, 0x00);
+    if (err == MC_OK) err = wr(pm, REG_WDT_CNT, 0);
+    if (err == MC_OK) err = update(pm, REG_PWR_CFG, 0x07, 0x07);
+    if (err == MC_OK) err = update(pm, REG_HOLD_CFG, 0x20, 0x20);
+    return err;
 }
 
 mc_err_t mc_pm1_output(mc_pm1_t *pm, uint8_t gpio, bool level)
@@ -90,6 +102,7 @@ mc_err_t mc_pm1_pwm(mc_pm1_t *pm, uint8_t channel, uint16_t freq_hz, uint16_t du
     uint8_t reg = (uint8_t)(REG_PWM0_L + channel * 2);
     mc_mutex_lock(&pm->lock);
     mc_err_t err = set_func(pm, gpio, 3);
+    if (err == MC_OK) err = update(pm, REG_GPIO_DRV, (uint8_t)(1u << gpio), 0); /* push-pull */
     if (err == MC_OK) err = wr(pm, REG_PWM_FREQ_L, (uint8_t)freq_hz);
     if (err == MC_OK) err = wr(pm, REG_PWM_FREQ_L + 1, (uint8_t)(freq_hz >> 8));
     if (err == MC_OK) err = wr(pm, reg, (uint8_t)duty);
@@ -107,5 +120,28 @@ mc_err_t mc_pm1_battery_mv(mc_pm1_t *pm, uint16_t *mv)
     if (err == MC_OK) {
         *mv = (uint16_t)(b[0] | ((b[1] & 0x0F) << 8));
     }
+    return err;
+}
+
+mc_err_t mc_pm1_on_usb(mc_pm1_t *pm, bool *usb)
+{
+    uint8_t v = 0;
+    mc_mutex_lock(&pm->lock);
+    mc_err_t err = rd(pm, REG_PWR_SRC, &v, 1);
+    mc_mutex_unlock(&pm->lock);
+    if (err == MC_OK) {
+        *usb = (v & 0x07) == 0;
+    }
+    return err;
+}
+
+mc_err_t mc_pm1_power_off(mc_pm1_t *pm)
+{
+    mc_mutex_lock(&pm->lock);
+    mc_err_t err = update(pm, REG_HOLD_CFG, 0x20, 0x00);
+    if (err == MC_OK) {
+        err = wr(pm, REG_SYS_CMD, 0xA1);
+    }
+    mc_mutex_unlock(&pm->lock);
     return err;
 }

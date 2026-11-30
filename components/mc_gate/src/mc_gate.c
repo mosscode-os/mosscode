@@ -104,6 +104,7 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_CANVAS_DRAW] = {"canvas_draw", MC_CAP_CANVAS},
     [MC_OP_CANVAS_FILL] = {"canvas_fill", MC_CAP_CANVAS},
     [MC_OP_CANVAS_FLUSH] = {"canvas_flush", MC_CAP_CANVAS},
+    [MC_OP_POWER_OFF] = {"power_off", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -874,6 +875,12 @@ mc_err_t mc_gate_power_sleep(mc_app_t *app)
 {
     ENTER(app, MC_OP_POWER_SLEEP);
     return s_ops.power_sleep ? s_ops.power_sleep() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_power_off(mc_app_t *app)
+{
+    ENTER(app, MC_OP_POWER_OFF);
+    return s_ops.power_off ? s_ops.power_off() : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_store_load(mc_app_t *app, mc_store_info_t *out)

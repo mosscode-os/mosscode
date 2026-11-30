@@ -33,6 +33,7 @@ typedef struct {
     mc_err_t (*power_info)(mc_power_info_t *out);
     mc_err_t (*power_set_idle)(uint32_t seconds);
     mc_err_t (*power_sleep)(void);
+    mc_err_t (*power_off)(void);
     mc_err_t (*fs_read)(const char *app_id, mc_fs_area_t area, const char *name, uint32_t offset, void *buf,
                         size_t size, size_t *got);
     mc_err_t (*fs_size)(const char *app_id, mc_fs_area_t area, const char *name, uint32_t *size);
@@ -204,6 +205,7 @@ typedef enum {
     MC_OP_CANVAS_DRAW,
     MC_OP_CANVAS_FILL,
     MC_OP_CANVAS_FLUSH,
+    MC_OP_POWER_OFF,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 
