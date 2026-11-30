@@ -83,8 +83,10 @@ esp_build() {
     fi
     # shellcheck disable=SC1091
     . "$IDF_PATH/export.sh"
-    idf.py -B "$OUT/esp" build
-    python3 tools/check_layers.py --libs "$OUT/esp/esp-idf" --nm xtensa-esp32s3-elf-nm
+    # Chained: inside "if" or "set +e" bash ignores errexit in functions, so
+    # only the status of the last command would count.
+    idf.py -B "$OUT/esp" build &&
+        python3 tools/check_layers.py --libs "$OUT/esp/esp-idf" --nm xtensa-esp32s3-elf-nm
 }
 
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then

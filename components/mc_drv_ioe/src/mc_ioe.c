@@ -61,12 +61,12 @@ mc_err_t mc_ioe_init(mc_ioe_t *ioe, i2c_master_bus_handle_t bus, uint8_t addr)
     MC_LOGI(TAG, "M5IOE1 firmware %u", rev);
     /* Like the PM1, the IO expander may sleep after I2C idle time and then
      * misses writes (the Launcher firmware switches it off for both). */
-    uint8_t cfg[2] = {REG_I2C_CFG, 0};
-    if (i2c_master_transmit_receive(ioe->dev, cfg, 1, &cfg[1], 1, TIMEOUT_MS) != ESP_OK) {
+    uint8_t sleep[2] = {REG_I2C_CFG, 0};
+    if (i2c_master_transmit_receive(ioe->dev, sleep, 1, &sleep[1], 1, TIMEOUT_MS) != ESP_OK) {
         return MC_ERR_IO;
     }
-    cfg[1] &= 0xF0;
-    return i2c_master_transmit(ioe->dev, cfg, 2, TIMEOUT_MS) == ESP_OK ? MC_OK : MC_ERR_IO;
+    sleep[1] &= 0xF0;
+    return i2c_master_transmit(ioe->dev, sleep, 2, TIMEOUT_MS) == ESP_OK ? MC_OK : MC_ERR_IO;
 }
 
 mc_err_t mc_ioe_output(mc_ioe_t *ioe, uint8_t pin, bool level)
