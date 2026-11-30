@@ -1,7 +1,7 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
-- Version 0.24.0. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker), Welle 3 (MeshCore) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.12 (die Mesh-Ops aus 0.9, 0.10 und 0.11 gibt es nur für C-Apps; die Widgets aus 0.10, `mc_ui_set_icon` und alles aus 0.12 auch für WebAssembly, SDK-Header nachgezogen).
+- Version 0.24.1. Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker), Welle 3 (MeshCore) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.12 (die Mesh-Ops aus 0.9, 0.10 und 0.11 gibt es nur für C-Apps; die Widgets aus 0.10, `mc_ui_set_icon` und alles aus 0.12 auch für WebAssembly, SDK-Header nachgezogen).
 - Canvas (Gate-ABI 0.12, Recht `CANVAS`): `canvas_show/draw/fill/flush` (auch als WASM-Importe). Die Shell legt je App ein L8-`lv_canvas` über den ganzen Bildschirm (480 × 800, 375 KiB PSRAM, Quote `os.canvas` für 2 gleichzeitig) über Statusleiste und App-Bereich; Tastatur, Weckhinweis und Ruhebildschirm (oberste Ebene) liegen darüber. Zeichnen in 2 Bit pro Pixel, das Gate schneidet zu; `flush` invalidiert das geänderte Rechteck, der Refresh-Planer wählt. Tipp → `MC_UI_EV_TAP` (x << 16 | y), langes Drücken → wie die Pille „‹ App“ (`mc_shell_leave_locked`). Im Ruhezustand bleibt ein gezeigtes Canvas stehen statt des Ruhebildschirms. Endet die App, verschwinden Canvas und Seite.
 - Dateien im Paket (Gate-ABI 0.12, frei): `asset_read/size` über `mc_pkg_asset_*`. Die Einträge `assets/*` eines Pakets (bis 8) merkt sich der Paketdienst beim Prüfen; entpackte Apps im Entwicklermodus lesen `/sd/apps/<id>/assets/`. Namen nur `[A-Za-z0-9._-]`, nicht mit `.` am Anfang. Gelesen wird ohne erneute Signaturprüfung (die Daten sind für die App Eingabe wie jede andere).
 - Namensschild „40C3_Namebadge“ (`org.mosscode.namebadge`, SDK-Beispiel) im Demo-Katalog: Die Simulator-Demo installiert es, gibt den Namen ein, ändert Teile im Editor (die Nase bis „nichts“), zeigt das Schild, den Ruhezustand mit Schild und verlässt es per langem Drücken (Bilder 46–50).
@@ -42,7 +42,8 @@
 - Display-Dienst `mc_display` mit Refresh-Planer (fast/gray/full, Voll-Refresh nach 10 Teil-Refreshs oder ab 60 % Fläche).
 - LVGL 9.6.0 (Submodul) im Display-Dienst: L8-Rendering, Reduktion auf 4 Graustufen, Mono-Theme, Montserrat 20, Heap über `mc_mem` (Quote, PSRAM), UI-Lock.
 - SDL2-Simulator `mc_sim` mit LVGL-Oberfläche und Maus als Touch, zeigt die Refresh-Arten farbig an.
-- CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`).
+- CI nur lokal: `tools/ci.sh`, läuft per Pre-Push-Hook (`.githooks/pre-push`, nicht bei einem Push nur von Tags), rund 2 Minuten: Simulator-Demo nur mit ASan/UBSan und TSan, beide parallel auf eigenem Funk-Port (`MC_SIM_RADIO_PORT`) und parallel zum Firmware-Build. Die Demo wartet auf `mc_shell_apps_idle()` (alle Apps warten auf Ereignisse, Shell hat alles gezeigt) und das Panel statt fester Zeiten, auf Funkantworten gezielt nach Text.
+- Neue Mesh-Identitäten meiden öffentliche Schlüssel mit 00 oder FF am Anfang (in MeshCore reserviert; sonst ließ sich die Identität nicht wieder importieren und `test_mesh` scheiterte zufällig).
 
 ## Offene Aufgaben
 - MeshCore, noch fehlend gegenüber der Android-App: QR-Codes scannen (keine Kamera: Links kommen über `clipboard.txt`), Karte als Grafik (bisher Liste mit Entfernung und Richtung), Bereich je Kanal und Regionen-Verwaltung über eigene Menüs (geht über die Konsole), Zugriffsliste und Nachbarn eines Repeaters als eigene Abfrage (geht über die Konsole). Anmelden, Status, Regionen, Konsole und Raum-Beiträge nur gegen den Test-Server im Host-Test geprüft, nicht gegen echte Repeater-/Raum-Firmware. Trace nur über 1-Byte-Weg-Hashes; ein Trace-Ergebnis mit echten Repeatern ist ungetestet (der Host-Test hat keinen weiterleitenden Knoten). Dazu: Weiterlaufen im Ruhezustand (nach Strommessung), WASM-Importe für Gate 0.9–0.11, Hashtag-Kanäle, Position und Bereich mit `-` in der Demo (Ziffern und Zeichen liegen auf der Symbolebene der OS-Tastatur, die Demo tippt nur Buchstaben).
@@ -128,6 +129,7 @@
 - Eine Anmeldung ohne Antwort heißt „falsches Passwort oder nicht erreichbar“: MeshCore-Server antworten auf ein falsches Passwort gar nicht.
 
 ## Bekannte Probleme
+- MeshCore-App: Nach „← Chats“ von der weit gescrollten Einstellungsseite bleibt die Chatliste leer (Bild 19 der Demo, auch vor v0.24.1); vermutlich bleibt die Scrollposition stehen.
 - Anmelden, Status, Telemetrie, Regionen, Konsole und Raum-Beiträge folgen dem Quelltext von Repeater und Raum-Server (MeshCore 1.18.0), sind aber nur gegen den Test-Server geprüft.
 - LoRa auf dem Gerät ungetestet: TCXO, Antennenschalter und DIO2 als RF-Schalter sind Annahmen (`docs/bringup.md`, Schritt 10).
 - Gerätetreiber ungetestet: Ausrichtung des E-Papers (flip_x/flip_y/gray_flip_y), Touch-Achsen, aus der flachen PinMap erschlossene IOE-Pins.

@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -11,7 +12,7 @@
 #include "sim_radio.h"
 
 #define GROUP "239.77.77.77"
-#define PORT 47777
+#define PORT 47777 /* MC_SIM_RADIO_PORT chooses another "air", e.g. for parallel test runs */
 
 static int s_sock = -1;
 static uint8_t s_self[4]; /* sender id, to drop our own packets */
@@ -79,8 +80,16 @@ static bool r_send_done(void *ctx)
     return now_ms() >= s_send_end;
 }
 
+static uint16_t radio_port(void)
+{
+    const char *env = getenv("MC_SIM_RADIO_PORT");
+    long p = env ? strtol(env, NULL, 10) : 0;
+    return p > 1024 && p < 65536 ? (uint16_t)p : PORT;
+}
+
 bool sim_radio_backend(mc_radio_backend_t *out)
 {
+    uint16_t port = radio_port();
     s_sock = socket(AF_INET, SOCK_DGRAM, 0);
     if (s_sock < 0) {
         return false;
@@ -88,7 +97,7 @@ bool sim_radio_backend(mc_radio_backend_t *out)
     int one = 1;
     setsockopt(s_sock, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     setsockopt(s_sock, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one));
-    struct sockaddr_in any = {.sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = htonl(INADDR_ANY)};
+    struct sockaddr_in any = {.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(INADDR_ANY)};
     struct ip_mreq mreq = {.imr_multiaddr.s_addr = inet_addr(GROUP), .imr_interface.s_addr = htonl(INADDR_LOOPBACK)};
     unsigned char loop = 1, ttl = 0; /* this computer only */
     struct in_addr lo = {.s_addr = htonl(INADDR_LOOPBACK)};
@@ -103,7 +112,7 @@ bool sim_radio_backend(mc_radio_backend_t *out)
     setsockopt(s_sock, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
     setsockopt(s_sock, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
     fcntl(s_sock, F_SETFL, fcntl(s_sock, F_GETFL) | O_NONBLOCK);
-    s_group = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(PORT), .sin_addr.s_addr = inet_addr(GROUP)};
+    s_group = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = inet_addr(GROUP)};
     mc_random(s_self, sizeof(s_self));
     *out = (mc_radio_backend_t){.start = r_start, .recv = r_recv, .send = r_send, .send_done = r_send_done};
     return true;

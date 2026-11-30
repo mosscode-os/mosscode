@@ -27,6 +27,7 @@ typedef struct {
     mc_ui_event_t ev[MC_SHELL_EVENTS];
     size_t ev_head;
     size_t ev_count;
+    bool waiting;      /* the app waits in mc_shell_pop_event() */
 } mc_shell_entry_t;
 
 /* Registered app number i (0-based) or NULL. Entries never move; an entry is
@@ -59,6 +60,10 @@ void mc_shell_keyboard_hide_locked(void);
 
 /* Container for app pages; NULL until the shell UI runs. Under the UI lock. */
 void *mc_shell_app_area(void);
+
+/* True while the UI timer still has to show a change (notifications, the
+ * list of apps, an alarm notice). */
+bool mc_shell_ui_pending(void);
 
 /* The list of apps changed: rebuilds the launcher. Caller holds the UI lock. */
 void mc_shell_ui_apps_changed_locked(void);

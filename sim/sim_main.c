@@ -22,6 +22,8 @@
  *          --sd DIR   use the directory DIR as microSD card (/sd)
  *          --catalog-key FILE  trust the catalog key in FILE (64 hex digits,
  *                     as written by "spore keygen")
+ * Environment: MC_SIM_RADIO_PORT  UDP port of the simulated radio (default
+ *                     47777); simulators on different ports do not hear each other.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -113,23 +115,52 @@ static void update_title(void)
     sim_panel_set_title(&s_panel, title);
 }
 
-/* Runs LVGL for @p ms milliseconds and prints the refreshes it caused. */
+static void print_refreshes(const mc_display_stats_t *before)
+{
+    mc_display_stats_t after;
+    mc_display_refresh_idle(10000); /* the refreshes run in their own task */
+    sim_panel_poll(&s_panel);
+    mc_display_get_stats(&after);
+    for (uint32_t i = before->full; i < after.full; i++) printf("refresh: full\n");
+    for (uint32_t i = before->gray; i < after.gray; i++) printf("refresh: gray\n");
+    for (uint32_t i = before->fast; i < after.fast; i++) printf("refresh: fast\n");
+    update_title();
+}
+
+/* Runs LVGL for @p ms milliseconds (for things that take real time: a clock
+ * that ticks, a radio partner) and prints the refreshes it caused. */
 static void pump(int ms)
 {
-    mc_display_stats_t before, after;
+    mc_display_stats_t before;
     mc_display_get_stats(&before);
     for (int t = 0; t < ms; t += 20) {
         mc_display_ui_step();
         sim_panel_poll(&s_panel);
         SDL_Delay(20);
     }
-    mc_display_refresh_idle(10000); /* the refreshes run in their own task */
-    sim_panel_poll(&s_panel);
-    mc_display_get_stats(&after);
-    for (uint32_t i = before.full; i < after.full; i++) printf("refresh: full\n");
-    for (uint32_t i = before.gray; i < after.gray; i++) printf("refresh: gray\n");
-    for (uint32_t i = before.fast; i < after.fast; i++) printf("refresh: fast\n");
-    update_title();
+    print_refreshes(&before);
+}
+
+/* Runs LVGL until everything is done: all apps wait for their next event,
+ * nothing is left to draw and the panel is idle, for QUIET_MS in a row (at
+ * most 10 s). Faster than a fixed wait, and it waits longer when the machine
+ * is slow (sanitizers). */
+enum { STEP_MS = 10, QUIET_MS = 100, SETTLE_MAX_MS = 10000 };
+
+static void settle(void)
+{
+    mc_display_stats_t before;
+    mc_display_get_stats(&before);
+    int quiet = 0;
+    for (int t = 0; t < SETTLE_MAX_MS && quiet < QUIET_MS; t += STEP_MS) {
+        mc_display_ui_step();
+        mc_display_ui_render_now(); /* draw what the apps changed right away */
+        bool idle = mc_shell_apps_idle() && mc_display_refresh_idle(0);
+        quiet = idle ? quiet + STEP_MS : 0;
+        sim_panel_poll(&s_panel);
+        SDL_Delay(STEP_MS);
+    }
+    print_refreshes(&before);
 }
 
 static const char *s_shots;
@@ -148,13 +179,17 @@ static void shot(void)
     }
 }
 
-/* Simulated finger tap at panel coordinates. */
+/* Simulated finger tap at panel coordinates: down long enough for LVGL to
+ * read it (two input periods), then up, then wait until it is handled. */
 static void tap(int x, int y)
 {
     mc_display_pointer(x, y, true);
-    pump(120);
+    for (int t = 0; t < 80; t += STEP_MS) {
+        mc_display_ui_step();
+        SDL_Delay(STEP_MS);
+    }
     mc_display_pointer(x, y, false);
-    pump(400);
+    settle();
 }
 
 /* ---- finding widgets by their text: the demo taps what a person would read --- */
@@ -226,7 +261,7 @@ static bool tap_at(const char *want, int nth, at_t kind, int pct)
      * (with the sanitizers everything is a lot slower) */
     for (int tries = 0; !o && tries < 50; tries++) {
         if (tries) {
-            pump(100);
+            settle();
         }
         int n = nth;
         mc_display_ui_lock();
@@ -252,7 +287,7 @@ static bool tap_at(const char *want, int nth, at_t kind, int pct)
         s_demo_failed = true;
         return false;
     }
-    pump(100); /* it may have scrolled */
+    settle(); /* it may have scrolled */
     tap(x, y);
     return true;
 }
@@ -262,21 +297,35 @@ static void tap_text(const char *want)
     tap_at(want, 0, AT_TEXT, 50);
 }
 
-/* Only scrolls to a text (to take a picture of that part of the page). */
-static void scroll_to(const char *want)
+/* Waits up to @p max_ms for a text to show (an answer over the radio). With
+ * @p scroll it is scrolled into view (to take a picture of that part). */
+static bool wait_text(const char *want, int max_ms, bool scroll)
 {
-    int n = 0, x, y;
-    mc_display_ui_lock();
-    lv_obj_t *o = find_in(lv_screen_active(), want, &n);
-    if (o) {
-        middle_of(o, &x, &y, 50);
+    lv_obj_t *o = NULL;
+    for (int t = 0; !o && t <= max_ms; t += 100) {
+        int n = 0, x, y;
+        mc_display_ui_lock();
+        o = find_in(lv_screen_active(), want, &n);
+        if (o && scroll) {
+            middle_of(o, &x, &y, 50);
+        }
+        mc_display_ui_unlock();
+        if (!o) {
+            pump(100);
+        }
     }
-    mc_display_ui_unlock();
     if (!o) {
         fprintf(stderr, "demo: \"%s\" not found\n", want);
         s_demo_failed = true;
     }
-    pump(400);
+    settle();
+    return o != NULL;
+}
+
+/* Only scrolls to a text (to take a picture of that part of the page). */
+static void scroll_to(const char *want)
+{
+    wait_text(want, 5000, true);
 }
 
 /* The pill in the status bar: back to the home screen. */
@@ -321,7 +370,7 @@ static void confirm_install(void)
     mc_display_ui_unlock();
     tap_text(rights ? "Erlauben" : "Installieren");
     mc_tasks_wait_idle(1000);
-    pump(400);
+    settle();
 }
 
 /* Links as another MeshCore app shares them, in MeshCore's clipboard.txt. */
@@ -341,7 +390,7 @@ static void run_demo(bool headless)
 {
     (void)headless;
     mc_power_set_idle_timeout_s(0); /* the demo never goes to standby by itself */
-    pump(400);
+    pump(400); /* touches in the first 300 ms after start are dropped (as after waking) */
     shot(); /* 1 home */
 
     tap_text("Uhr");
@@ -396,13 +445,13 @@ static void run_demo(bool headless)
     confirm_install();
     back_home();
     tap_text("Leser");
-    pump(400);
+    settle();
     shot(); /* 14 books */
     tap_text("Vom Moos");
-    pump(400);
+    settle();
     shot(); /* 15 first page */
     tap(400, 400); /* right side: next page */
-    pump(400);
+    settle();
     shot(); /* 16 second page */
     back_home();
 
@@ -425,10 +474,12 @@ static void run_demo(bool headless)
     shot(); /* 17 MeshCore settings: position, automatic advert */
     tap_text("Bereich, z. B.");
     type("bayern\n"); /* floods only through repeaters of this region */
-    pump(400);
+    settle();
     scroll_to("Floods tragen");
     shot(); /* 18 MeshCore settings: flood scope */
-    pump(7000); /* the echo partner answers with its advert */
+    for (int t = 0; t < 15000 && mc_mesh_contact_count() == 0; t += 100) {
+        pump(100); /* the echo partner answers with its advert */
+    }
     tap_text("← Chats");
     shot(); /* 19 MeshCore: chats */
     tap_text("Kontakte");
@@ -436,15 +487,15 @@ static void run_demo(bool headless)
     clipboard_links();
     tap_text("Kontakt hinzufügen");
     tap_text("Von der Karte laden");
-    pump(400);
+    settle();
     shot(); /* 21 new contact: a repeater and a channel from the card */
     tap_text("← Kontakte");
     tap_text("Turm am Hang");
     tap_text("Weg von Hand");
     type("ab cd\n"); /* over two repeaters */
-    pump(400);
+    settle();
     tap_text("Trace");
-    pump(400);
+    settle();
     scroll_to("Warte auf Antwort");
     shot(); /* 22 repeater: path by hand, trace on its way */
     tap_text("Verwaltung");
@@ -453,16 +504,14 @@ static void run_demo(bool headless)
     tap_text("← Zurück");
     tap_text("← Zurück");
     tap_text("Echo");
-    pump(400);
+    settle();
     shot(); /* 24 contact details */
     tap_text("Ping");
-    pump(5000); /* there and back */
-    scroll_to("Antwort nach");
+    wait_text("Antwort nach", 15000, true); /* there and back */
     shot(); /* 25 ping: path and battery */
     tap_text("Telemetrie");
     tap_text("Telemetrie abfragen");
-    pump(5000); /* there and back */
-    scroll_to("Spannung");
+    wait_text("Spannung", 15000, true); /* there and back */
     shot(); /* 26 telemetry: battery and the shared position */
     tap_text("← Zurück");
     tap_text("Als Link teilen");
@@ -471,7 +520,7 @@ static void run_demo(bool headless)
     tap_text("Nachricht schreiben");
     tap_text("Nachricht");
     type("hallo moos\n");
-    pump(6000); /* sent, confirmed, echo back */
+    wait_text("Echo: hallo moos", 15000, false); /* sent, confirmed, echo back */
     shot(); /* 28 chat */
     tap_text("hallo moos");
     shot(); /* 29 message details */
@@ -484,9 +533,9 @@ static void run_demo(bool headless)
     tap_text("Kanal hinzufügen");
     tap_text("#name");
     type("moos\n"); /* a new private channel */
-    pump(400);
+    settle();
     tap_text("moos");
-    pump(400);
+    settle();
     shot(); /* 32 channel settings with its key */
     tap_text("Kanal teilen");
     scroll_to("Mit der MeshCore-App");
@@ -500,7 +549,7 @@ static void run_demo(bool headless)
     shot(); /* 35 radiolog rights */
     confirm_install();
     back_home();
-    pump(400);
+    settle();
     shot(); /* 36 home with Funkbuch */
     tap_text("Funkbuch");
     pump(2500);
@@ -518,14 +567,14 @@ static void run_demo(bool headless)
     tap_text("Entfernen");
     mc_tasks_wait_idle(1000);
     back_home();
-    pump(400);
+    settle();
     shot(); /* 40 home without MeshCore */
     tap_text("Store");
     tap_text("MeshCore");
     tap_text("Installieren");
     confirm_install();
     back_home();
-    pump(400);
+    settle();
 
     tap_text("Einstellungen");
     tap_at("Frontlicht", 0, AT_SWITCH, 0); /* light on */
@@ -537,20 +586,20 @@ static void run_demo(bool headless)
     shot(); /* 42 settings: radio */
     back_home();
     mc_tasks_wait_idle(1000);
-    pump(400);
+    settle();
     shot(); /* 43 home with notifications and frontlight */
 
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
-    pump(400);
+    pump(400); /* the power task builds or removes the standby screen */
     shot(); /* 44 standby */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
-    pump(400);
+    pump(400); /* the power task builds or removes the standby screen */
 
     mc_alarm_timer_start(1); /* as if set in the clock app */
     for (int i = 0; i < 300 && !mc_alarm_ringing(); i++) {
@@ -559,7 +608,7 @@ static void run_demo(bool headless)
     pump(600);
     shot(); /* 45 timer rings */
     tap(240, 400); /* tap: stop */
-    pump(400);
+    settle();
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");
 
     /* The 40C3 name badge draws its own picture (CANVAS) from files in its package. */
@@ -569,11 +618,11 @@ static void run_demo(bool headless)
     confirm_install();
     back_home();
     tap_text("40C3_Namebadge");
-    pump(400);
+    settle();
     shot(); /* 46 badge: the name first */
     tap_text("Vorname");
     type("mossi\n");
-    pump(800);
+    settle();
     shot(); /* 47 badge editor */
     tap(400, 507); /* head: next */
     tap(400, 559); /* eyes: next */
@@ -581,26 +630,26 @@ static void run_demo(bool headless)
     for (int i = 0; i < 3; i++) {
         tap(400, 611); /* nose: forward up to "nichts" */
     }
-    pump(400);
+    settle();
     shot(); /* 48 editor with other parts */
     tap(360, 766); /* FERTIG */
-    pump(800);
+    settle();
     shot(); /* 49 badge */
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
-    pump(400);
+    pump(400); /* the power task builds or removes the standby screen */
     shot(); /* 50 standby keeps the badge */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
-    pump(400);
+    pump(400); /* the power task builds or removes the standby screen */
     mc_display_pointer(240, 300, true); /* a long press leaves the badge */
     pump(1200);
     mc_display_pointer(240, 300, false);
-    pump(400);
+    settle();
     printf("badge left: %s\n", mc_shell_foreground() ? "no" : "yes");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());

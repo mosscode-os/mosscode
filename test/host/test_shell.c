@@ -244,6 +244,13 @@ void test_shell_app_ui(void)
     CHECK(wait_for(&s_ui_result, 2000));
     CHECK_EQ(atomic_load(&s_ui_result), 1);
     mc_display_ui_render_now();
+    /* it built its page and now waits for events */
+    bool idle = false;
+    for (int t = 0; t < 2000 && !(idle = mc_shell_apps_idle()); t += 10) {
+        mc_display_ui_step(); /* the shell's UI timer shows pending changes */
+        sleep_ms(10);
+    }
+    CHECK(idle);
 
     /* opening a running app brings it to the front and tells it so */
     CHECK_EQ(mc_shell_open("test.ui"), MC_OK);
@@ -376,6 +383,7 @@ void test_shell_stop_timeout(void)
     mc_shell_app_t app = {.manifest = &s_stubborn, .main = stubborn_main};
     CHECK_EQ(mc_shell_register(&app), MC_OK);
     CHECK_EQ(mc_shell_launch("test.stubborn"), MC_OK);
+    CHECK(!mc_shell_apps_idle()); /* busy without waiting for events */
     CHECK_EQ(mc_shell_stop("test.stubborn"), MC_OK);
     sleep_ms(400);
     CHECK(mc_shell_running("test.stubborn"));

@@ -68,6 +68,12 @@ bool mc_shell_may_background(const char *app_id);
 bool mc_shell_running(const char *app_id);
 size_t mc_shell_running_count(void);
 
+/** True if every running app waits for its next event and none is queued
+ *  (apps that poll with a timeout count as idle between two polls), and the
+ *  shell has shown every change of notifications, apps and alarms. For the
+ *  simulator demo and tests: they wait for this instead of a fixed time. */
+bool mc_shell_apps_idle(void);
+
 /** Id of the foreground app, or NULL when the home screen is shown. */
 const char *mc_shell_foreground(void);
 

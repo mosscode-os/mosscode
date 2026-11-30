@@ -161,7 +161,14 @@ void mc_shell_push_event(mc_shell_entry_t *e, mc_ui_event_kind_t kind, mc_ui_id_
 
 mc_err_t mc_shell_pop_event(mc_shell_entry_t *e, mc_ui_event_t *ev, uint32_t timeout_ms)
 {
-    if (!mc_sem_take(&e->ev_sem, timeout_ms)) {
+    mc_lock(&s_lock);
+    e->waiting = true;
+    mc_unlock(&s_lock);
+    bool got = mc_sem_take(&e->ev_sem, timeout_ms);
+    mc_lock(&s_lock);
+    e->waiting = false;
+    mc_unlock(&s_lock);
+    if (!got) {
         return MC_ERR_TIMEOUT;
     }
     mc_err_t err = MC_ERR_TIMEOUT;
@@ -407,6 +414,18 @@ size_t mc_shell_running_count(void)
     }
     mc_unlock(&s_lock);
     return n;
+}
+
+bool mc_shell_apps_idle(void)
+{
+    bool idle = true;
+    mc_lock(&s_lock);
+    for (size_t i = 0; i < MC_SHELL_MAX_APPS && idle; i++) {
+        const mc_shell_entry_t *e = &s_apps[i];
+        idle = !(e->used && e->running) || (e->waiting && e->ev_count == 0);
+    }
+    mc_unlock(&s_lock);
+    return idle && !mc_shell_ui_pending();
 }
 
 bool mc_shell_running(const char *app_id)

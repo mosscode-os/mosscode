@@ -551,6 +551,14 @@ static void on_alarm(void *ctx, const char *text)
     mc_unlock(&s_ring_lock);
 }
 
+bool mc_shell_ui_pending(void)
+{
+    mc_lock(&s_ring_lock);
+    bool ring = s_ring_changed;
+    mc_unlock(&s_ring_lock);
+    return ring || atomic_load(&s_notify_dirty) || atomic_load(&s_apps_dirty);
+}
+
 static void ui_timer(lv_timer_t *t)
 {
     (void)t;

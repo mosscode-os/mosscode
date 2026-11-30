@@ -3,6 +3,7 @@
  * a partner for the simulator. Announces itself every few seconds and
  * answers every direct message with "Echo: <text>" (and a ping with its battery).
  *   mc_mesh_echo [NAME] [SECONDS]   (default "Echo", runs until stopped)
+ * The environment variable MC_SIM_RADIO_PORT chooses the "air", as in mc_sim.
  */
 #include <stdio.h>
 #include <stdlib.h>

@@ -129,7 +129,7 @@ Braucht SDL2 (`pacman -S sdl2-compat` bzw. `apt install libsdl2-dev`). Ohne SDL2
 
 ## CI (lokal)
 
-Die CI läuft vorerst nur lokal: [tools/ci.sh](tools/ci.sh) prüft die Schichten, baut und testet auf dem Host (auch mit ASan/UBSan und TSan) und baut die Firmware samt Symbolprüfung. Ein Git-Hook startet sie vor jedem Push. Einmal pro Klon aktivieren:
+Die CI läuft vorerst nur lokal: [tools/ci.sh](tools/ci.sh) prüft die Schichten, baut und testet auf dem Host (auch mit ASan/UBSan und TSan) und baut die Firmware samt Symbolprüfung. Die Simulator-Demo läuft mit ASan/UBSan und mit TSan nebeneinander, jede auf eigenem simuliertem Funk (`MC_SIM_RADIO_PORT`), parallel zum Firmware-Build; sie wartet nicht feste Zeiten, sondern bis alle Apps auf Ereignisse warten und das Panel fertig ist (rund 2 Minuten insgesamt). Ein Git-Hook startet sie vor jedem Push; ein Push nur von Tags läuft ohne CI. Einmal pro Klon aktivieren:
 
 ```sh
 git config core.hooksPath .githooks
