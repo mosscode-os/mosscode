@@ -930,6 +930,11 @@ static mc_err_t ui_remove(const char *app_id, mc_ui_id_t id)
         } else if (row) {
             lv_obj_set_style_border_width(lv_obj_get_child(parent, 0), 0, 0); /* the new first row */
         }
+        if (parent == e->ui->page && lv_obj_get_child_count(parent) == 0) {
+            /* The app cleared its page for a new one: start at the top, or a
+             * short new page stays out of sight below a long old one. */
+            lv_obj_scroll_to_y(parent, 0, LV_ANIM_OFF);
+        }
     }
     mc_display_ui_unlock();
     return err;

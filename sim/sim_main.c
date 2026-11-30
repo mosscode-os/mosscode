@@ -322,6 +322,24 @@ static bool wait_text(const char *want, int max_ms, bool scroll)
     return o != NULL;
 }
 
+/* Checks that a text is on the screen now (not scrolled out of sight). */
+static void expect_visible(const char *want)
+{
+    int n = 0;
+    mc_display_ui_lock();
+    lv_obj_update_layout(lv_screen_active());
+    lv_obj_t *o = find_in(lv_screen_active(), want, &n);
+    lv_area_t a = {0, 0, -1, -1};
+    if (o) {
+        lv_obj_get_coords(o, &a);
+    }
+    mc_display_ui_unlock();
+    if (!o || a.y1 < 0 || a.y2 >= MC_DISPLAY_H) {
+        fprintf(stderr, "demo: \"%s\" not in sight (y %d..%d)\n", want, (int)a.y1, (int)a.y2);
+        s_demo_failed = true;
+    }
+}
+
 /* Only scrolls to a text (to take a picture of that part of the page). */
 static void scroll_to(const char *want)
 {
@@ -481,6 +499,7 @@ static void run_demo(bool headless)
         pump(100); /* the echo partner answers with its advert */
     }
     tap_text("← Chats");
+    expect_visible("MeshCore"); /* a new page starts at the top, not where the long one was */
     shot(); /* 19 MeshCore: chats */
     tap_text("Kontakte");
     shot(); /* 20 contacts */
