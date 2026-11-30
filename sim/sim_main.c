@@ -15,6 +15,9 @@
  *          --demo     run a scripted sequence
  *          --headless no window (with --demo)
  *          --screenshot FILE.bmp  save the panel at the end
+ *          --lang CODE  switch to this language after the start (a pack must be on the card)
+ *          --tour       open the built-in apps one after another and take a picture of each
+ *                       (with --shots; also headless), e.g. to look at a language
  *          --shots DIR  save numbered pictures at the steps of the demo
  *          --clean    pictures without the colored refresh frames
  *          --epd-ms P,F  duration of a partial and a full refresh in ms
@@ -37,6 +40,7 @@
 #include "mc_display.h"
 #include "mc_fonts.h"
 #include "mc_fs.h"
+#include "mc_lang.h"
 #include "mc_mesh.h"
 #include "mc_power.h"
 #include "mc_shell.h"
@@ -715,6 +719,26 @@ static void run_demo(bool headless)
            (unsigned)mc_shell_running_count());
 }
 
+/* Home screen and every built-in app once: pictures to judge texts and layouts. */
+static void run_tour(void)
+{
+    static const char *const apps[] = {"os.mosscode.settings", "os.mosscode.clock", "os.mosscode.hello",
+                                       "os.mosscode.notes",    "os.mosscode.store", "os.mosscode.meshcore"};
+    settle();
+    shot();
+    for (size_t i = 0; i < sizeof(apps) / sizeof(apps[0]); i++) {
+        if (mc_shell_open(apps[i]) != MC_OK) {
+            fprintf(stderr, "tour: %s not opened\n", apps[i]);
+            s_demo_failed = true;
+            continue;
+        }
+        pump(600);
+        settle();
+        shot();
+        back_home();
+    }
+}
+
 static void run_interactive(void)
 {
     uint32_t wait = 0;
@@ -773,7 +797,8 @@ static void run_interactive(void)
 int main(int argc, char **argv)
 {
     int scale = 100, monitor_ppi = 0;
-    bool demo = false, headless = false, real_size = false;
+    bool demo = false, headless = false, real_size = false, tour = false;
+    const char *lang = NULL;
     const char *shot = NULL, *sd = NULL, *key_file = NULL, *epd_ms = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
@@ -784,6 +809,10 @@ int main(int argc, char **argv)
             monitor_ppi = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--demo") == 0) {
             demo = true;
+        } else if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
+            lang = argv[++i];
+        } else if (strcmp(argv[i], "--tour") == 0) {
+            tour = true;
         } else if (strcmp(argv[i], "--headless") == 0) {
             headless = true;
         } else if (strcmp(argv[i], "--clean") == 0) {
@@ -799,12 +828,12 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--catalog-key") == 0 && i + 1 < argc) {
             key_file = argv[++i];
         } else {
-            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--catalog-key FILE]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--tour] [--lang CODE] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--catalog-key FILE]\n", argv[0]);
             return 2;
         }
     }
-    if (headless && !demo) {
-        fprintf(stderr, "--headless needs --demo\n");
+    if (headless && !demo && !tour) {
+        fprintf(stderr, "--headless needs --demo or --tour\n");
         return 2;
     }
 
@@ -827,8 +856,8 @@ int main(int argc, char **argv)
     }
     /* Refresh times like the PaperMono, so the UI can be judged; the demo
      * runs without them unless asked. */
-    s_panel.partial_ms = demo ? 0 : 400;
-    s_panel.full_ms = demo ? 0 : 2000;
+    s_panel.partial_ms = demo || tour ? 0 : 400;
+    s_panel.full_ms = demo || tour ? 0 : 2000;
     if (epd_ms && sscanf(epd_ms, "%d,%d", &s_panel.partial_ms, &s_panel.full_ms) != 2) {
         fprintf(stderr, "--epd-ms expects PARTIAL,FULL in milliseconds\n");
         return 2;
@@ -877,8 +906,14 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (lang && mc_lang_set(lang) != MC_OK) {
+        fprintf(stderr, "language %s not available\n", lang);
+        return 2;
+    }
     if (demo) {
         run_demo(headless);
+    } else if (tour) {
+        run_tour();
     } else {
         run_interactive();
     }

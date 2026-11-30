@@ -96,6 +96,7 @@ fi
 run "layer check (sources)" python3 tools/check_layers.py
 run "layer checker tests" python3 -m unittest tools/test_check_layers.py
 run "text table generator tests" python3 -m unittest tools/lang/test_gen_strings.py
+run "test language pack matches the tables" python3 tools/lang/check_pack.py test/store/lang-pl/assets/strings.txt
 run "text tables up to date" python3 tools/lang/gen_strings.py --check \
     $(find components apps main test/lang -name strings.tsv -not -path "*/third_party/*" | sort)
 run "host build and tests" host_build "$OUT/host"

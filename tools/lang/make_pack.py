@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds a language pack.
 
-    tools/lang/make_pack.py DIR [--range RANGE] [--spore PATH] [-o OUT]
+    tools/lang/make_pack.py DIR [--range RANGE] [--fonts-only] [--spore PATH] [-o OUT]
 
 DIR holds app.json ("type": "lang", "lang", "lang_name") and
 assets/strings.txt (sections per owner: [os.shell], [org.mosscode.counter], ...).
@@ -10,7 +10,8 @@ RANGE in tools/fonts/gen_fonts.sh), adds the ones of --range (e.g. the whole
 alphabet, for messages and names: "0x104-0x107,0x118,0x119"), converts them
 from IBM Plex into LVGL binary fonts assets/font-*.bin (lv_font_conv through
 npx, as gen_fonts.sh) and packs DIR with the spore tool (default:
-build-host/spore). Without missing characters there are no fonts.
+build-host/spore), unless --fonts-only. Without missing characters there
+are no fonts.
 """
 import argparse
 import re
@@ -77,6 +78,7 @@ def main():
     ap.add_argument("--range", default="", help="more characters, e.g. the whole alphabet")
     ap.add_argument("--spore", type=Path, default=ROOT / "build-host" / "spore")
     ap.add_argument("-o", "--out")
+    ap.add_argument("--fonts-only", action="store_true", help="only write assets/font-*.bin")
     args = ap.parse_args()
 
     strings = (args.dir / "assets" / "strings.txt").read_text(encoding="utf-8")
@@ -93,6 +95,8 @@ def main():
                                    "-o", str(assets / name)], check=True)
     else:
         print("no characters beyond the built-in fonts: no fonts in the pack")
+    if args.fonts_only:
+        return
     cmd = [str(args.spore), "pack", str(args.dir)] + (["-o", args.out] if args.out else [])
     subprocess.run(cmd, check=True)
 
