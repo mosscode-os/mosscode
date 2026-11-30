@@ -156,12 +156,24 @@ Node::Node(const RadioPort &port, const NodeHooks &h)
     snprintf(_name, sizeof(_name), "Mosscode");
 }
 
+/* A new random identity. Public keys starting with 00 or FF are reserved
+ * hashes in MeshCore (its private key check refuses them), so draw again,
+ * as the MeshCore firmware does. */
+static mesh::LocalIdentity new_identity(mesh::RNG &rng)
+{
+    mesh::LocalIdentity id(&rng);
+    for (int i = 0; i < 100 && (id.pub_key[0] == 0x00 || id.pub_key[0] == 0xFF); i++) {
+        id = mesh::LocalIdentity(&rng);
+    }
+    return id;
+}
+
 void Node::start(const uint8_t *id, size_t len, const char *node_name)
 {
     if (id && len) {
         self_id.readFrom(id, len);
     } else {
-        self_id = mesh::LocalIdentity(&rng);
+        self_id = new_identity(rng);
     }
     setName(node_name);
     BaseChatMesh::begin();
@@ -187,7 +199,7 @@ void Node::selfKey(uint8_t out[MC_MESH_KEY_LEN]) const
 
 void Node::resetState()
 {
-    self_id = mesh::LocalIdentity(&rng);
+    self_id = new_identity(rng);
     resetContacts();
     for (uint8_t slot = 1; slot < MC_MESH_CHANNELS; slot++) {
         channelRemove(slot); /* free slots just say so */
