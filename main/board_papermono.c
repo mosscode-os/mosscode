@@ -70,8 +70,8 @@ static void epd_reset(void *ctx, bool level)
 static mc_err_t epd_refresh(void *ctx, mc_refresh_t mode, mc_rect_t area, const uint8_t *fb)
 {
     (void)ctx;
-    (void)area; /* the controller compares whole frames for partial refreshes */
-    return mode == MC_REFRESH_FULL ? mc_ssd1677_full(&s_epd, fb) : mc_ssd1677_partial(&s_epd, fb);
+    return mode == MC_REFRESH_FULL ? mc_ssd1677_full(&s_epd, fb)
+                                   : mc_ssd1677_partial(&s_epd, fb, area.x, area.y, area.w, area.h);
 }
 
 static bool epd_init(void)
@@ -95,6 +95,7 @@ static bool epd_init(void)
         .work = work,
         .dma = dma,
         .gray_flip_y = true,
+        .partial_window = true, /* false: partial refreshes send the whole frame (bring-up fallback) */
     };
     return mc_ssd1677_init(&s_epd, &cfg) == MC_OK;
 }

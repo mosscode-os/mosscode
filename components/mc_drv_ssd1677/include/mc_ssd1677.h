@@ -1,10 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
  * SSD1677 E-paper controller of the PaperMono, with the waveforms stored in
  * the panel (OTP). Refresh sequences follow M5Stack's ESP-IDF example
- * m5stack/M5PaperMono-OTP-Demo (MIT, Copyright 2026 M5Stack Technology CO LTD).
+ * m5stack/M5PaperMono-OTP-Demo (MIT, Copyright 2026 M5Stack Technology CO LTD);
+ * the partial refresh of a window after GxEPD2 (Jean-Marc Zingg, GPL-3.0) as
+ * the Launcher firmware uses it on the PaperMono.
  *
  *   - partial: black and white only, fast, no flashing; gray pixels are
- *     drawn as a 2x2 dot pattern
+ *     drawn as a 2x2 dot pattern; only the changed rectangle is sent
  *   - full:    4 gray levels, flashing; afterwards a black-and-white copy is
  *     loaded as the base for the next partial refreshes
  *
@@ -41,6 +44,7 @@ typedef struct {
     bool flip_x;      /* mirror left/right */
     bool flip_y;      /* mirror top/bottom */
     bool gray_flip_y; /* gray mode streams RAM X downwards (see example) */
+    bool partial_window; /* partial refresh sends only the changed rectangle; false: the whole frame */
 } mc_ssd1677_config_t;
 
 typedef struct {
@@ -54,8 +58,9 @@ mc_err_t mc_ssd1677_init(mc_ssd1677_t *d, const mc_ssd1677_config_t *cfg);
 /** Full refresh with 4 gray levels (flashes, about 2 s). */
 mc_err_t mc_ssd1677_full(mc_ssd1677_t *d, const uint8_t *fb);
 
-/** Partial black-and-white refresh of the whole frame (no flashing). */
-mc_err_t mc_ssd1677_partial(mc_ssd1677_t *d, const uint8_t *fb);
+/** Partial black-and-white refresh (no flashing) of the rectangle x/y/w/h
+ *  in OS pixels (the whole frame unless cfg.partial_window). */
+mc_err_t mc_ssd1677_partial(mc_ssd1677_t *d, const uint8_t *fb, int x, int y, int w, int h);
 
 #ifdef __cplusplus
 }

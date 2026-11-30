@@ -1,3 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/*
+ * SSD1677 driver of the PaperMono. Refresh sequences after M5Stack's
+ * M5PaperMono-OTP-Demo (MIT, Copyright 2026 M5Stack Technology CO LTD).
+ * Partial refresh of a window, and keeping the controller's "previous" RAM
+ * equal to the shown picture, after GxEPD2 by Jean-Marc Zingg
+ * (GPL-3.0-or-later, https://github.com/ZinggJM/GxEPD2) in the version for
+ * the SSD1677 800 x 480 panel that the Launcher firmware uses on the
+ * PaperMono (bmorcelli/DisplayDrivers, GxEPD2_426_SEEED_GDEQ0426T82).
+ */
 #include <string.h>
 
 #include "driver/gpio.h"
@@ -161,6 +171,37 @@ static void make_gray(mc_ssd1677_t *d, const uint8_t *fb)
     }
 }
 
+/* Sends rows @p ry0..ry1, bytes @p bx0..bx1 of a controller plane as one data
+ * stream (the window's rows are not contiguous in the plane). */
+static mc_err_t send_window(mc_ssd1677_t *d, const uint8_t *plane, int bx0, int bx1, int ry0, int ry1)
+{
+    gpio_set_level(d->cfg.pin_dc, 1);
+    size_t row = (size_t)(bx1 - bx0 + 1), fill = 0;
+    for (int y = ry0; y <= ry1; y++) {
+        const uint8_t *src = plane + (size_t)y * ROW_BYTES + (size_t)bx0;
+        for (size_t done = 0; done < row;) {
+            size_t n = row - done < MC_SSD1677_DMA_BYTES - fill ? row - done : MC_SSD1677_DMA_BYTES - fill;
+            memcpy(d->cfg.dma + fill, src + done, n);
+            fill += n;
+            done += n;
+            if (fill == MC_SSD1677_DMA_BYTES) {
+                spi_transaction_t t = {.length = fill * 8, .tx_buffer = d->cfg.dma};
+                if (spi_device_polling_transmit((spi_device_handle_t)d->spi, &t) != ESP_OK) {
+                    return MC_ERR_IO;
+                }
+                fill = 0;
+            }
+        }
+    }
+    if (fill) {
+        spi_transaction_t t = {.length = fill * 8, .tx_buffer = d->cfg.dma};
+        if (spi_device_polling_transmit((spi_device_handle_t)d->spi, &t) != ESP_OK) {
+            return MC_ERR_IO;
+        }
+    }
+    return MC_OK;
+}
+
 /* ---- controller sequences (after the M5Stack example) -------------------- */
 
 static mc_err_t set_window_full(mc_ssd1677_t *d)
@@ -272,10 +313,58 @@ out:
     return err;
 }
 
-mc_err_t mc_ssd1677_partial(mc_ssd1677_t *d, const uint8_t *fb)
+/* The controller window of an OS rectangle: RAM X (bytes) from OS y, RAM Y
+ * from OS x, both mirrored as configured. False if it is empty. */
+static bool ram_window(const mc_ssd1677_t *d, int x, int y, int w, int h, int *bx0, int *bx1, int *ry0, int *ry1)
+{
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+    int x1 = x + w > MC_SSD1677_W ? MC_SSD1677_W - 1 : x + w - 1;
+    int y1 = y + h > MC_SSD1677_H ? MC_SSD1677_H - 1 : y + h - 1;
+    if (x0 > x1 || y0 > y1) {
+        return false;
+    }
+    *ry0 = d->cfg.flip_x ? CTRL_H - 1 - x1 : x0;
+    *ry1 = d->cfg.flip_x ? CTRL_H - 1 - x0 : x1;
+    int rx0 = d->cfg.flip_y ? CTRL_W - 1 - y1 : y0;
+    int rx1 = d->cfg.flip_y ? CTRL_W - 1 - y0 : y1;
+    *bx0 = rx0 / 8; /* whole bytes, as GxEPD2 does */
+    *bx1 = rx1 / 8;
+    return true;
+}
+
+static mc_err_t set_window(mc_ssd1677_t *d, int bx0, int bx1, int ry0, int ry1)
+{
+    mc_err_t err = MC_OK;
+    int rx0 = bx0 * 8, rx1 = bx1 * 8 + 7;
+    REG(d, CMD_DATA_ENTRY, 0x03); /* X and Y increase */
+    REG(d, CMD_RAM_X_RANGE, rx0 & 0xFF, rx0 >> 8, rx1 & 0xFF, rx1 >> 8);
+    REG(d, CMD_RAM_Y_RANGE, ry0 & 0xFF, ry0 >> 8, ry1 & 0xFF, ry1 >> 8);
+    REG(d, CMD_RAM_X_COUNTER, rx0 & 0xFF, rx0 >> 8);
+    REG(d, CMD_RAM_Y_COUNTER, ry0 & 0xFF, ry0 >> 8);
+out:
+    return err;
+}
+
+/* Writes the window of a plane into RAM 1 (current) or RAM 2 (previous). */
+static mc_err_t write_window(mc_ssd1677_t *d, uint8_t ram, int bx0, int bx1, int ry0, int ry1)
+{
+    mc_err_t err = set_window(d, bx0, bx1, ry0, ry1);
+    if (err == MC_OK) err = cmd(d, ram);
+    if (err == MC_OK) err = send_window(d, d->cfg.work, bx0, bx1, ry0, ry1);
+    return err;
+}
+
+mc_err_t mc_ssd1677_partial(mc_ssd1677_t *d, const uint8_t *fb, int x, int y, int w, int h)
 {
     if (!d->baseline) {
         return mc_ssd1677_full(d, fb);
+    }
+    if (!d->cfg.partial_window) {
+        x = 0, y = 0, w = MC_SSD1677_W, h = MC_SSD1677_H;
+    }
+    int bx0, bx1, ry0, ry1;
+    if (!ram_window(d, x, y, w, h, &bx0, &bx1, &ry0, &ry1)) {
+        return MC_OK;
     }
     make_mono(d, fb);
     hardware_reset(d); /* leaves deep sleep; no soft reset, the RAM stays */
@@ -284,19 +373,29 @@ mc_err_t mc_ssd1677_partial(mc_ssd1677_t *d, const uint8_t *fb)
         return err;
     }
     REG(d, 0x3C, 0x80); /* border floats during partial refresh */
-    if ((err = set_window_full(d)) != MC_OK ||
-        (err = reg(d, CMD_WRITE_RAM_1, d->cfg.work, MC_SSD1677_PLANE_BYTES)) != MC_OK) {
+    if ((err = write_window(d, CMD_WRITE_RAM_1, bx0, bx1, ry0, ry1)) != MC_OK) {
         goto out;
     }
     REG(d, CMD_DISPLAY_UPDATE, 0x00);
-    REG(d, CMD_UPDATE_CTRL, 0xFF); /* built-in partial waveform */
+    REG(d, CMD_UPDATE_CTRL, 0xFF); /* built-in partial waveform, the window set above */
     err = cmd(d, CMD_MASTER_ACT);
 out:
     end(d);
     if (err == MC_OK) {
         err = wait_ready(d);
     }
-    return err == MC_OK ? deep_sleep(d) : err;
+    /* The controller compares RAM 1 with RAM 2 and does not copy one into the
+     * other: the window goes into RAM 2 too, or a pixel that changed now is
+     * not driven back the next time (GxEPD2 "writeImageAgain"). */
+    if (err == MC_OK && (err = begin(d)) == MC_OK) {
+        err = write_window(d, CMD_WRITE_RAM_2, bx0, bx1, ry0, ry1);
+        end(d);
+    }
+    if (err != MC_OK) {
+        d->baseline = false; /* RAM 2 is unknown: the next refresh is a full one */
+        return err;
+    }
+    return deep_sleep(d);
 }
 
 mc_err_t mc_ssd1677_init(mc_ssd1677_t *d, const mc_ssd1677_config_t *cfg)

@@ -139,4 +139,10 @@ Ohne Firmware-Build: `MC_CI_SKIP_ESP=1 tools/ci.sh`. ESP-IDF wird unter `$IDF_PA
 
 ## Lizenz
 
-MIT, siehe [LICENSE](LICENSE).
+Ab Version 0.26.0 GPL-3.0-or-later, siehe [LICENSE](LICENSE). Versionen bis 0.25.x sind unter MIT erschienen und bleiben unter MIT nutzbar.
+
+Grund: Der E-Paper-Treiber übernimmt Teile von [GxEPD2](https://github.com/ZinggJM/GxEPD2) (Jean-Marc Zingg, GPL-3.0) in der PaperMono-Fassung, die die Firmware [Launcher](https://github.com/bmorcelli/Launcher) nutzt (`components/mc_drv_ssd1677`).
+
+Store-Apps (WebAssembly) dürfen jede Lizenz haben: Eine Zusatzerlaubnis nach Abschnitt 7 der GPL nimmt Apps aus, die Mosscode nur über die Importe aus `mosscode.h` nutzen, siehe [LICENSE-EXCEPTION](LICENSE-EXCEPTION). Das [SDK](https://github.com/mosscode-os/sdk) bleibt unter MIT. Eingebaute Apps sind Teil der Firmware; die MeshCore-App ([meshcore-app](https://github.com/mosscode-os/meshcore-app)) steht unter MIT und darf so in die GPL-Firmware.
+
+Fremder Code behält seine Lizenz und seinen Copyright-Hinweis: LVGL, MeshCore, RadioLib, base64, Crypto (rweather) MIT; WAMR Apache-2.0 (mit GPL-3.0 verträglich); Monocypher BSD-2-Clause oder CC0; Registerangaben und Abläufe aus den MIT-Projekten von M5Stack; Schriften und ihre Lizenzen in [tools/fonts/src](tools/fonts/src/README.md).

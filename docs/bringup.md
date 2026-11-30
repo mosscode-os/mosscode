@@ -2,7 +2,7 @@
 
 Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMap, Schaltplan V0.6.2) und den MIT-Projekten `m5stack/M5PaperMono-OTP-Demo`, `m5stack/M5IOE1` und `m5stack/M5PM1`. Sie bauen, sind aber ungetestet. Diese Liste in der Reihenfolge abarbeiten; jeder Schritt baut auf dem vorigen auf.
 
-Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (MIT), die auf dem PaperMono läuft (ab 2.9, Darstellung und Touch dort auf dem Gerät behoben): Pins, M5IOE1-Belegung (EPD-Strom/-Reset, Touch-Strom/-Reset, SD-Strom), SD 4 Bit, Touch 0x38/GPIO 4 und Tasten 2/3 stimmen mit unseren überein; die SSD1677-Register (Booster, Gate-Zeilen, Border, `0x22` = `0xF7` voll / `0xFF` teilweise) auch. Übernommen (v0.25.0): M5IOE1-I2C-Schlaf aus, M5PM1-Watchdog aus, LDO-Haltung an, Laden/DC-DC/LDO an, „lädt“ über die Stromquelle (USB), Frontlicht 5 kHz mit Gamma 2, Ausschalten über den M5PM1. Launchers Panel-Treiber (DisplayDrivers, GPL-3.0, von GxEPD2 abgeleitet) ist **nicht** übernommen, nur verglichen.
+Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (MIT), die auf dem PaperMono läuft (ab 2.9, Darstellung und Touch dort auf dem Gerät behoben): Pins, M5IOE1-Belegung (EPD-Strom/-Reset, Touch-Strom/-Reset, SD-Strom), SD 4 Bit, Touch 0x38/GPIO 4 und Tasten 2/3 stimmen mit unseren überein; die SSD1677-Register (Booster, Gate-Zeilen, Border, `0x22` = `0xF7` voll / `0xFF` teilweise) auch. Übernommen (v0.25.0): M5IOE1-I2C-Schlaf aus, M5PM1-Watchdog aus, LDO-Haltung an, Laden/DC-DC/LDO an, „lädt“ über die Stromquelle (USB), Frontlicht 5 kHz mit Gamma 2, Ausschalten über den M5PM1. Aus Launchers Panel-Treiber (DisplayDrivers, GPL-3.0, von GxEPD2 abgeleitet) ist ab v0.26.0 der Teil-Refresh im Fenster samt Abgleich von RAM 2 übernommen (das OS steht seitdem unter GPL-3.0).
 
 ## Vorher
 
@@ -29,6 +29,7 @@ Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (
 - [ ] Startbildschirm erscheint. **Ausrichtung prüfen:** Statusleiste oben, Kacheln links oben. Sonst in `board_papermono.c` `flip_x`/`flip_y` setzen.
 - [ ] Voll-Refresh (Einstellungen → „Bildschirm neu aufbauen“) zeigt 4 Graustufen **in gleicher Lage** wie die Teilaktualisierung. Steht das Graubild auf dem Kopf oder gespiegelt: `gray_flip_y` umschalten.
 - [ ] Teilaktualisierung (z. B. Uhr mit Sekunden) flackert nicht; Grau erscheint dabei als Punktraster.
+- [ ] Teil-Refresh im Fenster: Sekunden der Uhr, ein Tipp in einer Liste. Ändert sich nur der richtige Ausschnitt und nichts daneben? Ein Schalter an und wieder aus: kehrt er vollständig zurück (RAM 2 wird nachgezogen)? Verschobene oder gespiegelte Ausschnitte: Fenster-Zuordnung in `ram_window` prüfen; zum Vergleich `partial_window = false` im Board.
 - [ ] Zeiten messen: Teil- und Voll-Refresh (Log-Zeitstempel). Ziel: Teil < 0,5 s, Voll < 3 s.
 
 ## 4. Touch (`mc_drv_ft6336`)

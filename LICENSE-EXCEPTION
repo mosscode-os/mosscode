@@ -1,0 +1,24 @@
+Mosscode: additional permission under GNU GPL version 3 section 7
+
+Copyright (C) 2026 Mosscode contributors
+
+Mosscode is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version. See LICENSE.
+
+As an additional permission under section 7 of the GNU GPL version 3, the
+copyright holders of Mosscode give you permission to write, build, run and
+distribute WebAssembly apps ("spores") that use Mosscode only through the
+functions such an app imports from the host, as declared in the header
+mosscode.h of the Mosscode SDK, under terms of your choice. Such an app and
+its package are not covered by the GNU GPL merely because they use that
+interface or run on Mosscode.
+
+This permission does not cover changes to Mosscode itself, code copied from
+it, or apps that are built into the Mosscode firmware; those stay under the
+GNU GPL. You may remove this permission from copies of Mosscode you
+distribute.
+
+Versions of Mosscode released before 0.26.0 were published under the MIT
+licence and stay available under it.
