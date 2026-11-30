@@ -11,6 +11,8 @@
 #include "mc_log.h"
 #include "mc_mem.h"
 #include "mc_mesh.h"
+#include "mesh_texts.h"
+#include "mc_lang.h"
 #include "mc_mutex.h"
 #include "mc_notify.h"
 #include "mc_radio.h"
@@ -158,7 +160,8 @@ static void hook_new_contact(void *, const char *name)
 {
     if (s_prefs.notify_new_contacts && s_owner[0]) {
         char text[MC_MESH_NAME_MAX + 24];
-        snprintf(text, sizeof(text), "Neuer Kontakt: %s", name);
+        const char *args[] = {name}; /* mc_text_fmt's compound literal is C only */
+        mc_text_fmtv(text, sizeof(text), mc_lang_text(&mesh_texts, T_NEW_CONTACT), args, 1);
         mc_notify_post(s_owner, text);
     }
 }
@@ -169,7 +172,7 @@ static void hook_contacts_full(void *)
     uint32_t now = (uint32_t)mc_clock_uptime_ms();
     if (s_owner[0] && (!last || now - last > 3600u * 1000u)) { /* at most hourly */
         last = now;
-        mc_notify_post(s_owner, "Kontaktliste voll: neue Knoten werden nicht mehr gespeichert.");
+        mc_notify_post(s_owner, mc_lang_text(&mesh_texts, T_CONTACTS_FULL));
     }
 }
 

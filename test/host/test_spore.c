@@ -129,7 +129,7 @@ static void test_zip(void)
 static void test_manifest(void)
 {
     mc_spore_manifest_t m;
-    CHECK_EQ(mc_spore_manifest_parse(MANIFEST, strlen(MANIFEST), &m), MC_OK);
+    CHECK_EQ(mc_spore_manifest_parse(MANIFEST, strlen(MANIFEST), NULL, &m), MC_OK);
     CHECK_STR(m.id, "de.test.app");
     CHECK_STR(m.entry, "app.wasm");
     CHECK_STR(m.refresh, "text");
@@ -151,10 +151,56 @@ static void test_manifest(void)
         "{\"id\":\"de.a\",\"name\":\"T\\nX\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64}",
         "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,\"refresh\":\"x\"}",
         "[]",
+        /* names in other languages */
+        "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,\"i18n\":[]}",
+        "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,"
+        "\"i18n\":{\"EN\":{\"name\":\"X\"}}}",
+        "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,"
+        "\"i18n\":{\"en\":{\"name\":\"\"}}}",
+        "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,"
+        "\"i18n\":{\"en\":{\"name\":\"X\",\"icon\":\"x\"}}}",
+        "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,"
+        "\"i18n\":{\"en\":{\"name\":\"A name that is far too long for it\"}}}",
+        /* language packs */
+        "{\"id\":\"de.a\",\"type\":\"font\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64}",
+        "{\"id\":\"de.a\",\"type\":\"lang\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\","
+        "\"lang_name\":\"Polski\"}",
+        "{\"id\":\"de.a\",\"type\":\"lang\",\"lang\":\"de\",\"lang_name\":\"Deutsch\",\"name\":\"T\","
+        "\"version\":\"1.0.0\",\"os_min\":\"0.1\"}",
+        "{\"id\":\"de.a\",\"type\":\"lang\",\"lang\":\"pl\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\"}",
+        "{\"id\":\"de.a\",\"type\":\"lang\",\"lang\":\"pl\",\"lang_name\":\"Polski\",\"name\":\"T\","
+        "\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"caps\":[\"SD\"]}",
+        "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,\"lang\":\"pl\"}",
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
-        CHECK_EQ(mc_spore_manifest_parse(bad[i], strlen(bad[i]), &m), MC_ERR_INVALID_ARG);
+        CHECK_EQ(mc_spore_manifest_parse(bad[i], strlen(bad[i]), NULL, &m), MC_ERR_INVALID_ARG);
     }
+
+    /* names in the language of the device */
+    static const char I18N[] = "{\"id\":\"de.a\",\"name\":\"Zähler\",\"description\":\"Zählt.\",\"version\":\"1.0.0\","
+                               "\"os_min\":\"0.14\",\"psram_kib\":64,\"i18n\":{\"en\":{\"name\":\"Counter\","
+                               "\"description\":\"Counts.\"},\"pl\":{\"name\":\"Licznik\"},\"de\":{}}}";
+    CHECK_EQ(mc_spore_manifest_parse(I18N, strlen(I18N), NULL, &m), MC_OK);
+    CHECK_STR(m.name, "Zähler");
+    CHECK_EQ(mc_spore_manifest_parse(I18N, strlen(I18N), "de", &m), MC_OK);
+    CHECK_STR(m.name, "Zähler");
+    CHECK_EQ(mc_spore_manifest_parse(I18N, strlen(I18N), "en", &m), MC_OK);
+    CHECK_STR(m.name, "Counter");
+    CHECK_STR(m.description, "Counts.");
+    CHECK_EQ(mc_spore_manifest_parse(I18N, strlen(I18N), "pl", &m), MC_OK);
+    CHECK_STR(m.name, "Licznik");
+    CHECK_STR(m.description, "Zählt."); /* the plain one: pl has a name only */
+    CHECK_EQ(mc_spore_manifest_parse(I18N, strlen(I18N), "fr", &m), MC_OK);
+    CHECK_STR(m.name, "Counter");
+    CHECK_EQ(m.type, MC_SPORE_TYPE_APP);
+    static const char LANG[] = "{\"id\":\"org.mosscode.lang.pl\",\"type\":\"lang\",\"lang\":\"pl\","
+                               "\"lang_name\":\"Polski\",\"name\":\"Polski\",\"version\":\"1.0.0\",\"os_min\":\"0.14\"}";
+    CHECK_EQ(mc_spore_manifest_parse(LANG, strlen(LANG), "de", &m), MC_OK);
+    CHECK_EQ(m.type, MC_SPORE_TYPE_LANG);
+    CHECK_STR(m.lang, "pl");
+    CHECK_STR(m.lang_name, "Polski");
+    CHECK_EQ(m.psram_kib, 0);
+    CHECK(mc_spore_lang_valid("pt-br") && !mc_spore_lang_valid("PT") && !mc_spore_lang_valid("toolong1"));
 
     CHECK(mc_spore_version_valid("0.10.2"));
     CHECK(!mc_spore_version_valid("1.2.3-beta"));
@@ -193,23 +239,31 @@ static void test_catalog(void)
              "{\"id\":\"de.b\",\"name\":\"B\",\"version\":\"bad\",\"os_min\":\"0.1\",\"size_kib\":1,"
              "\"url\":\"b\",\"sha256\":\"%s\",\"sig\":\"%s\"},"
              "{\"id\":\"de.a\",\"name\":\"A2\",\"version\":\"2.0.0\",\"os_min\":\"0.1\",\"size_kib\":1,"
-             "\"url\":\"a2\",\"sha256\":\"%s\",\"sig\":\"%s\"}]}",
-             sha, sig, sha, sig, sha, sig);
+             "\"url\":\"a2\",\"sha256\":\"%s\",\"sig\":\"%s\"},"
+             "{\"id\":\"de.pl\",\"type\":\"lang\",\"lang\":\"pl\",\"name\":\"Polnisch\",\"version\":\"1.0.0\","
+             "\"os_min\":\"0.14\",\"size_kib\":1,\"url\":\"pl\",\"sha256\":\"%s\",\"sig\":\"%s\","
+             "\"i18n\":{\"en\":{\"name\":\"Polish\"}}}]}",
+             sha, sig, sha, sig, sha, sig, sha, sig);
     mc_spore_catalog_t cat;
     mc_spore_catalog_entry_t entries[4];
     static mc_json_tok_t toks[256];
-    CHECK_EQ(mc_spore_catalog_parse(json, strlen(json), &cat, entries, 4, toks, sizeof(toks)), MC_OK);
+    CHECK_EQ(mc_spore_catalog_parse(json, strlen(json), NULL, &cat, entries, 4, toks, sizeof(toks)), MC_OK);
     CHECK_STR(cat.name, "test");
     CHECK_EQ(cat.timestamp, 1764300000);
-    CHECK_EQ(cat.total, 3);
-    CHECK_EQ(cat.count, 1); /* bad version and duplicate id skipped */
+    CHECK_EQ(cat.total, 4);
+    CHECK_EQ(cat.count, 2); /* bad version and duplicate id skipped */
+    CHECK_EQ(entries[1].type, MC_SPORE_TYPE_LANG);
+    CHECK_STR(entries[1].lang, "pl");
+    CHECK_STR(entries[1].name, "Polnisch");
+    CHECK_EQ(mc_spore_catalog_parse(json, strlen(json), "en", &cat, entries, 4, toks, sizeof(toks)), MC_OK);
+    CHECK_STR(entries[1].name, "Polish");
     CHECK_STR(entries[0].id, "de.a");
     CHECK_EQ(entries[0].size_kib, 12);
     CHECK_EQ(entries[0].sha256[0], 0xaa);
     CHECK_STR(entries[0].description, "Text");
-    CHECK_EQ(mc_spore_catalog_parse(json, strlen(json), &cat, entries, 4, toks, 10 * sizeof(mc_json_tok_t)),
+    CHECK_EQ(mc_spore_catalog_parse(json, strlen(json), NULL, &cat, entries, 4, toks, 10 * sizeof(mc_json_tok_t)),
              MC_ERR_NO_MEM);
-    CHECK_EQ(mc_spore_catalog_parse("{\"apps\":[]}", 11, &cat, entries, 4, toks, sizeof(toks)), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_spore_catalog_parse("{\"apps\":[]}", 11, NULL, &cat, entries, 4, toks, sizeof(toks)), MC_ERR_INVALID_ARG);
 }
 
 void test_spore(void)

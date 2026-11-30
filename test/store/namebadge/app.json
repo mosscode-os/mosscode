@@ -1,8 +1,8 @@
 {
   "id": "org.mosscode.namebadge",
   "name": "40C3_Namebadge",
-  "version": "1.1.0",
-  "os_min": "0.12",
+  "version": "1.2.0",
+  "os_min": "0.14",
   "entry": "app.wasm",
   "caps": ["CANVAS"],
   "psram_kib": 160,

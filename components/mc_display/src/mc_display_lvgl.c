@@ -31,6 +31,57 @@ static struct {
     int64_t suppress_until; /* a touch starting before this uptime is that finger too */
 } s_pointer;
 
+/* ---- fonts of language packs -------------------------------------------- */
+
+static lv_font_t *const s_font_base[MC_FONT_SLOTS] = {&mc_font_16, &mc_font_20, &mc_font_28, &mc_font_mono_20,
+                                                      &mc_font_mono_48};
+static const char *const s_font_files[MC_FONT_SLOTS] = {"font-16.bin", "font-20.bin", "font-28.bin",
+                                                        "font-mono-20.bin", "font-mono-48.bin"};
+static lv_font_t *s_font_ext[MC_FONT_SLOTS];
+
+const char *mc_display_font_file(mc_font_slot_t slot)
+{
+    return (unsigned)slot < MC_FONT_SLOTS ? s_font_files[slot] : NULL;
+}
+
+mc_err_t mc_display_font_extend(mc_font_slot_t slot, const void *data, size_t len)
+{
+    if ((unsigned)slot >= MC_FONT_SLOTS || (data && (len == 0 || len > UINT32_MAX))) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!s_lvgl_ready) {
+        return MC_ERR_INVALID_STATE;
+    }
+    mc_err_t err = MC_OK;
+    mc_display_ui_lock();
+    if (!data && !s_font_ext[slot]) {
+        mc_display_ui_unlock();
+        return MC_OK; /* nothing to remove: no redraw */
+    }
+    lv_font_t *font = NULL;
+    if (data) {
+        /* The loader copies everything; the buffer is the caller's again. */
+        font = lv_binfont_create_from_buffer((void *)data, (uint32_t)len);
+        if (!font) {
+            err = MC_ERR_INVALID_ARG;
+        } else {
+            font->fallback = NULL;
+        }
+    }
+    if (err == MC_OK) {
+        lv_font_t *old = s_font_ext[slot];
+        s_font_base[slot]->fallback = font;
+        s_font_ext[slot] = font;
+        lv_binfont_destroy(old);
+        lv_obj_invalidate(lv_screen_active()); /* characters may look different now */
+    }
+    mc_display_ui_unlock();
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "%s: not a usable font", s_font_files[slot]);
+    }
+    return err;
+}
+
 /* ---- LVGL heap (LV_STDLIB_CUSTOM) on top of mc_mem ---------------------- */
 
 static mc_mem_quota_t s_lv_heap;

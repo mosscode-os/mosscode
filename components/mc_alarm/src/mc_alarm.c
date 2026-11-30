@@ -3,6 +3,8 @@
 #include <time.h>
 
 #include "mc_alarm.h"
+#include "alarm_texts.h"
+#include "mc_lang.h"
 #include "mc_clock.h"
 #include "mc_lock.h"
 #include "mc_log.h"
@@ -246,7 +248,7 @@ bool mc_alarm_poll_at(const mc_datetime_t *now, int64_t up)
     bool stop = s_ringing && up >= s_ring_until;
     if (s_timer_end && up >= s_timer_end) {
         s_timer_end = 0;
-        snprintf(text, sizeof(text), "Timer abgelaufen");
+        mc_text_copy(text, sizeof(text), mc_lang_text(&alarm_texts, T_TIMER_DONE));
     }
     for (int i = 0; now && !text[0] && i < MC_ALARM_MAX; i++) {
         const mc_alarm_t *a = &s_alarms[i];
@@ -254,7 +256,9 @@ bool mc_alarm_poll_at(const mc_datetime_t *now, int64_t up)
                    a->minute == now->minute;
         if (due && (!s_fired_at[i] || up - s_fired_at[i] > 61000)) {
             s_fired_at[i] = up;
-            snprintf(text, sizeof(text), "Wecker %02d:%02d", a->hour, a->minute);
+            char at[8];
+            snprintf(at, sizeof(at), "%02d:%02d", a->hour % 24, a->minute % 60);
+            mc_text_fmt(text, sizeof(text), mc_lang_text(&alarm_texts, T_ALARM), at);
         }
     }
     if (text[0]) {

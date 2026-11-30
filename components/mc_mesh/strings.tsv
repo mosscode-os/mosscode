@@ -1,0 +1,5 @@
+# owner: os.mesh
+# table: mesh_texts
+# Notifications of the mesh service.
+new_contact	Neuer Kontakt: {1}	New contact: {1}
+contacts_full	Kontaktliste voll: neue Knoten werden nicht mehr gespeichert.	Contact list full: new nodes are no longer saved.

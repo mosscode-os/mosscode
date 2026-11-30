@@ -56,6 +56,43 @@ uint32_t mc_hash_fnv1a(const char *s);
  */
 bool mc_app_id_valid(const char *id);
 
+/** Length of the UTF-8 sequence at @p s (at most @p avail bytes), 0 if invalid. */
+size_t mc_utf8_seq(const unsigned char *s, size_t avail);
+
+/** True if @p s (@p len bytes) is valid UTF-8 without control characters. */
+bool mc_utf8_text_valid(const char *s, size_t len);
+
+/* ---- texts in several languages ------------------------------------------
+ * Built-in texts come from a strings.tsv per component or app; the generator
+ * tools/lang/gen_strings.py turns it into one table. Texts never contain
+ * printf formats: placeholders are {1} .. {9}, in any order. */
+
+typedef struct {
+    const char *owner;        /**< "os.shell", app id, ...: section in language packs */
+    uint16_t count;
+    const char *const *keys;  /**< stable keys, e.g. "home.notifications" */
+    const char *const *de;
+    const char *const *en;
+} mc_text_table_t;
+
+/**
+ * Copies @p tmpl to @p buf and replaces {1} .. {9} with @p args (an index
+ * past @p n gives nothing). Everything else, also '%', is copied as is. Cuts
+ * at a UTF-8 boundary if @p buf is too small. Returns the length written.
+ */
+size_t mc_text_fmtv(char *buf, size_t size, const char *tmpl, const char *const *args, size_t n);
+
+/** mc_text_fmtv with the arguments listed: mc_text_fmt(buf, sizeof(buf), tmpl, a, b). */
+#define mc_text_fmt(buf, size, tmpl, ...)                                          \
+    mc_text_fmtv((buf), (size), (tmpl), (const char *const[]){__VA_ARGS__},        \
+                 sizeof((const char *const[]){__VA_ARGS__}) / sizeof(const char *))
+
+/** Copies @p s (placeholders included), cut at a UTF-8 boundary. Returns the length. */
+size_t mc_text_copy(char *buf, size_t size, const char *s);
+
+/** Bit i-1 set for every placeholder {i} in @p s. */
+uint16_t mc_text_placeholders(const char *s);
+
 #ifdef __cplusplus
 }
 #endif

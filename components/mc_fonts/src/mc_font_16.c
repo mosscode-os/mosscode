@@ -3509,7 +3509,7 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
 
 /*Initialize a public general font descriptor*/
 #if LVGL_VERSION_MAJOR >= 8
-const lv_font_t mc_font_16 = {
+lv_font_t mc_font_16 = { /* not const: language packs add a fallback */
 #else
 lv_font_t mc_font_16 = {
 #endif

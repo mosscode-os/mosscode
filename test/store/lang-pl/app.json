@@ -1,0 +1,12 @@
+{
+  "id": "org.mosscode.lang-pl",
+  "type": "lang",
+  "lang": "pl",
+  "lang_name": "Polski",
+  "name": "Polnisch (Test)",
+  "version": "0.1.0",
+  "os_min": "0.14",
+  "category": "Sprachen",
+  "description": "Testpaket für die Simulator-Demo: einige Texte auf Polnisch, mit Schrift für ą, ę, ł, ś, ż.",
+  "i18n": {"en": {"name": "Polish (test)", "description": "Test pack for the simulator demo: some texts in Polish, with a font for ą, ę, ł, ś, ż."}}
+}

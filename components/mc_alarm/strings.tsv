@@ -1,0 +1,5 @@
+# owner: os.alarm
+# table: alarm_texts
+# Notices of the alarm service (notification and the ringing screen).
+timer.done	Timer abgelaufen	Timer finished
+alarm	Wecker {1}	Alarm {1}

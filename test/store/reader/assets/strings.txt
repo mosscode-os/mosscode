@@ -1,0 +1,12 @@
+[de]
+unreadable=Das Buch lässt sich nicht lesen.
+status=← Bücher · {1} %
+books=Bücher
+nobooks=Noch keine Bücher. Lege Textdateien (.txt, UTF-8) in den Ordner „books“ auf der SD-Karte.
+large=Große Schrift
+[en]
+unreadable=This book cannot be read.
+status=← Books · {1} %
+books=Books
+nobooks=No books yet. Put text files (.txt, UTF-8) in the "books" folder on the SD card.
+large=Large text

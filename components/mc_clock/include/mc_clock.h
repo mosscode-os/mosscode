@@ -28,8 +28,14 @@ mc_err_t mc_clock_local(uint32_t epoch, mc_datetime_t *out);
 /** Sets the local time. */
 mc_err_t mc_clock_set(const mc_datetime_t *dt);
 
-/** German weekday name for 0 = Monday .. 6 = Sunday. */
+/** Weekday name (active language) for 0 = Monday .. 6 = Sunday. */
 const char *mc_clock_weekday_name(int weekday);
+
+/** Month name (active language) for 1 .. 12. */
+const char *mc_clock_month_name(int month);
+
+/** Long date in the active language: "Montag, 30. November", "Monday, November 30". */
+size_t mc_clock_format_date(const mc_datetime_t *dt, char *buf, size_t size);
 
 #ifdef __cplusplus
 }

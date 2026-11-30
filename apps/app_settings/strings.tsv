@@ -1,0 +1,40 @@
+# owner: os.mosscode.settings
+# table: settings_texts
+title	Einstellungen	Settings
+decimal	,	.
+lang	Sprache	Language
+lang.hint	Weitere Sprachen gibt es im Store.	More languages are in the store.
+light	Frontlicht	Frontlight
+brightness	Helligkeit: {1} %	Brightness: {1} %
+refresh	Bildschirm auffrischen\nGegen Schlieren; sonst nach 10 Teilaktualisierungen	Refresh the screen\nAgainst ghosting; otherwise after 10 partial updates
+idle	Ruhezustand nach	Standby after
+idle.never	nie	never
+sleep	Jetzt in den Ruhezustand	Standby now
+off	Ausschalten	Switch off
+off.ask	Ausschalten?\nNochmal tippen zum Ausschalten	Switch off?\nTap again to switch off
+off.usb	Ausschalten\nAm USB-Strom bleibt das Gerät an	Switch off\nOn USB power the device stays on
+off.unsupported	Ausschalten\nGeht auf diesem Gerät nicht	Switch off\nNot possible on this device
+battery.unknown	Akku: unbekannt	Battery: unknown
+battery	Akku: {1} % ({2} V)	Battery: {1} % ({2} V)
+battery.charging	Akku: {1} % ({2} V), lädt	Battery: {1} % ({2} V), charging
+radio.none	Kein Funk	No radio
+radio.own	eigene Werte	own values
+radio.summary	{1} · {2} kHz · SF{3} · {4} dBm\nVoreinstellung: {5}	{1} · {2} kHz · SF{3} · {4} dBm\nPreset: {5}
+radio.not_ready	Das LoRa-Modul antwortet nicht.	The LoRa module does not respond.
+radio.stats	Empfangen: {1}, gesendet: {2} · zuletzt {3} dBm, SNR {4} dB	Received: {1}, sent: {2} · last {3} dBm, SNR {4} dB
+radio.stats_none	Empfangen: 0, gesendet: {1}	Received: 0, sent: {1}
+radio.applied	Übernommen.	Applied.
+radio.invalid	Diese Werte gehen nicht.	These values do not work.
+radio.format	Bitte so eingeben: MHz kHz SF, z. B. 869,618 62,5 8	Please enter: MHz kHz SF, e.g. 869.618 62.5 8
+radio.input	Eigene Werte: MHz kHz SF …	Own values: MHz kHz SF …
+radio.hint	Alle Geräte im Netz brauchen dieselbe Frequenz, Bandbreite und SF.	All devices in the network need the same frequency, bandwidth and SF.
+radio.power	Sendeleistung	Transmit power
+preset.eu	EU/UK schmal (MeshCore-Standard)	EU/UK narrow (MeshCore default)
+preset.pt	Portugal 868	Portugal 868
+devmode	Entwicklermodus	Developer mode
+devmode.hint	Lädt auch Apps ohne Signatur von der SD-Karte. Nur für eigene Apps einschalten.	Also loads unsigned apps from the SD card. Only switch it on for your own apps.
+info.none	Keine Systeminfo	No system information
+info.version	Mosscode {1} · Gate-ABI {2}	Mosscode {1} · gate ABI {2}
+info.uptime	Laufzeit: {1} h {2} min	Uptime: {1} h {2} min
+info.apps	Apps: {1} installiert, {2} aktiv	Apps: {1} installed, {2} running
+info.notifications	Mitteilungen: {1}	Notifications: {1}

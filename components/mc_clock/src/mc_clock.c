@@ -1,8 +1,11 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/time.h>
 #include <time.h>
 
 #include "mc_clock.h"
+#include "clock_texts.h"
+#include "mc_lang.h"
 
 #ifdef ESP_PLATFORM
 #include "esp_timer.h"
@@ -117,6 +120,18 @@ mc_err_t mc_clock_set(const mc_datetime_t *dt)
 
 const char *mc_clock_weekday_name(int weekday)
 {
-    static const char *const names[7] = {"Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"};
-    return weekday >= 0 && weekday < 7 ? names[weekday] : "?";
+    return weekday >= 0 && weekday < 7 ? mc_lang_text(&clock_texts, T_WEEKDAY_MON + (unsigned)weekday) : "?";
+}
+
+const char *mc_clock_month_name(int month)
+{
+    return month >= 1 && month <= 12 ? mc_lang_text(&clock_texts, T_MONTH_JAN + (unsigned)month - 1) : "?";
+}
+
+size_t mc_clock_format_date(const mc_datetime_t *dt, char *buf, size_t size)
+{
+    char day[12];
+    snprintf(day, sizeof(day), "%d", dt->day);
+    return mc_text_fmt(buf, size, mc_lang_text(&clock_texts, T_DATE_LONG), mc_clock_weekday_name(dt->weekday), day,
+                       mc_clock_month_name(dt->month));
 }

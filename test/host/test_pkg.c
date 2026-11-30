@@ -6,6 +6,7 @@
 #include "mc_pkg.h"
 #include "mc_settings.h"
 #include "mc_spore.h"
+#include "mc_lang.h"
 #include "mc_test.h"
 #include "test_pkg_util.h"
 
@@ -143,6 +144,98 @@ static void check_assets(const uint8_t sk[64])
     CHECK(!registered("de.test.assets"));
 }
 
+/* Texts of an app (assets/strings.txt, names in app.json) and a language pack. */
+static void check_langs(const uint8_t sk[64])
+{
+    static uint8_t pkg[4096];
+    size_t len = 0;
+    char buf[32];
+    const char *json = "{\"id\":\"de.test.texts\",\"name\":\"Zähler\",\"version\":\"1.0.0\",\"os_min\":\"0.14\","
+                       "\"psram_kib\":80,\"description\":\"Zählt.\","
+                       "\"i18n\":{\"en\":{\"name\":\"Counter\",\"description\":\"Counts.\"},"
+                       "\"fr\":{\"name\":\"Compteur\"}}}";
+    const char *strings = "[de]\ntitle=Zähler\ncount={1} Klicks\nonly_de=Nur hier\n"
+                          "[en]\ntitle=Counter\ncount={1} clicks\n";
+    mc_spore_file_t files[] = {{"app.json", json, strlen(json)},
+                               {"app.wasm", WASM, sizeof(WASM)},
+                               {"assets/strings.txt", strings, strlen(strings)}};
+    CHECK_EQ(mc_spore_build(files, 3, pkg, sizeof(pkg), &len), MC_OK);
+    CHECK_EQ(mc_fs_mkdir("/sd/apps/de.test.texts"), MC_OK);
+    CHECK_EQ(test_pkg_write_signed("/sd/apps/de.test.texts", pkg, len, sk), MC_OK);
+
+    /* a language pack: not an app, handed to mc_lang */
+    const char *pl_json = "{\"id\":\"de.test.lang-pl\",\"type\":\"lang\",\"lang\":\"pl\",\"lang_name\":\"Polski\","
+                          "\"name\":\"Polski\",\"version\":\"1.0.0\",\"os_min\":\"0.14\"}";
+    const char *pl_strings = "[de.test.texts]\ntitle=Licznik\n[os.test]\ngreeting=Cześć\n";
+    mc_spore_file_t pl_files[] = {{"app.json", pl_json, strlen(pl_json)},
+                                  {"assets/strings.txt", pl_strings, strlen(pl_strings)},
+                                  {"assets/font-20.bin", "FONT", 4}};
+    CHECK_EQ(mc_spore_build(pl_files, 3, pkg, sizeof(pkg), &len), MC_OK);
+    CHECK_EQ(mc_fs_mkdir("/sd/apps/de.test.lang-pl"), MC_OK);
+    CHECK_EQ(test_pkg_write_signed("/sd/apps/de.test.lang-pl", pkg, len, sk), MC_OK);
+    /* the same with a capability: refused */
+    const char *bad_json = "{\"id\":\"de.test.lang-cs\",\"type\":\"lang\",\"lang\":\"cs\",\"lang_name\":\"Čeština\","
+                           "\"name\":\"Čeština\",\"version\":\"1.0.0\",\"os_min\":\"0.14\",\"caps\":[\"SD\"]}";
+    pl_files[0] = (mc_spore_file_t){"app.json", bad_json, strlen(bad_json)};
+    CHECK_EQ(mc_spore_build(pl_files, 3, pkg, sizeof(pkg), &len), MC_OK);
+    CHECK_EQ(mc_fs_mkdir("/sd/apps/de.test.lang-cs"), MC_OK);
+    CHECK_EQ(test_pkg_write_signed("/sd/apps/de.test.lang-cs", pkg, len, sk), MC_OK);
+
+    CHECK_EQ(mc_pkg_scan(), MC_OK);
+    CHECK(registered("de.test.texts"));
+    CHECK(!registered("de.test.lang-pl"));
+    mc_pkg_info_t info;
+    CHECK_EQ(mc_pkg_find("de.test.lang-pl", &info), MC_OK);
+    CHECK_EQ(mc_pkg_find("de.test.lang-cs", &info), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_lang_count(), 3);
+    CHECK_EQ(mc_pkg_find("de.test.texts", &info), MC_OK);
+    CHECK_STR(info.name, "Zähler");
+
+    CHECK_EQ(mc_pkg_app_text("de.test.texts", "title", buf, sizeof(buf)), MC_OK);
+    CHECK_STR(buf, "Zähler");
+    CHECK_EQ(mc_pkg_app_text("de.test.texts", "count", buf, sizeof(buf)), MC_OK);
+    CHECK_STR(buf, "{1} Klicks");
+    CHECK_EQ(mc_pkg_app_text("de.test.texts", "none", buf, sizeof(buf)), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_pkg_app_text("de.test.none", "title", buf, sizeof(buf)), MC_ERR_NOT_FOUND);
+
+    CHECK_EQ(mc_lang_set("en"), MC_OK);
+    CHECK_EQ(mc_pkg_find("de.test.texts", &info), MC_OK);
+    CHECK_STR(info.name, "Counter"); /* names follow the language without a scan */
+    CHECK_EQ(mc_pkg_app_text("de.test.texts", "title", buf, sizeof(buf)), MC_OK);
+    CHECK_STR(buf, "Counter");
+    CHECK_EQ(mc_pkg_app_text("de.test.texts", "only_de", buf, sizeof(buf)), MC_OK);
+    CHECK_STR(buf, "Nur hier"); /* English, then German */
+
+    CHECK_EQ(mc_lang_set("pl"), MC_OK);
+    CHECK_EQ(mc_pkg_app_text("de.test.texts", "title", buf, sizeof(buf)), MC_OK);
+    CHECK_STR(buf, "Licznik"); /* from the pack */
+    CHECK_EQ(mc_pkg_app_text("de.test.texts", "count", buf, sizeof(buf)), MC_OK);
+    CHECK_STR(buf, "{1} clicks"); /* not in the pack: the app's English */
+    void *font = NULL;
+    size_t font_len = 0;
+    CHECK_EQ(mc_lang_file_load("font-20.bin", 1024, &font, &font_len), MC_OK);
+    CHECK(font_len == 4 && memcmp(font, "FONT", 4) == 0);
+    mc_lang_file_free(font);
+    CHECK_EQ(mc_pkg_scan(), MC_OK); /* a rescan keeps the pack */
+    char code[MC_LANG_CODE_MAX];
+    mc_lang_code(code);
+    CHECK_STR(code, "pl");
+    CHECK_EQ(mc_pkg_find("de.test.texts", &info), MC_OK);
+    CHECK_STR(info.name, "Counter"); /* no Polish name: English */
+
+    /* the pack goes: English until it is back */
+    CHECK_EQ(mc_fs_remove_tree("/sd/apps/de.test.lang-pl"), MC_OK);
+    CHECK_EQ(mc_pkg_scan(), MC_OK);
+    mc_lang_code(code);
+    CHECK_STR(code, "en");
+    CHECK_EQ(mc_lang_count(), 2);
+
+    CHECK_EQ(mc_lang_set("de"), MC_OK);
+    CHECK_EQ(mc_fs_remove_tree("/sd/apps/de.test.texts"), MC_OK);
+    CHECK_EQ(mc_fs_remove_tree("/sd/apps/de.test.lang-cs"), MC_OK);
+    CHECK_EQ(mc_pkg_scan(), MC_OK);
+}
+
 void test_pkg(void)
 {
     uint8_t sk[64], pk[32], other_sk[64], other_pk[32];
@@ -246,6 +339,7 @@ void test_pkg(void)
     CHECK_EQ(s_reg.count, 1);
 
     check_assets(sk);
+    check_langs(sk);
 }
 
 /* Last test using the card: remove the directory. */

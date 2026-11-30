@@ -1,0 +1,10 @@
+# owner: os.mosscode.hello
+# table: hello_texts
+title	Hallo	Hello
+start	Das ist Start Nr. {1}.	This is start no. {1}.
+with_number	Mit Startnummer	With start number
+send	Mitteilung senden	Send notice
+greet.start	Hallo von Mosscode, Start Nr. {1}	Hello from Mosscode, start no. {1}
+greet.numbered	Gruß Nr. {1} aus Start {2}	Greeting no. {1} from start {2}
+greet	Gruß Nr. {1}	Greeting no. {1}
+sent	{1} Mitteilung(en) gesendet – weiter so!	{1} notice(s) sent – keep it up!

@@ -94,6 +94,13 @@ typedef struct {
                            size_t *got);
     mc_err_t (*asset_size)(const char *app_id, const char *name, uint32_t *size);
 
+    /* Languages (gate ABI 0.14). */
+    mc_err_t (*lang_get)(char *buf, size_t size);
+    mc_err_t (*app_text)(const char *app_id, const char *key, char *buf, size_t size);
+    const char *(*text)(const mc_text_table_t *table, unsigned id);
+    mc_err_t (*lang_info)(uint32_t index, mc_gate_lang_t *out);
+    mc_err_t (*lang_set)(const char *code);
+
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
     mc_err_t (*ui_set_text)(const char *app_id, mc_ui_id_t id, const char *text);
@@ -206,6 +213,11 @@ typedef enum {
     MC_OP_CANVAS_FILL,
     MC_OP_CANVAS_FLUSH,
     MC_OP_POWER_OFF,
+    MC_OP_LANG_GET,
+    MC_OP_APP_TEXT,
+    MC_OP_TEXT,
+    MC_OP_LANG_INFO,
+    MC_OP_LANG_SET,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

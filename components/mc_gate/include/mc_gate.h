@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 13 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 14 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -27,7 +27,12 @@ extern "C" {
                                0.11: mesh login to repeaters and rooms, status, telemetry, regions,
                                      remote commands, room posts, flood scope, export and import;
                                0.12: canvas (own full-screen picture, taps), files of the package;
-                               0.13: switching the device off (C apps) */
+                               0.13: switching the device off (C apps);
+                               0.14: languages: language code, texts of the app (strings.txt),
+                                     built-in text tables, switching (C apps) */
+
+#define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
+#define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -75,6 +80,10 @@ typedef struct {
     uint32_t internal_kib;/**< internal SRAM quota, keep small */
     uint32_t stack_kib;   /**< stack of the app task */
     const char *icon;     /**< MC_ICON_* for the launcher, NULL = first letter of the name */
+    /** Built-in C apps (gate ABI 0.14): their text table; the shown name is
+     *  text name_text in the active language, @p name stays the German one. */
+    const mc_text_table_t *texts;
+    uint16_t name_text;
 } mc_app_manifest_t;
 
 /** Opaque app context, created by the OS when it starts the app. */
@@ -146,6 +155,32 @@ mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name);
  */
 mc_err_t mc_gate_asset_read(mc_app_t *app, const char *name, uint32_t offset, void *buf, size_t size, size_t *got);
 mc_err_t mc_gate_asset_size(mc_app_t *app, const char *name, uint32_t *size);
+
+/* ---- Languages (gate ABI 0.14) ----------------------------------------------
+ * German and English are built in, more come as language packs. When the
+ * language changes, the shell stops the apps; they start in the new one.
+ */
+
+/* Active language code ("de", "en", "pl", ...). Free. */
+mc_err_t mc_gate_lang_get(mc_app_t *app, char *buf, size_t size);
+/* Text @p key in the active language: the language pack's section for this
+ * app, then the app's assets/strings.txt (active language, en, de). Not
+ * found: the key itself and MC_ERR_NOT_FOUND. Placeholders {1}..{9} stay
+ * (mc_text_fmt). Free. */
+mc_err_t mc_gate_app_text(mc_app_t *app, const char *key, char *buf, size_t size);
+/* Built-in C apps: text @p id of their generated table (strings.tsv) in the
+ * active language. Valid until the restart. Free. */
+const char *mc_gate_text(mc_app_t *app, const mc_text_table_t *table, unsigned id);
+
+typedef struct {
+    char code[MC_GATE_LANG_CODE_MAX];
+    char name[MC_GATE_LANG_NAME_MAX]; /* in the language itself */
+} mc_gate_lang_t;
+
+/* Installed languages, built-in first (C apps). Free. */
+mc_err_t mc_gate_lang_info(mc_app_t *app, uint32_t index, mc_gate_lang_t *out);
+/* Switches and stores the language (C apps). Needs SYSTEM. */
+mc_err_t mc_gate_lang_set(mc_app_t *app, const char *code);
 
 /* ---- Alarms and timer ------------------------------------------------------
  * Need NOTIFY. A due alarm or timer rings even in standby (it wakes the
@@ -531,6 +566,8 @@ typedef struct {
     uint32_t size_kib;
     uint8_t state;        /* mc_store_state_t */
     bool verified;        /* installed: signed by a trusted catalog key */
+    bool is_lang;         /* a language pack (gate ABI 0.14), not an app */
+    char lang[MC_GATE_LANG_CODE_MAX]; /* its language */
 } mc_store_entry_t;
 
 typedef struct {

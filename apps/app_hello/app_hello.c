@@ -1,6 +1,10 @@
 #include <stdio.h>
 
 #include "app_hello.h"
+#include "hello_texts.h"
+
+static mc_app_t *s_app;
+#define T(id) mc_gate_text(s_app, &hello_texts, T_##id)
 
 const mc_app_manifest_t app_hello_manifest = {
     .id = "os.mosscode.hello",
@@ -11,6 +15,8 @@ const mc_app_manifest_t app_hello_manifest = {
     .internal_kib = 0,
     .stack_kib = 4,
     .icon = MC_ICON_SMILE,
+    .texts = &hello_texts,
+    .name_text = T_TITLE,
 };
 
 enum { MSG_LEN = 64 };
@@ -34,16 +40,18 @@ static mc_err_t count_start(mc_app_t *app, uint32_t *starts)
 static mc_err_t run_page(mc_app_t *app, uint32_t starts, char *msg)
 {
     mc_ui_id_t info, send, number, bar, card;
-    mc_err_t err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, "Hallo", NULL);
+    mc_err_t err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, T(TITLE), NULL);
     if (err != MC_OK) {
         return err;
     }
-    snprintf(msg, MSG_LEN, "Das ist Start Nr. %u.", (unsigned)starts);
+    char num[16];
+    snprintf(num, sizeof(num), "%u", (unsigned)starts);
+    mc_text_fmt(msg, MSG_LEN, T(START), num);
     if ((err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_CARD, NULL, &card)) != MC_OK ||
         (err = mc_gate_ui_add(app, card, MC_UI_TEXT, msg, &info)) != MC_OK ||
-        (err = mc_gate_ui_add(app, card, MC_UI_SWITCH, "Mit Startnummer", &number)) != MC_OK ||
+        (err = mc_gate_ui_add(app, card, MC_UI_SWITCH, T(WITH_NUMBER), &number)) != MC_OK ||
         (err = mc_gate_ui_add(app, card, MC_UI_PROGRESS, NULL, &bar)) != MC_OK ||
-        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BUTTON, "Mitteilung senden", &send)) != MC_OK ||
+        (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_BUTTON, T(SEND), &send)) != MC_OK ||
         (err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "moos", NULL)) != MC_OK) {
         return err;
     }
@@ -65,13 +73,15 @@ static mc_err_t run_page(mc_app_t *app, uint32_t starts, char *msg)
             int32_t with_number = 0;
             mc_gate_ui_get_value(app, number, &with_number);
             sent++;
+            char sent_s[16];
+            snprintf(sent_s, sizeof(sent_s), "%d", sent);
             if (with_number) {
-                snprintf(msg, MSG_LEN, "Gruß Nr. %d aus Start %u", sent, (unsigned)starts);
+                mc_text_fmt(msg, MSG_LEN, T(GREET_NUMBERED), sent_s, num);
             } else {
-                snprintf(msg, MSG_LEN, "Gruß Nr. %d", sent);
+                mc_text_fmt(msg, MSG_LEN, T(GREET), sent_s);
             }
             mc_gate_notify_post(app, msg);
-            snprintf(msg, MSG_LEN, "%d Mitteilung(en) gesendet – weiter so!", sent);
+            mc_text_fmt(msg, MSG_LEN, T(SENT), sent_s);
             mc_gate_ui_set_text(app, info, msg);
             mc_gate_ui_set_value(app, bar, sent * 10 > 100 ? 100 : sent * 10);
         }
@@ -80,6 +90,7 @@ static mc_err_t run_page(mc_app_t *app, uint32_t starts, char *msg)
 
 mc_err_t app_hello_main(mc_app_t *app)
 {
+    s_app = app;
     uint32_t starts = 0;
     mc_err_t err = count_start(app, &starts);
     if (err != MC_OK) {
@@ -90,7 +101,9 @@ mc_err_t app_hello_main(mc_app_t *app)
     if (!msg) {
         return MC_ERR_NO_MEM;
     }
-    snprintf(msg, MSG_LEN, "Hallo von Mosscode, Start Nr. %u", (unsigned)starts);
+    char num[16];
+    snprintf(num, sizeof(num), "%u", (unsigned)starts);
+    mc_text_fmt(msg, MSG_LEN, T(GREET_START), num);
     err = mc_gate_notify_post(app, msg);
 
     /* Without a display the greeting is all the app does. */

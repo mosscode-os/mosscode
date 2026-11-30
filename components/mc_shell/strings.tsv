@@ -1,0 +1,25 @@
+# owner: os.shell
+# table: shell_texts
+# Status bar, home screen, standby and off screens, alarm notice, messages of the shell.
+home.notifications	Mitteilungen	Notifications
+home.clear_all	Alle löschen	Clear all
+home.no_notifications	Keine Mitteilungen	No notifications
+home.more	{1} weitere	{1} more
+clock.no_alarm	Kein Wecker	No alarm
+clock.alarm	Wecker {1}	Alarm {1}
+clock.timer_until	Timer bis {1}	Timer until {1}
+clock.timer_off	Timer aus	Timer off
+clock.not_set	Uhrzeit nicht gestellt	Time not set
+ring.hint	Zum Beenden tippen	Tap to stop
+standby.unread.one	{1} neue Mitteilung	{1} new notification
+standby.unread.other	{1} neue Mitteilungen	{1} new notifications
+standby.battery	Akku {1} %	Battery {1} %
+standby.charging	Akku {1} %, lädt	Battery {1} %, charging
+standby.hint	Tippen zum Aufwecken	Tap to wake up
+off.title	Ausgeschaltet	Switched off
+off.hint	Zum Einschalten die Ein-Taste drücken	Press the power button to switch on
+app.safe_mode	Abgesicherter Modus: läuft nicht mehr im Hintergrund.	Safe mode: no longer runs in the background.
+app.crashed	Ist abgestürzt.	Crashed.
+app.crashed_last	Ist beim letzten Mal abgestürzt.	Crashed last time.
+app.stopped	Reagierte nicht und wurde beendet.	Did not respond and was stopped.
+app.stuck	Reagiert nicht. Ein Neustart des Geräts beendet sie.	Not responding. Restarting the device stops it.

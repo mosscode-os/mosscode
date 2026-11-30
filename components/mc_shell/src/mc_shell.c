@@ -5,7 +5,11 @@
 #include "mc_notify.h"
 #include "mc_lock.h"
 #include "mc_log.h"
+#include "mc_lang.h"
 #include "mc_shell_internal.h"
+#include "shell_texts.h"
+
+#define T(id) mc_lang_text(&shell_texts, T_##id)
 #include "mc_tasks.h"
 
 static const char *TAG = "mc_shell";
@@ -136,10 +140,24 @@ mc_shell_entry_t *mc_shell_entry(size_t i)
     return found;
 }
 
+const char *mc_shell_display_name(const mc_app_manifest_t *m)
+{
+    if (m->texts && m->name_text < m->texts->count) {
+        return mc_lang_text(m->texts, m->name_text);
+    }
+    return m->name ? m->name : m->id;
+}
+
 const char *mc_shell_app_name(const char *app_id)
 {
     mc_shell_entry_t *e = mc_shell_find(app_id);
-    return e && e->app.manifest->name ? e->app.manifest->name : app_id;
+    return e ? mc_shell_display_name(e->app.manifest) : app_id;
+}
+
+const char *mc_shell_task_name(const mc_app_manifest_t *m)
+{
+    const char *dot = strrchr(m->id, '.');
+    return dot ? dot + 1 : m->id;
 }
 
 /* ---- events ------------------------------------------------------------ */
@@ -202,7 +220,7 @@ static void book_crash(mc_shell_entry_t *e, const char *text)
         mc_notify_post(id, text);
     }
     if (mc_crash_safe_mode(id) && (e->app.manifest->caps & MC_CAP_BACKGROUND)) {
-        mc_notify_post(id, "Abgesicherter Modus: läuft nicht mehr im Hintergrund.");
+        mc_notify_post(id, T(APP_SAFE_MODE));
     }
 }
 
@@ -217,7 +235,7 @@ static void app_task(void *arg)
     bool killed = e->killed;
     mc_unlock(&s_lock);
     if (err == MC_ERR_CRASHED) {
-        book_crash(e, killed ? NULL : "Ist abgestürzt.");
+        book_crash(e, killed ? NULL : T(APP_CRASHED));
     }
     mc_gate_app_close(e->ctx); /* calls back app_closed: page goes away */
     mc_lock(&s_lock);
@@ -253,7 +271,7 @@ mc_err_t mc_shell_launch(const char *app_id)
         uint32_t stack_kib = m->stack_kib < 4 ? 4 : m->stack_kib;
         mc_task_params_t p = {
             .owner = m->id,
-            .name = m->name ? m->name : m->id,
+            .name = mc_shell_task_name(m),
             .fn = app_task,
             .arg = e,
             .stack_bytes = stack_kib * 1024u,
@@ -336,10 +354,10 @@ static void reaper_task(void *arg)
     if (e->app.kill && e->app.kill(id) == MC_OK) {
         MC_LOGW(TAG, "%s ignored QUIT for %u ms, stopped by force", id, (unsigned)timeout);
         mc_shell_push_event(e, MC_UI_EV_QUIT, MC_UI_ROOT, 0); /* wakes it if it waits */
-        mc_notify_post(id, "Reagierte nicht und wurde beendet.");
+        mc_notify_post(id, T(APP_STOPPED));
     } else {
         MC_LOGE(TAG, "%s ignores QUIT and cannot be stopped", id);
-        mc_notify_post(id, "Reagiert nicht. Ein Neustart des Geräts beendet sie.");
+        mc_notify_post(id, T(APP_STUCK));
     }
 }
 
@@ -357,6 +375,52 @@ void mc_shell_request_stop(mc_shell_entry_t *e)
                           .priority = 3};
     if (mc_tasks_start(&p) != MC_OK) {
         MC_LOGW(TAG, "no task for the quit timeout of %s", e->app.manifest->id);
+    }
+}
+
+void mc_shell_restart_apps_locked(void)
+{
+    mc_shell_entry_t *fg = mc_shell_foreground_locked();
+    for (size_t i = 0;; i++) {
+        mc_shell_entry_t *e = mc_shell_entry(i);
+        if (!e) {
+            break;
+        }
+        mc_lock(&s_lock);
+        bool running = e->running;
+        if (running) {
+            e->relaunch = true;
+            e->relaunch_front = e == fg;
+        }
+        mc_unlock(&s_lock);
+        if (running) {
+            mc_shell_request_stop(e);
+        }
+    }
+}
+
+void mc_shell_relaunch_locked(void)
+{
+    for (size_t i = 0;; i++) {
+        mc_shell_entry_t *e = mc_shell_entry(i);
+        if (!e) {
+            break;
+        }
+        mc_lock(&s_lock);
+        bool due = e->relaunch && !e->running;
+        bool front = e->relaunch_front;
+        if (due) {
+            e->relaunch = false;
+        }
+        mc_unlock(&s_lock);
+        if (!due) {
+            continue;
+        }
+        const char *id = e->app.manifest->id;
+        mc_err_t err = front ? mc_shell_open_locked(e) : mc_shell_may_background(id) ? mc_shell_launch(id) : MC_OK;
+        if (err != MC_OK) {
+            MC_LOGW(TAG, "%s not started again: %s", id, mc_err_name(err));
+        }
     }
 }
 
@@ -396,10 +460,9 @@ mc_err_t mc_shell_record_crash_by_task(const char *task_name)
         if (!e) {
             return MC_ERR_NOT_FOUND;
         }
-        const mc_app_manifest_t *m = e->app.manifest;
-        const char *name = m->name ? m->name : m->id; /* the task name, cut like mc_tasks does */
+        const char *name = mc_shell_task_name(e->app.manifest); /* cut like mc_tasks does */
         if (strncmp(name, task_name, MC_TASK_NAME_MAX - 1) == 0) {
-            book_crash(e, "Ist beim letzten Mal abgestürzt.");
+            book_crash(e, T(APP_CRASHED_LAST));
             return MC_OK;
         }
     }

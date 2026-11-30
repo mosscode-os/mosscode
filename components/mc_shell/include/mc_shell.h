@@ -74,6 +74,9 @@ size_t mc_shell_running_count(void);
  *  simulator demo and tests: they wait for this instead of a fixed time. */
 bool mc_shell_apps_idle(void);
 
+/** Name of an app in the active language (texts of a built-in app, else its name, else the id). */
+const char *mc_shell_display_name(const mc_app_manifest_t *m);
+
 /** Id of the foreground app, or NULL when the home screen is shown. */
 const char *mc_shell_foreground(void);
 

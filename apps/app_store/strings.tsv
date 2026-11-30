@@ -1,0 +1,69 @@
+# owner: os.mosscode.store
+# table: store_texts
+title	Store	Store
+right.lora_tx	Darf über Funk senden (Mesh)	May send over radio (mesh)
+right.secrets	Darf auf Schlüssel und Passwörter zugreifen	May access keys and passwords
+right.background	Darf im Hintergrund weiterlaufen	May keep running in the background
+right.system	Darf Systemeinstellungen lesen und ändern	May read and change system settings
+right.install	Darf Apps installieren und entfernen	May install and remove apps
+right.net	Darf ins Internet (WLAN)	May use the internet (Wi-Fi)
+right.lora_rx	Darf Funknachrichten empfangen	May receive radio messages
+right.bt	Darf Bluetooth nutzen	May use Bluetooth
+right.nfc	Darf NFC-Karten lesen	May read NFC cards
+right.sd	Darf eigene Dateien auf der SD-Karte speichern	May store its own files on the SD card
+right.notify	Darf Mitteilungen anzeigen	May show notices
+right.sensors	Darf Lage- und Zeitsensoren lesen	May read motion and time sensors
+right.audio	Darf Mikrofon und Summer nutzen	May use microphone and buzzer
+right.frontlight	Darf das Frontlicht steuern	May control the frontlight
+right.epd_refresh	Darf den Bildschirm komplett neu aufbauen	May fully redraw the screen
+right.canvas	Darf frei auf den Bildschirm zeichnen	May draw freely on the screen
+right.critical	{1}\nWichtig	{1}\nImportant
+right.none	Braucht keine besonderen Rechte.	Needs no special permissions.
+state.installed	installiert	installed
+state.update	Update	Update
+state.needs_os	braucht neueres OS	needs newer OS
+state.new	neu	new
+error.denied	Das Paket ist nicht richtig signiert.	The package is not signed correctly.
+error.running	Die App läuft gerade. Bitte erst beenden.	The app is running. Please close it first.
+error.not_found	Das Paket liegt nicht auf der SD-Karte.	The package is not on the SD card.
+error.mismatch	Das Paket passt nicht zum Katalog.	The package does not match the catalog.
+error.unsupported	Braucht eine neuere Mosscode-Version.	Needs a newer Mosscode version.
+error.full	Kein Platz auf der SD-Karte oder im Speicher.	No space on the SD card or in memory.
+error.other	Das hat nicht geklappt.	That did not work.
+item.update	{1}\nUpdate {2} → {3}	{1}\nUpdate {2} → {3}
+item.version	{1}\nVersion {2} · {3}	{1}\nVersion {2} · {3}
+list.empty_mine	Keine Apps zum Entfernen.	No apps to remove.
+list.empty	Der Katalog ist leer.	The catalog is empty.
+languages	Sprachen	Languages
+page.prev	← Vorige Seite	← Previous page
+page.next	Nächste Seite →	Next page →
+catalog.one	Katalog „{1}“ vom {2} · {3} App	Catalog “{1}” of {2} · {3} app
+catalog.other	Katalog „{1}“ vom {2} · {3} Apps	Catalog “{1}” of {2} · {3} apps
+date	{1}.{2}.{3}	{3}-{2}-{1}
+catalog.missing	Kein Katalog auf der SD-Karte (store/index.json).	No catalog on the SD card (store/index.json).
+catalog.denied	Der Katalog ist nicht richtig signiert oder veraltet.	The catalog is not signed correctly or is outdated.
+catalog.unreadable	Der Katalog lässt sich nicht lesen.	The catalog cannot be read.
+mine	Meine Apps	My apps
+reload	Katalog neu laden	Reload catalog
+back	Zurück	Back
+detail.size	Version {1} · {2} KiB	Version {1} · {2} KiB
+detail.builtin	Version {1}	Version {1}
+detail.installed	Installiert: {1}	Installed: {1}
+detail.installed.unsigned	Installiert: {1} (ohne Signatur)	Installed: {1} (unsigned)
+rights	Rechte	Permissions
+install	Installieren	Install
+update	Aktualisieren	Update
+remove	Entfernen	Remove
+confirm.install	„{1}“ installieren?	Install “{1}”?
+confirm.update	„{1}“ aktualisieren?	Update “{1}”?
+confirm.new_rights	Die neue Version möchte zusätzlich:	The new version also wants:
+confirm.no_new_rights	Keine neuen Rechte.	No new permissions.
+confirm.rights	Die App darf dann:	The app will then be allowed to:
+confirm.allow	Erlauben und installieren	Allow and install
+cancel	Abbrechen	Cancel
+confirm.remove	„{1}“ entfernen?	Remove “{1}”?
+keep_data	Daten behalten	Keep data
+installing	Wird installiert …	Installing …
+installed	Installiert. Die App ist jetzt auf dem Startbildschirm.	Installed. The app is now on the home screen.
+installed.lang	Installiert. Die Sprache lässt sich in den Einstellungen wählen.	Installed. You can choose the language in Settings.
+removed	Entfernt.	Removed.

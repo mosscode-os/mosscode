@@ -26,6 +26,13 @@ extern "C" {
 #define MC_SPORE_DESC_MAX 200
 #define MC_SPORE_URL_MAX 192
 #define MC_SPORE_MANIFEST_MAX 4096 /* bytes of app.json */
+#define MC_SPORE_LANG_MAX 8        /* language code incl. NUL ("de", "pt-br") */
+#define MC_SPORE_LANG_NAME_MAX 32  /* name of a language in itself, "Polski" */
+
+typedef enum {
+    MC_SPORE_TYPE_APP = 0, /* a WebAssembly app */
+    MC_SPORE_TYPE_LANG,    /* a language pack: assets only, no module, no capabilities */
+} mc_spore_type_t;
 
 /* ---- ZIP container ------------------------------------------------------- */
 
@@ -67,9 +74,12 @@ mc_err_t mc_spore_build(const mc_spore_file_t *files, size_t count, uint8_t *out
 
 typedef struct {
     char id[MC_APP_ID_MAX];
+    mc_spore_type_t type;              /* "type": "app" (default) or "lang" */
     char name[MC_SPORE_APP_NAME_MAX];
     char version[MC_SPORE_VERSION_MAX];
     char os_min[MC_SPORE_VERSION_MAX]; /* "MAJOR.MINOR" of the gate ABI */
+    char lang[MC_SPORE_LANG_MAX];      /* language packs: code and name */
+    char lang_name[MC_SPORE_LANG_NAME_MAX];
     char entry[MC_SPORE_NAME_MAX];     /* default "app.wasm" */
     char caps[MC_SPORE_MAX_CAPS][MC_SPORE_CAP_MAX];
     size_t cap_count;
@@ -81,8 +91,17 @@ typedef struct {
     char description[MC_SPORE_DESC_MAX];
 } mc_spore_manifest_t;
 
-/** Parses and checks app.json. MC_ERR_INVALID_ARG names no field; see the log. */
-mc_err_t mc_spore_manifest_parse(const char *json, size_t len, mc_spore_manifest_t *out);
+/**
+ * Parses and checks app.json. MC_ERR_INVALID_ARG names no field; see the log.
+ * Name and description come in language @p lang if "i18n" has it (then
+ * English unless @p lang is "de", then the plain fields):
+ *     "i18n": {"en": {"name": "Counter", "description": "..."}}
+ * NULL for @p lang: the plain fields.
+ */
+mc_err_t mc_spore_manifest_parse(const char *json, size_t len, const char *lang, mc_spore_manifest_t *out);
+
+/** True for a language code as in "lang" and "i18n": [a-z]{2,3}, optionally "-" and [a-z0-9]. */
+bool mc_spore_lang_valid(const char *code);
 
 /** True if both manifests ask for the same capabilities (order ignored). */
 bool mc_spore_same_caps(const char (*a)[MC_SPORE_CAP_MAX], size_t na, const char (*b)[MC_SPORE_CAP_MAX], size_t nb);
@@ -100,6 +119,8 @@ bool mc_spore_abi_ok(const char *os_min, int abi_major, int abi_minor);
 
 typedef struct {
     char id[MC_APP_ID_MAX];
+    mc_spore_type_t type;
+    char lang[MC_SPORE_LANG_MAX]; /* language packs */
     char name[MC_SPORE_APP_NAME_MAX];
     char version[MC_SPORE_VERSION_MAX];
     char os_min[MC_SPORE_VERSION_MAX];
@@ -123,8 +144,10 @@ typedef struct {
 /**
  * Parses a catalog into @p entries (at most @p max). Entries with errors are
  * skipped and counted in total only. @p toks is scratch space for the parser.
+ * Names and descriptions in @p lang as for the manifest ("type", "lang" and
+ * "i18n" as in app.json).
  */
-mc_err_t mc_spore_catalog_parse(const char *json, size_t len, mc_spore_catalog_t *cat,
+mc_err_t mc_spore_catalog_parse(const char *json, size_t len, const char *lang, mc_spore_catalog_t *cat,
                                 mc_spore_catalog_entry_t *entries, size_t max, void *toks, size_t toks_size);
 
 #ifdef __cplusplus

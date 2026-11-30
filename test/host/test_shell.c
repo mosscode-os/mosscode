@@ -2,6 +2,9 @@
 #include <time.h>
 
 #include "mc_display.h"
+#include "mc_lang.h"
+#include "mc_shell_internal.h"
+#include "test_texts.h"
 #include "mc_notify.h"
 #include "mc_shell.h"
 #include "mc_tasks.h"
@@ -396,4 +399,68 @@ void test_shell_stop_timeout(void)
     CHECK(!mc_shell_running("test.stubborn"));
     CHECK_EQ(mc_shell_stop("test.stubborn"), MC_ERR_INVALID_STATE);
     mc_shell_set_quit_timeout(MC_SHELL_QUIT_TIMEOUT_MS);
+}
+
+/* ---- language change ------------------------------------------------------ */
+
+static atomic_int s_lang_runs;
+
+static mc_err_t quit_main(mc_app_t *app)
+{
+    atomic_fetch_add(&s_lang_runs, 1);
+    mc_ui_event_t ev;
+    for (;;) {
+        if (mc_gate_ui_next_event(app, &ev, 1000) == MC_OK && ev.kind == MC_UI_EV_QUIT) {
+            return MC_OK;
+        }
+    }
+}
+
+static const mc_app_manifest_t s_lang_app = {
+    .id = "test.lang", .name = "Hallo", .version = "1.0.0", .stack_kib = 8,
+    .texts = &test_texts, .name_text = T_GREETING,
+};
+
+static void ui_steps(int n)
+{
+    for (int i = 0; i < n; i++) {
+        sleep_ms(260);
+        mc_display_ui_step();
+    }
+}
+
+/* A new language: names follow, the foreground app ends and comes back. */
+void test_shell_lang(void)
+{
+    mc_shell_app_t app = {.manifest = &s_lang_app, .main = quit_main};
+    CHECK_EQ(mc_shell_register(&app), MC_OK);
+    CHECK_STR(mc_shell_display_name(&s_lang_app), "Hallo");
+    CHECK_STR(mc_shell_display_name(&s_manifest), "Shell-Test");
+    CHECK_EQ(mc_shell_open("test.lang"), MC_OK);
+    CHECK(mc_shell_running("test.lang"));
+    for (int i = 0; i < 100 && atomic_load(&s_lang_runs) < 1; i++) {
+        sleep_ms(10); /* its task starts */
+    }
+    CHECK_EQ(atomic_load(&s_lang_runs), 1);
+
+    CHECK_EQ(mc_lang_set("en"), MC_OK);
+    CHECK_STR(mc_shell_display_name(&s_lang_app), "Hello");
+    for (int i = 0; i < 20 && atomic_load(&s_lang_runs) < 2; i++) {
+        ui_steps(1); /* asks it to quit, then starts it again */
+    }
+    CHECK_EQ(atomic_load(&s_lang_runs), 2);
+    CHECK(mc_shell_running("test.lang"));
+    CHECK_STR(mc_shell_foreground(), "test.lang");
+
+    CHECK_EQ(mc_lang_set("de"), MC_OK);
+    for (int i = 0; i < 20 && atomic_load(&s_lang_runs) < 3; i++) {
+        ui_steps(1);
+    }
+    CHECK_EQ(atomic_load(&s_lang_runs), 3);
+    CHECK_EQ(mc_shell_stop("test.lang"), MC_OK);
+    CHECK(mc_tasks_wait_idle(3000));
+    mc_display_ui_lock();
+    mc_shell_leave_locked();
+    mc_display_ui_unlock();
+    CHECK_EQ(mc_shell_unregister("test.lang"), MC_OK);
 }

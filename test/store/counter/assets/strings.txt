@@ -1,0 +1,10 @@
+[de]
+title=Zähler
+sub=Läuft als WebAssembly in der Sandbox.
+reset=Zurücksetzen
+reached=Zählerstand {1} erreicht
+[en]
+title=Counter
+sub=Runs as WebAssembly in the sandbox.
+reset=Reset
+reached=Count {1} reached

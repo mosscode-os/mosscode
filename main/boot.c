@@ -16,6 +16,8 @@
 #include "mc_frontlight.h"
 #include "mc_fs.h"
 #include "mc_gate_os.h"
+#include "boot_texts.h"
+#include "mc_lang.h"
 #include "mc_log.h"
 #include "mc_mem.h"
 #include "mc_mesh.h"
@@ -511,7 +513,7 @@ static const mc_shell_app_t s_builtin_apps[] = {
 
 typedef struct {
     mc_shell_app_t app;
-    const char *description;
+    unsigned description; /* text in boot_texts */
     mc_err_t (*start)(void); /* its service: start, or start again */
     void (*stop)(void);
     void (*erase)(void);     /* its service's data, when removed without keeping data */
@@ -551,8 +553,7 @@ static void meshcore_erase(void)
 static const optional_app_t s_optional[] = {
     {
         .app = {.manifest = &app_meshcore_manifest, .main = app_meshcore_main},
-        .description = "Chat über LoRa mit allen MeshCore-Geräten in Reichweite: Direktnachrichten, Kanäle, "
-                       "Kontakte. Ohne sie bleibt das Funkmodul frei für eine andere Funk-App.",
+        .description = T_MESHCORE_DESCRIPTION,
         .start = meshcore_start,
         .stop = meshcore_stop,
         .erase = meshcore_erase,
@@ -624,11 +625,11 @@ static void optional_entry(const optional_app_t *o, mc_store_entry_t *out)
     bool installed = !is_removed(m->id);
     memset(out, 0, sizeof(*out));
     snprintf(out->id, sizeof(out->id), "%s", m->id);
-    snprintf(out->name, sizeof(out->name), "%s", m->name);
+    mc_text_copy(out->name, sizeof(out->name), mc_shell_display_name(m));
     snprintf(out->version, sizeof(out->version), "%s", m->version);
     snprintf(out->installed, sizeof(out->installed), "%s", installed ? m->version : "");
-    snprintf(out->category, sizeof(out->category), "Eingebaut");
-    snprintf(out->description, sizeof(out->description), "%s", o->description);
+    mc_text_copy(out->category, sizeof(out->category), mc_lang_text(&boot_texts, T_STORE_BUILTIN));
+    mc_text_copy(out->description, sizeof(out->description), mc_lang_text(&boot_texts, o->description));
     out->caps = m->caps;
     out->state = installed ? MC_STORE_INSTALLED : MC_STORE_AVAILABLE;
     out->verified = true;
@@ -705,6 +706,41 @@ static mc_err_t store_remove(const char *id, bool keep_data)
     return MC_OK;
 }
 
+static mc_err_t lang_get(char *buf, size_t size)
+{
+    char code[MC_LANG_CODE_MAX];
+    mc_lang_code(code);
+    return mc_text_copy(buf, size, code) == strlen(code) ? MC_OK : MC_ERR_BUF_TOO_SMALL;
+}
+
+static mc_err_t lang_info(uint32_t index, mc_gate_lang_t *out)
+{
+    mc_lang_info_t li;
+    mc_err_t err = mc_lang_info(index, &li);
+    if (err == MC_OK) {
+        snprintf(out->code, sizeof(out->code), "%s", li.code);
+        snprintf(out->name, sizeof(out->name), "%s", li.name);
+    }
+    return err;
+}
+
+/* Language listener: the fonts of a language pack extend the built-in ones
+ * (characters beyond Latin-1); built-in languages need none. */
+static void lang_fonts(void *ctx)
+{
+    (void)ctx;
+    for (int slot = 0; slot < MC_FONT_SLOTS; slot++) {
+        void *data = NULL;
+        size_t len = 0;
+        mc_err_t err = mc_lang_file_load(mc_display_font_file(slot), 1024u * 1024u, &data, &len);
+        if (err != MC_OK && err != MC_ERR_NOT_FOUND) {
+            MC_LOGW(TAG, "%s: %s", mc_display_font_file(slot), mc_err_name(err));
+        }
+        mc_display_font_extend(slot, data, len); /* NULL: back to the built-in font */
+        mc_lang_file_free(data);
+    }
+}
+
 void mc_boot(const mc_board_t *board)
 {
     mc_clock_init();
@@ -714,6 +750,7 @@ void mc_boot(const mc_board_t *board)
     if (err != MC_OK) {
         MC_LOGE(TAG, "settings unavailable: %s", mc_err_name(err));
     }
+    mc_lang_init(); /* a pack language follows once the packages are scanned */
     mc_crash_boot();
     removed_load();
 
@@ -724,6 +761,9 @@ void mc_boot(const mc_board_t *board)
         }
         if (err != MC_OK) {
             MC_LOGE(TAG, "display unavailable: %s", mc_err_name(err));
+        }
+        if (err == MC_OK) {
+            mc_lang_add_listener(lang_fonts, NULL); /* before the packages: a pack language loads with them */
         }
     } else {
         MC_LOGI(TAG, "no display panel yet");
@@ -826,6 +866,11 @@ void mc_boot(const mc_board_t *board)
         .time_from_epoch = mc_clock_local,
         .radio_get = radio_get,
         .radio_set = radio_set,
+        .lang_get = lang_get,
+        .app_text = mc_pkg_app_text,
+        .text = mc_lang_text,
+        .lang_info = lang_info,
+        .lang_set = mc_lang_set,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {

@@ -1,0 +1,5 @@
+# owner: os.boot
+# table: boot_texts
+# Texts of the composition root: built-in apps as the store shows them.
+store.builtin	Eingebaut	Built in
+meshcore.description	Chat über LoRa mit allen MeshCore-Geräten in Reichweite: Direktnachrichten, Kanäle, Kontakte. Ohne sie bleibt das Funkmodul frei für eine andere Funk-App.	Chat over LoRa with every MeshCore device in range: direct messages, channels, contacts. Without it the radio stays free for another radio app.

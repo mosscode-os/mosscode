@@ -31,6 +31,9 @@ IMPORT(mc_canvas_show) int32_t mc_canvas_show(int32_t on);
 IMPORT(mc_canvas_draw) int32_t mc_canvas_draw(int32_t x, int32_t y, int32_t w, int32_t h, const void *px, uint32_t len);
 IMPORT(mc_canvas_fill) int32_t mc_canvas_fill(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t level);
 IMPORT(mc_canvas_flush) int32_t mc_canvas_flush(void);
+/* gate ABI 0.14 */
+IMPORT(mc_lang_get) int32_t mc_lang_get(char *buf, uint32_t size);
+IMPORT(mc_text) int32_t mc_text(const char *key, char *buf, uint32_t size);
 
 #define BAD ((void *)0x20000) /* past the 64 KiB memory */
 #define INVALID (-1)
@@ -88,6 +91,14 @@ APP_MAIN
     /* files of the package need no capability; a test module has none */
     if (mc_asset_size("a.bin") != -6) return 54; /* MC_ERR_NOT_FOUND */
     if (mc_asset_read("a.bin", 0, buf, 16) != -6) return 55;
+
+    /* languages: free; a module without strings.txt gets its key back */
+    int32_t n = mc_lang_get((char *)buf, sizeof(buf));
+    if (!(n == 2 || n == NOT_SUPPORTED)) return 56;
+    if (mc_text("app.title", (char *)buf, sizeof(buf)) != -6) return 57;
+    if (buf[0] != 'a' || buf[8] != 'e' || buf[9] != 0) return 58;
+    mc_text("app.title", (char *)buf, 4);
+    if (buf[2] != 'p' || buf[3] != 0) return 59;
 
     /* free to read (the test OS may not provide them) */
     int32_t r = mc_power_info(buf);

@@ -1,0 +1,32 @@
+# Test pack for the simulator demo (not a complete translation).
+[os.shell]
+home.notifications=Powiadomienia
+home.clear_all=Wyczyść wszystko
+home.no_notifications=Brak powiadomień
+clock.no_alarm=Brak budzika
+clock.timer_off=Minutnik wyłączony
+[os.clock]
+weekday.mon=poniedziałek
+weekday.tue=wtorek
+weekday.wed=środa
+weekday.thu=czwartek
+weekday.fri=piątek
+weekday.sat=sobota
+weekday.sun=niedziela
+month.jan=stycznia
+month.feb=lutego
+month.mar=marca
+month.apr=kwietnia
+month.may=maja
+month.jun=czerwca
+month.jul=lipca
+month.aug=sierpnia
+month.sep=września
+month.oct=października
+month.nov=listopada
+month.dec=grudnia
+date.long={1}, {2} {3}
+[os.mosscode.settings]
+title=Ustawienia
+lang=Język
+lang.hint=Więcej języków w sklepie.

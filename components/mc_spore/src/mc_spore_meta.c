@@ -8,7 +8,7 @@
 
 static const char *TAG = "mc_spore";
 
-#define MANIFEST_TOKS 96
+#define MANIFEST_TOKS 192 /* room for names in several languages */
 
 static bool digits(const char *s, size_t n)
 {
@@ -140,7 +140,114 @@ static mc_err_t opt_string(const mc_json_t *doc, int obj, const char *key, char 
     return err;
 }
 
-mc_err_t mc_spore_manifest_parse(const char *json, size_t len, mc_spore_manifest_t *m)
+bool mc_spore_lang_valid(const char *code)
+{
+    if (!code) {
+        return false;
+    }
+    size_t n = strnlen(code, MC_SPORE_LANG_MAX), i = 0;
+    if (n >= MC_SPORE_LANG_MAX) {
+        return false;
+    }
+    while (i < n && code[i] >= 'a' && code[i] <= 'z') {
+        i++;
+    }
+    if (i < 2 || i > 3) {
+        return false;
+    }
+    if (i == n) {
+        return true;
+    }
+    if (code[i++] != '-' || i == n) {
+        return false;
+    }
+    for (; i < n; i++) {
+        if (!((code[i] >= 'a' && code[i] <= 'z') || (code[i] >= '0' && code[i] <= '9'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* "type": "app" (default) or "lang". */
+static mc_err_t get_type(const mc_json_t *doc, int obj, mc_spore_type_t *out)
+{
+    char type[8];
+    mc_err_t err = opt_string(doc, obj, "type", type, sizeof(type), "app");
+    if (err != MC_OK) {
+        return err;
+    }
+    if (strcmp(type, "app") == 0) {
+        *out = MC_SPORE_TYPE_APP;
+    } else if (strcmp(type, "lang") == 0) {
+        *out = MC_SPORE_TYPE_LANG;
+    } else {
+        return MC_ERR_INVALID_ARG;
+    }
+    return MC_OK;
+}
+
+/* Checks "i18n" ({code: {"name", "description"}}, all optional) and replaces
+ * name and description with the ones for @p lang: that language, else
+ * English unless lang is German, else the plain fields stay. */
+static mc_err_t get_i18n(const mc_json_t *doc, int obj, const char *lang, char *name, size_t name_size, char *desc,
+                         size_t desc_size)
+{
+    int i18n = mc_json_get(doc, obj, "i18n");
+    if (i18n < 0) {
+        return MC_OK;
+    }
+    if (mc_json_type(doc, i18n) != MC_JSON_OBJECT) {
+        return MC_ERR_INVALID_ARG;
+    }
+    int pick = -1, english = -1;
+    size_t k = (size_t)i18n + 1;
+    for (uint32_t i = 0; i < doc->toks[i18n].size; i++) {
+        char code[MC_SPORE_LANG_MAX], tmp[MC_SPORE_DESC_MAX];
+        int val = (int)k + 1;
+        if (mc_json_string(doc, (int)k, code, sizeof(code)) != MC_OK || !mc_spore_lang_valid(code) ||
+            mc_json_type(doc, val) != MC_JSON_OBJECT || doc->toks[val].size > 2) {
+            return MC_ERR_INVALID_ARG;
+        }
+        size_t members = 0;
+        mc_err_t err = mc_json_get_string(doc, val, "name", tmp, name_size);
+        if (err == MC_OK && (!tmp[0] || !display_text_ok(tmp))) {
+            err = MC_ERR_INVALID_ARG;
+        }
+        members += err == MC_OK;
+        if (err != MC_OK && err != MC_ERR_NOT_FOUND) {
+            return MC_ERR_INVALID_ARG;
+        }
+        err = mc_json_get_string(doc, val, "description", tmp, desc_size);
+        if (err == MC_OK && !display_text_ok(tmp)) {
+            err = MC_ERR_INVALID_ARG;
+        }
+        members += err == MC_OK;
+        if ((err != MC_OK && err != MC_ERR_NOT_FOUND) || members != doc->toks[val].size) {
+            return MC_ERR_INVALID_ARG; /* unknown member */
+        }
+        if (lang && strcmp(code, lang) == 0) {
+            pick = val;
+        } else if (strcmp(code, "en") == 0) {
+            english = val;
+        }
+        k = doc->toks[val].next;
+    }
+    if (pick < 0 && lang && strcmp(lang, "de") != 0) {
+        pick = english;
+    }
+    if (pick >= 0) {
+        if (mc_json_get(doc, pick, "name") >= 0) {
+            mc_json_get_string(doc, pick, "name", name, name_size);
+        }
+        if (mc_json_get(doc, pick, "description") >= 0) {
+            mc_json_get_string(doc, pick, "description", desc, desc_size);
+        }
+    }
+    return MC_OK;
+}
+
+mc_err_t mc_spore_manifest_parse(const char *json, size_t len, const char *lang, mc_spore_manifest_t *m)
 {
     if (!json || !m || len > MC_SPORE_MANIFEST_MAX) {
         return MC_ERR_INVALID_ARG;
@@ -154,6 +261,21 @@ mc_err_t mc_spore_manifest_parse(const char *json, size_t len, mc_spore_manifest
     int64_t v;
     if (mc_json_get_string(&doc, 0, "id", m->id, sizeof(m->id)) != MC_OK || !mc_app_id_valid(m->id)) {
         return fail("app.json", "id");
+    }
+    if (get_type(&doc, 0, &m->type) != MC_OK) {
+        return fail(m->id, "type");
+    }
+    bool is_lang = m->type == MC_SPORE_TYPE_LANG;
+    if (is_lang && (mc_json_get_string(&doc, 0, "lang", m->lang, sizeof(m->lang)) != MC_OK ||
+                    !mc_spore_lang_valid(m->lang) || strcmp(m->lang, "de") == 0 || strcmp(m->lang, "en") == 0)) {
+        return fail(m->id, "lang");
+    }
+    if (is_lang && (mc_json_get_string(&doc, 0, "lang_name", m->lang_name, sizeof(m->lang_name)) != MC_OK ||
+                    !m->lang_name[0] || !display_text_ok(m->lang_name))) {
+        return fail(m->id, "lang_name");
+    }
+    if (!is_lang && (mc_json_get(&doc, 0, "lang") >= 0 || mc_json_get(&doc, 0, "lang_name") >= 0)) {
+        return fail(m->id, "lang");
     }
     if (mc_json_get_string(&doc, 0, "name", m->name, sizeof(m->name)) != MC_OK || !m->name[0] ||
         !display_text_ok(m->name)) {
@@ -171,10 +293,13 @@ mc_err_t mc_spore_manifest_parse(const char *json, size_t len, mc_spore_manifest
         strcmp(m->entry, "app.json") == 0 || !m->entry[0] || m->entry[0] == '.') {
         return fail(m->id, "entry");
     }
-    if (get_caps(&doc, 0, m->caps, &m->cap_count) != MC_OK) {
+    if (get_caps(&doc, 0, m->caps, &m->cap_count) != MC_OK || (is_lang && m->cap_count)) {
         return fail(m->id, "caps");
     }
-    if (mc_json_get_int(&doc, 0, "psram_kib", 16, 4096, &v) != MC_OK) {
+    mc_err_t perr = mc_json_get_int(&doc, 0, "psram_kib", 16, 4096, &v);
+    if (perr == MC_ERR_NOT_FOUND && is_lang) {
+        v = 0; /* nothing runs */
+    } else if (perr != MC_OK) {
         return fail(m->id, "psram_kib");
     }
     m->psram_kib = (uint32_t)v;
@@ -200,6 +325,9 @@ mc_err_t mc_spore_manifest_parse(const char *json, size_t len, mc_spore_manifest
         !display_text_ok(m->description)) {
         return fail(m->id, "description");
     }
+    if (get_i18n(&doc, 0, lang, m->name, sizeof(m->name), m->description, sizeof(m->description)) != MC_OK) {
+        return fail(m->id, "i18n");
+    }
     return MC_OK;
 }
 
@@ -221,7 +349,7 @@ bool mc_spore_same_caps(const char (*a)[MC_SPORE_CAP_MAX], size_t na, const char
     return true;
 }
 
-static mc_err_t parse_entry(const mc_json_t *doc, int obj, mc_spore_catalog_entry_t *e)
+static mc_err_t parse_entry(const mc_json_t *doc, int obj, const char *lang, mc_spore_catalog_entry_t *e)
 {
     char hex[2 * MC_ED25519_SIG_LEN + 1];
     int64_t v;
@@ -243,6 +371,13 @@ static mc_err_t parse_entry(const mc_json_t *doc, int obj, mc_spore_catalog_entr
         return MC_ERR_INVALID_ARG;
     }
     e->size_kib = (uint32_t)v;
+    if (get_type(doc, obj, &e->type) != MC_OK ||
+        (e->type == MC_SPORE_TYPE_LANG &&
+         (mc_json_get_string(doc, obj, "lang", e->lang, sizeof(e->lang)) != MC_OK || !mc_spore_lang_valid(e->lang) ||
+          e->cap_count)) ||
+        get_i18n(doc, obj, lang, e->name, sizeof(e->name), e->description, sizeof(e->description)) != MC_OK) {
+        return MC_ERR_INVALID_ARG;
+    }
     if (mc_json_get_string(doc, obj, "sha256", hex, sizeof(hex)) != MC_OK ||
         mc_hex_decode(hex, e->sha256, sizeof(e->sha256)) != MC_OK ||
         mc_json_get_string(doc, obj, "sig", hex, sizeof(hex)) != MC_OK ||
@@ -252,7 +387,7 @@ static mc_err_t parse_entry(const mc_json_t *doc, int obj, mc_spore_catalog_entr
     return MC_OK;
 }
 
-mc_err_t mc_spore_catalog_parse(const char *json, size_t len, mc_spore_catalog_t *cat,
+mc_err_t mc_spore_catalog_parse(const char *json, size_t len, const char *lang, mc_spore_catalog_t *cat,
                                 mc_spore_catalog_entry_t *entries, size_t max, void *toks, size_t toks_size)
 {
     if (!json || !cat || (!entries && max) || !toks) {
@@ -277,7 +412,7 @@ mc_err_t mc_spore_catalog_parse(const char *json, size_t len, mc_spore_catalog_t
     cat->total = doc.toks[apps].size;
     for (size_t i = 0; i < cat->total && cat->count < max; i++) {
         mc_spore_catalog_entry_t *e = &entries[cat->count];
-        if (parse_entry(&doc, mc_json_elem(&doc, apps, i), e) != MC_OK) {
+        if (parse_entry(&doc, mc_json_elem(&doc, apps, i), lang, e) != MC_OK) {
             MC_LOGE(TAG, "catalog: entry %u skipped", (unsigned)i);
             continue;
         }

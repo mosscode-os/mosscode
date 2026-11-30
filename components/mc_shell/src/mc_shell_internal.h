@@ -18,6 +18,8 @@ typedef struct {
     uint32_t run;      /* counts the starts, so a late stop does not hit a new run */
     uint32_t stop_run; /* run that was asked to stop */
     bool killed;       /* stopped by force in this run */
+    bool relaunch;     /* start again once it ended (new language) */
+    bool relaunch_front; /* ... in the foreground */
     /* Page and widgets; created on the first UI call, only under the UI lock. */
     mc_shell_appui_t *ui;
     /* Full-screen picture (CANVAS); created by the first canvas call, same rules as ui. */
@@ -44,6 +46,16 @@ mc_err_t mc_shell_pop_event(mc_shell_entry_t *e, mc_ui_event_t *ev, uint32_t tim
 
 /* Sends QUIT and starts the timeout; safe from the UI thread. */
 void mc_shell_request_stop(mc_shell_entry_t *e);
+
+/* New language: every running app is asked to quit and starts again once it
+ * ended (the foreground one in the foreground). UI lock held. */
+void mc_shell_restart_apps_locked(void);
+/* Starts the apps of mc_shell_restart_apps_locked() that have ended. UI lock held. */
+void mc_shell_relaunch_locked(void);
+
+/* Task name of an app: the last part of its id, so it does not change with
+ * the language (crashes are matched by it after a reboot). */
+const char *mc_shell_task_name(const mc_app_manifest_t *m);
 
 /* Foreground handling, caller holds the UI lock. NULL shows the home screen. */
 void mc_shell_show_locked(mc_shell_entry_t *e);

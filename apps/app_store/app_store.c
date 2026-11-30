@@ -8,6 +8,10 @@
 #include <string.h>
 
 #include "app_store.h"
+#include "store_texts.h"
+
+static mc_app_t *s_app;
+#define T(id) mc_gate_text(s_app, &store_texts, T_##id)
 
 const mc_app_manifest_t app_store_manifest = {
     .id = "os.mosscode.store",
@@ -17,6 +21,8 @@ const mc_app_manifest_t app_store_manifest = {
     .psram_kib = 16,
     .stack_kib = 12, /* checking a package runs on this task */
     .icon = MC_ICON_DOWNLOAD,
+    .texts = &store_texts,
+    .name_text = T_TITLE,
 };
 
 enum { PAGE_SIZE = 6, MAX_IDS = 40 };
@@ -45,47 +51,47 @@ typedef struct {
 static const struct {
     mc_caps_t cap;
     bool critical;
-    const char *text;
+    unsigned text;
 } s_rights[] = {
-    {MC_CAP_LORA_TX, true, "Darf über Funk senden (Mesh)"},
-    {MC_CAP_SECRETS, true, "Darf auf Schlüssel und Passwörter zugreifen"},
-    {MC_CAP_BACKGROUND, true, "Darf im Hintergrund weiterlaufen"},
-    {MC_CAP_SYSTEM, true, "Darf Systemeinstellungen lesen und ändern"},
-    {MC_CAP_INSTALL, true, "Darf Apps installieren und entfernen"},
-    {MC_CAP_NET, false, "Darf ins Internet (WLAN)"},
-    {MC_CAP_LORA_RX, false, "Darf Funknachrichten empfangen"},
-    {MC_CAP_BT, false, "Darf Bluetooth nutzen"},
-    {MC_CAP_NFC, false, "Darf NFC-Karten lesen"},
-    {MC_CAP_SD, false, "Darf eigene Dateien auf der SD-Karte speichern"},
-    {MC_CAP_NOTIFY, false, "Darf Mitteilungen anzeigen"},
-    {MC_CAP_SENSORS, false, "Darf Lage- und Zeitsensoren lesen"},
-    {MC_CAP_AUDIO, false, "Darf Mikrofon und Summer nutzen"},
-    {MC_CAP_FRONTLIGHT, false, "Darf das Frontlicht steuern"},
-    {MC_CAP_EPD_REFRESH, false, "Darf den Bildschirm komplett neu aufbauen"},
-    {MC_CAP_CANVAS, false, "Darf frei auf den Bildschirm zeichnen"},
+    {MC_CAP_LORA_TX, true, T_RIGHT_LORA_TX},
+    {MC_CAP_SECRETS, true, T_RIGHT_SECRETS},
+    {MC_CAP_BACKGROUND, true, T_RIGHT_BACKGROUND},
+    {MC_CAP_SYSTEM, true, T_RIGHT_SYSTEM},
+    {MC_CAP_INSTALL, true, T_RIGHT_INSTALL},
+    {MC_CAP_NET, false, T_RIGHT_NET},
+    {MC_CAP_LORA_RX, false, T_RIGHT_LORA_RX},
+    {MC_CAP_BT, false, T_RIGHT_BT},
+    {MC_CAP_NFC, false, T_RIGHT_NFC},
+    {MC_CAP_SD, false, T_RIGHT_SD},
+    {MC_CAP_NOTIFY, false, T_RIGHT_NOTIFY},
+    {MC_CAP_SENSORS, false, T_RIGHT_SENSORS},
+    {MC_CAP_AUDIO, false, T_RIGHT_AUDIO},
+    {MC_CAP_FRONTLIGHT, false, T_RIGHT_FRONTLIGHT},
+    {MC_CAP_EPD_REFRESH, false, T_RIGHT_EPD_REFRESH},
+    {MC_CAP_CANVAS, false, T_RIGHT_CANVAS},
 };
 
 static const char *state_text(const mc_store_entry_t *e)
 {
     switch (e->state) {
-    case MC_STORE_INSTALLED: return "installiert";
-    case MC_STORE_UPDATE: return "Update";
-    case MC_STORE_NEEDS_OS: return "braucht neueres OS";
-    default: return "neu";
+    case MC_STORE_INSTALLED: return T(STATE_INSTALLED);
+    case MC_STORE_UPDATE: return T(STATE_UPDATE);
+    case MC_STORE_NEEDS_OS: return T(STATE_NEEDS_OS);
+    default: return T(STATE_NEW);
     }
 }
 
 static const char *error_text(mc_err_t err)
 {
     switch (err) {
-    case MC_ERR_DENIED: return "Das Paket ist nicht richtig signiert.";
-    case MC_ERR_INVALID_STATE: return "Die App läuft gerade. Bitte erst beenden.";
-    case MC_ERR_NOT_FOUND: return "Das Paket liegt nicht auf der SD-Karte.";
-    case MC_ERR_INVALID_ARG: return "Das Paket passt nicht zum Katalog.";
-    case MC_ERR_NOT_SUPPORTED: return "Braucht eine neuere Mosscode-Version.";
+    case MC_ERR_DENIED: return T(ERROR_DENIED);
+    case MC_ERR_INVALID_STATE: return T(ERROR_RUNNING);
+    case MC_ERR_NOT_FOUND: return T(ERROR_NOT_FOUND);
+    case MC_ERR_INVALID_ARG: return T(ERROR_MISMATCH);
+    case MC_ERR_NOT_SUPPORTED: return T(ERROR_UNSUPPORTED);
     case MC_ERR_FULL:
-    case MC_ERR_NO_MEM: return "Kein Platz auf der SD-Karte oder im Speicher.";
-    default: return "Das hat nicht geklappt.";
+    case MC_ERR_NO_MEM: return T(ERROR_FULL);
+    default: return T(ERROR_OTHER);
     }
 }
 
@@ -101,7 +107,11 @@ static void format_date(int64_t t, char *buf, size_t size)
     int d = (int)(doy - (153 * mp + 2) / 5 + 1);
     int m = (int)(mp < 10 ? mp + 3 : mp - 9);
     int y = (int)(yoe + era * 400 + (m <= 2));
-    snprintf(buf, size, "%02d.%02d.%04d", d, m, y);
+    char dd[8], mm[8], yy[8];
+    snprintf(dd, sizeof(dd), "%02d", d);
+    snprintf(mm, sizeof(mm), "%02d", m);
+    snprintf(yy, sizeof(yy), "%04d", y);
+    mc_text_fmt(buf, size, T(DATE), dd, mm, yy);
 }
 
 /* ---- page building -------------------------------------------------------- */
@@ -136,15 +146,20 @@ static void load_catalog(store_t *s)
 static void show_rights(store_t *s, mc_ui_id_t card, mc_caps_t caps)
 {
     if (!caps) {
-        add(s, card, MC_UI_TEXT, "Braucht keine besonderen Rechte.");
+        add(s, card, MC_UI_TEXT, T(RIGHT_NONE));
         return;
     }
     mc_ui_id_t list = add(s, card, MC_UI_LIST, NULL);
     for (int pass = 0; pass < 2; pass++) { /* critical rights first */
         for (size_t i = 0; i < sizeof(s_rights) / sizeof(s_rights[0]); i++) {
             if ((caps & s_rights[i].cap) && s_rights[i].critical == (pass == 0)) {
-                char t[80];
-                snprintf(t, sizeof(t), "%s%s", s_rights[i].text, s_rights[i].critical ? "\nWichtig" : "");
+                char t[96];
+                const char *text = mc_gate_text(s_app, &store_texts, s_rights[i].text);
+                if (s_rights[i].critical) {
+                    mc_text_fmt(t, sizeof(t), T(RIGHT_CRITICAL), text);
+                } else {
+                    mc_text_copy(t, sizeof(t), text);
+                }
                 mc_gate_ui_set_icon(s->app, add(s, list, MC_UI_LIST_ITEM, t),
                                     s_rights[i].critical ? MC_ICON_WARNING : MC_ICON_CHECK);
             }
@@ -152,42 +167,54 @@ static void show_rights(store_t *s, mc_ui_id_t card, mc_caps_t caps)
     }
 }
 
+/* Apps first, then the language packs under their own heading. */
 static void build_list(store_t *s, bool mine)
 {
-    mc_ui_id_t list = add(s, MC_UI_ROOT, MC_UI_LIST, NULL);
-    uint32_t first = s->page * PAGE_SIZE;
+    uint32_t first = s->page * PAGE_SIZE, pos = 0;
     bool more = false;
-    for (uint32_t i = first;; i++) {
-        mc_store_entry_t e;
-        mc_err_t err = mine ? mc_gate_store_installed(s->app, i, &e) : mc_gate_store_entry(s->app, i, &e);
-        if (err != MC_OK) {
-            break;
+    for (int pass = 0; pass < 2 && !more; pass++) {
+        mc_ui_id_t list = 0;
+        for (uint32_t i = 0;; i++) {
+            mc_store_entry_t e;
+            mc_err_t err = mine ? mc_gate_store_installed(s->app, i, &e) : mc_gate_store_entry(s->app, i, &e);
+            if (err != MC_OK) {
+                break;
+            }
+            if (e.is_lang != (pass == 1) || pos++ < first) {
+                continue;
+            }
+            if (s->n_items >= PAGE_SIZE) {
+                more = true;
+                break;
+            }
+            if (!list) {
+                if (pass == 1) {
+                    add(s, MC_UI_ROOT, MC_UI_HEADING, T(LANGUAGES));
+                }
+                list = add(s, MC_UI_ROOT, MC_UI_LIST, NULL);
+            }
+            char t[96];
+            if (e.state == MC_STORE_UPDATE) {
+                mc_text_fmt(t, sizeof(t), T(ITEM_UPDATE), e.name, e.installed, e.version);
+            } else {
+                mc_text_fmt(t, sizeof(t), T(ITEM_VERSION), e.name, e.version, state_text(&e));
+            }
+            s->item_index[s->n_items] = i;
+            mc_ui_id_t item = add(s, list, MC_UI_LIST_ITEM, t);
+            mc_gate_ui_set_icon(s->app, item, e.state == MC_STORE_INSTALLED ? MC_ICON_CHECK
+                                              : e.state == MC_STORE_UPDATE  ? MC_ICON_REFRESH
+                                                                            : MC_ICON_DOWNLOAD);
+            s->items[s->n_items++] = item;
         }
-        if (i >= first + PAGE_SIZE) {
-            more = true;
-            break;
-        }
-        char t[96];
-        if (e.state == MC_STORE_UPDATE) {
-            snprintf(t, sizeof(t), "%s\nUpdate %s → %s", e.name, e.installed, e.version);
-        } else {
-            snprintf(t, sizeof(t), "%s\nVersion %s · %s", e.name, e.version, state_text(&e));
-        }
-        s->item_index[s->n_items] = i;
-        mc_ui_id_t item = add(s, list, MC_UI_LIST_ITEM, t);
-        mc_gate_ui_set_icon(s->app, item, e.state == MC_STORE_INSTALLED ? MC_ICON_CHECK
-                                          : e.state == MC_STORE_UPDATE  ? MC_ICON_REFRESH
-                                                                        : MC_ICON_DOWNLOAD);
-        s->items[s->n_items++] = item;
     }
     if (s->n_items == 0) {
-        add(s, MC_UI_ROOT, MC_UI_TEXT, mine ? "Keine Apps zum Entfernen." : "Der Katalog ist leer.");
+        add(s, MC_UI_ROOT, MC_UI_TEXT, mine ? T(LIST_EMPTY_MINE) : T(LIST_EMPTY));
     }
     if (s->page > 0) {
-        s->prev = add(s, MC_UI_ROOT, MC_UI_BUTTON, "← Vorige Seite");
+        s->prev = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(PAGE_PREV));
     }
     if (more) {
-        s->next = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Nächste Seite →");
+        s->next = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(PAGE_NEXT));
     }
 }
 
@@ -195,32 +222,33 @@ static void show_browse(store_t *s)
 {
     clear(s);
     s->screen = SCR_BROWSE;
-    add(s, MC_UI_ROOT, MC_UI_HEADING, "Store");
+    add(s, MC_UI_ROOT, MC_UI_HEADING, T(TITLE));
     char t[96];
     if (s->loaded) {
         char date[16];
         format_date(s->info.timestamp, date, sizeof(date));
-        snprintf(t, sizeof(t), "Katalog „%s“ vom %s · %u %s", s->info.name, date, (unsigned)s->info.count,
-                 s->info.count == 1 ? "App" : "Apps");
+        char count[16];
+        snprintf(count, sizeof(count), "%u", (unsigned)s->info.count);
+        mc_text_fmt(t, sizeof(t), s->info.count == 1 ? T(CATALOG_ONE) : T(CATALOG_OTHER), s->info.name, date, count);
         add(s, MC_UI_ROOT, MC_UI_TEXT, t);
     } else {
         add(s, MC_UI_ROOT, MC_UI_TEXT,
-            s->load_err == MC_ERR_NOT_FOUND ? "Kein Katalog auf der SD-Karte (store/index.json)."
-            : s->load_err == MC_ERR_DENIED ? "Der Katalog ist nicht richtig signiert oder veraltet."
-                                           : "Der Katalog lässt sich nicht lesen.");
+            s->load_err == MC_ERR_NOT_FOUND ? T(CATALOG_MISSING)
+            : s->load_err == MC_ERR_DENIED ? T(CATALOG_DENIED)
+                                           : T(CATALOG_UNREADABLE));
     }
     build_list(s, false); /* built-in apps show even without a catalog */
-    s->mine = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Meine Apps");
-    s->reload = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Katalog neu laden");
+    s->mine = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(MINE));
+    s->reload = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(RELOAD));
 }
 
 static void show_mine(store_t *s)
 {
     clear(s);
     s->screen = SCR_MINE;
-    add(s, MC_UI_ROOT, MC_UI_HEADING, "Meine Apps");
+    add(s, MC_UI_ROOT, MC_UI_HEADING, T(MINE));
     build_list(s, true);
-    s->back_btn = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Zurück");
+    s->back_btn = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(BACK));
 }
 
 static void show_detail(store_t *s)
@@ -232,36 +260,42 @@ static void show_detail(store_t *s)
     mc_ui_id_t card = add(s, MC_UI_ROOT, MC_UI_CARD, NULL);
     char t[96];
     if (e->size_kib) {
-        snprintf(t, sizeof(t), "Version %s · %u KiB%s%s", e->version, (unsigned)e->size_kib,
-                 e->category[0] ? " · " : "", e->category);
+        char kib[16];
+        snprintf(kib, sizeof(kib), "%u", (unsigned)e->size_kib);
+        mc_text_fmt(t, sizeof(t), T(DETAIL_SIZE), e->version, kib);
     } else { /* built in: no package */
-        snprintf(t, sizeof(t), "Version %s%s%s", e->version, e->category[0] ? " · " : "", e->category);
+        mc_text_fmt(t, sizeof(t), T(DETAIL_BUILTIN), e->version);
+    }
+    if (e->category[0]) {
+        snprintf(t + strlen(t), sizeof(t) - strlen(t), " · %s", e->category);
     }
     add(s, card, MC_UI_DIVIDER, t);
     if (e->installed[0]) {
-        snprintf(t, sizeof(t), "Installiert: %s%s", e->installed, e->verified ? "" : " (ohne Signatur)");
+        mc_text_fmt(t, sizeof(t), e->verified ? T(DETAIL_INSTALLED) : T(DETAIL_INSTALLED_UNSIGNED), e->installed);
         add(s, card, MC_UI_TEXT, t);
     }
     if (e->description[0]) {
         add(s, card, MC_UI_TEXT, e->description);
     }
-    card = add(s, MC_UI_ROOT, MC_UI_CARD, NULL);
-    add(s, card, MC_UI_HEADING, "Rechte");
-    show_rights(s, card, e->caps);
+    if (!e->is_lang) { /* a language pack has no permissions */
+        card = add(s, MC_UI_ROOT, MC_UI_CARD, NULL);
+        add(s, card, MC_UI_HEADING, T(RIGHTS));
+        show_rights(s, card, e->caps);
+    }
     if (s->status[0]) {
         add(s, MC_UI_ROOT, MC_UI_TEXT, s->status);
     }
     if (e->state == MC_STORE_AVAILABLE) {
-        s->action = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Installieren");
+        s->action = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(INSTALL));
     } else if (e->state == MC_STORE_UPDATE) {
-        s->action = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Aktualisieren");
+        s->action = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(UPDATE));
     } else if (e->state == MC_STORE_NEEDS_OS && !e->installed[0]) {
-        add(s, MC_UI_ROOT, MC_UI_TEXT, "Braucht eine neuere Mosscode-Version.");
+        add(s, MC_UI_ROOT, MC_UI_TEXT, T(ERROR_UNSUPPORTED));
     }
     if (e->installed[0]) {
-        s->remove = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Entfernen");
+        s->remove = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(REMOVE));
     }
-    s->back_btn = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Zurück");
+    s->back_btn = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(BACK));
 }
 
 static void show_confirm_install(store_t *s)
@@ -270,20 +304,22 @@ static void show_confirm_install(store_t *s)
     clear(s);
     s->screen = SCR_CONFIRM_INSTALL;
     char t[96];
-    snprintf(t, sizeof(t), "„%s“ %s?", e->name, e->state == MC_STORE_UPDATE ? "aktualisieren" : "installieren");
+    mc_text_fmt(t, sizeof(t), e->state == MC_STORE_UPDATE ? T(CONFIRM_UPDATE) : T(CONFIRM_INSTALL), e->name);
     add(s, MC_UI_ROOT, MC_UI_HEADING, t);
-    mc_ui_id_t card = add(s, MC_UI_ROOT, MC_UI_CARD, NULL);
-    if (e->state == MC_STORE_UPDATE) {
-        add(s, card, MC_UI_TEXT, e->new_caps ? "Die neue Version möchte zusätzlich:" : "Keine neuen Rechte.");
+    mc_ui_id_t card = e->is_lang ? 0 : add(s, MC_UI_ROOT, MC_UI_CARD, NULL); /* no permissions to show */
+    if (e->is_lang) {
+        /* nothing to confirm but the install itself */
+    } else if (e->state == MC_STORE_UPDATE) {
+        add(s, card, MC_UI_TEXT, e->new_caps ? T(CONFIRM_NEW_RIGHTS) : T(CONFIRM_NO_NEW_RIGHTS));
         if (e->new_caps) {
             show_rights(s, card, e->new_caps);
         }
     } else {
-        add(s, card, MC_UI_TEXT, "Die App darf dann:");
+        add(s, card, MC_UI_TEXT, T(CONFIRM_RIGHTS));
         show_rights(s, card, e->caps);
     }
-    s->confirm = add(s, MC_UI_ROOT, MC_UI_BUTTON, e->caps ? "Erlauben und installieren" : "Installieren");
-    s->cancel = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Abbrechen");
+    s->confirm = add(s, MC_UI_ROOT, MC_UI_BUTTON, e->caps ? T(CONFIRM_ALLOW) : T(INSTALL));
+    s->cancel = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(CANCEL));
 }
 
 static void show_confirm_remove(store_t *s)
@@ -291,11 +327,11 @@ static void show_confirm_remove(store_t *s)
     clear(s);
     s->screen = SCR_CONFIRM_REMOVE;
     char t[96];
-    snprintf(t, sizeof(t), "„%s“ entfernen?", s->cur.name);
+    mc_text_fmt(t, sizeof(t), T(CONFIRM_REMOVE), s->cur.name);
     add(s, MC_UI_ROOT, MC_UI_HEADING, t);
-    s->keep = add(s, MC_UI_ROOT, MC_UI_SWITCH, "Daten behalten");
-    s->confirm = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Entfernen");
-    s->cancel = add(s, MC_UI_ROOT, MC_UI_BUTTON, "Abbrechen");
+    s->keep = add(s, MC_UI_ROOT, MC_UI_SWITCH, T(KEEP_DATA));
+    s->confirm = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(REMOVE));
+    s->cancel = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(CANCEL));
 }
 
 /* Reloads the current app's entry after a change (catalog first, else installed). */
@@ -362,17 +398,17 @@ static void on_click(store_t *s, mc_ui_id_t id)
     } else if (id == s->cancel) {
         show_detail(s);
     } else if (id == s->confirm && s->screen == SCR_CONFIRM_INSTALL) {
-        mc_gate_ui_set_text(s->app, s->confirm, "Wird installiert …");
+        mc_gate_ui_set_text(s->app, s->confirm, T(INSTALLING));
         mc_err_t err = mc_gate_store_install(s->app, s->cur.id);
         snprintf(s->status, sizeof(s->status), "%s",
-                 err == MC_OK ? "Installiert. Die App ist jetzt auf dem Startbildschirm." : error_text(err));
+                 err == MC_OK ? (s->cur.is_lang ? T(INSTALLED_LANG) : T(INSTALLED)) : error_text(err));
         refresh_cur(s);
         show_detail(s);
     } else if (id == s->confirm && s->screen == SCR_CONFIRM_REMOVE) {
         int32_t keep = 0;
         mc_gate_ui_get_value(s->app, s->keep, &keep);
         mc_err_t err = mc_gate_store_remove(s->app, s->cur.id, keep != 0);
-        snprintf(s->status, sizeof(s->status), "%s", err == MC_OK ? "Entfernt." : error_text(err));
+        snprintf(s->status, sizeof(s->status), "%s", err == MC_OK ? T(REMOVED) : error_text(err));
         refresh_cur(s);
         show_detail(s);
     } else {
@@ -398,6 +434,7 @@ mc_err_t app_store_main(mc_app_t *app)
         return MC_ERR_NO_MEM;
     }
     memset(s, 0, sizeof(*s));
+    s_app = app;
     s->app = app;
     load_catalog(s);
     mc_ui_id_t probe = 0; /* is there a display? */

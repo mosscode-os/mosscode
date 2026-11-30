@@ -12,6 +12,8 @@ int main(void)
     RUN(test_mem);
     RUN(test_mem_realloc);
     RUN(test_settings);
+    RUN(test_text_fmt);
+    RUN(test_lang);
     RUN(test_clock);
     RUN(test_frontlight);
     RUN(test_crash);
@@ -19,6 +21,7 @@ int main(void)
     RUN(test_display_gray);
     RUN(test_display);
     RUN(test_display_lvgl);
+    RUN(test_lang_font);
     RUN(test_gate);
     RUN(test_app_hello);
 #ifdef MC_TEST_WASM
@@ -34,6 +37,7 @@ int main(void)
     RUN(test_shell_app_ui);
     RUN(test_shell_canvas);
     RUN(test_shell_stop_timeout);
+    RUN(test_shell_lang);
 #ifdef MC_TEST_WASM
     RUN(test_wasm_lifecycle);
 #endif

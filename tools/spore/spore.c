@@ -4,6 +4,7 @@
  *
  *   spore keygen KEY                 new key pair: KEY (secret seed, hex) and KEY.pub
  *   spore pack DIR [-o OUT]          DIR/app.json + module (+ files in DIR/assets) -> <id>-<version>.spore
+ *                                    (a language pack: app.json + assets, no module)
  *   spore sign KEY FILE              FILE.sig: Ed25519 over SHA-256(FILE), hex
  *   spore verify PUB FILE [SIG]      checks FILE.sig (exit 0 = valid)
  *   spore index --name N --key KEY --url-base URL --out DIR [--timestamp T] PKG...
@@ -26,6 +27,8 @@
 
 #include "mc_caps.h"
 #include "mc_crypto.h"
+#include "mc_json.h"
+#include "mc_lang_text.h"
 #include "mc_spore.h"
 
 #define MAX_FILE (4u * 1024u * 1024u)
@@ -162,6 +165,70 @@ static int check_manifest(const mc_spore_manifest_t *m)
     return 0;
 }
 
+/* Checks assets/strings.txt: every line valid; sections are languages (apps)
+ * or owners (language packs); in an app, a key uses the same placeholders in
+ * every language. */
+static int check_strings(const uint8_t *data, size_t len, bool lang_pack)
+{
+    if (len > (lang_pack ? 128u * 1024u : 32u * 1024u)) {
+        return die("strings.txt: too large%s", "");
+    }
+    char *txt = malloc(len + 1);
+    if (!txt) {
+        return die("out of memory%s", "");
+    }
+    memcpy(txt, data, len);
+    size_t candidates = 0, sections = 0;
+    for (size_t i = 0; i < len;) {
+        size_t e = i;
+        while (e < len && txt[e] != '\n') {
+            e++;
+        }
+        size_t n = e - i;
+        if (n && txt[i + n - 1] == '\r') {
+            n--;
+        }
+        if (n && txt[i] != '#') {
+            candidates++;
+            sections += txt[i] == '[';
+        }
+        i = e + 1;
+    }
+    size_t max = mc_lang_text_count(txt, len);
+    mc_lang_text_entry_t *es = calloc(max, sizeof(*es));
+    mc_lang_text_iter_t it;
+    mc_lang_text_iter_init(&it, txt, len);
+    size_t count = 0;
+    while (es && count < max && mc_lang_text_next_inplace(&it, &es[count])) {
+        count++;
+    }
+    int rc = 0;
+    if (!es) {
+        rc = die("out of memory%s", "");
+    } else if (count + sections != candidates) {
+        rc = die("strings.txt: %s", "a line is not a valid [section] or key=text (UTF-8, escapes \\n \\\\)");
+    }
+    for (size_t a = 0; !rc && a < count; a++) {
+        bool ok = lang_pack ? mc_app_id_valid(es[a].section) : mc_spore_lang_valid(es[a].section);
+        if (!ok) {
+            rc = die("strings.txt: section [%s] is no language code (apps) or app id (language packs)",
+                     es[a].section);
+        }
+        for (size_t b = 0; !rc && !lang_pack && b < a; b++) {
+            if (strcmp(es[a].key, es[b].key) == 0 && strcmp(es[a].section, es[b].section) != 0 &&
+                mc_text_placeholders(es[a].value) != mc_text_placeholders(es[b].value)) {
+                rc = die("strings.txt: %s has other placeholders in another language", es[a].key);
+            }
+            if (strcmp(es[a].key, es[b].key) == 0 && strcmp(es[a].section, es[b].section) == 0) {
+                rc = die("strings.txt: %s twice in one section", es[a].key);
+            }
+        }
+    }
+    free(es);
+    free(txt);
+    return rc;
+}
+
 static int cmd_pack(const char *dir, const char *out)
 {
     char path[1024];
@@ -172,22 +239,29 @@ static int cmd_pack(const char *dir, const char *out)
         return die("cannot read %s", path);
     }
     mc_spore_manifest_t m;
-    if (mc_spore_manifest_parse((const char *)json, jlen, &m) != MC_OK || check_manifest(&m)) {
+    if (mc_spore_manifest_parse((const char *)json, jlen, NULL, &m) != MC_OK || check_manifest(&m)) {
         return die("%s: invalid manifest", path);
     }
-    snprintf(path, sizeof(path), "%s/%s", dir, m.entry);
-    uint8_t *wasm = read_all(path, &wlen);
-    if (!wasm || wlen < 8 || memcmp(wasm, "\0asm", 4) != 0) {
-        free(json);
-        free(wasm);
-        return die("%s: missing or not a WebAssembly module", path);
+    bool lang_pack = m.type == MC_SPORE_TYPE_LANG;
+    uint8_t *wasm = NULL;
+    if (!lang_pack) {
+        snprintf(path, sizeof(path), "%s/%s", dir, m.entry);
+        wasm = read_all(path, &wlen);
+        if (!wasm || wlen < 8 || memcmp(wasm, "\0asm", 4) != 0) {
+            free(json);
+            free(wasm);
+            return die("%s: missing or not a WebAssembly module", path);
+        }
     }
 
     mc_spore_file_t files[MC_SPORE_MAX_ENTRIES];
     static char names[MC_SPORE_MAX_ENTRIES][MC_SPORE_NAME_MAX];
     size_t n = 0;
+    bool has_strings = false;
     files[n++] = (mc_spore_file_t){"app.json", json, jlen};
-    files[n++] = (mc_spore_file_t){m.entry, wasm, wlen};
+    if (wasm) {
+        files[n++] = (mc_spore_file_t){m.entry, wasm, wlen};
+    }
     size_t total = jlen + wlen;
     snprintf(path, sizeof(path), "%s/assets", dir);
     DIR *d = opendir(path);
@@ -209,12 +283,21 @@ static int cmd_pack(const char *dir, const char *out)
         if (!a) {
             return die("cannot read %s", ap);
         }
+        if (strcmp(e->d_name, "strings.txt") == 0) {
+            has_strings = true;
+            if (check_strings(a, alen, lang_pack)) {
+                return 1;
+            }
+        }
         files[n] = (mc_spore_file_t){names[n], a, alen};
         n++;
         total += alen;
     }
     if (d) {
         closedir(d);
+    }
+    if (lang_pack && !has_strings) {
+        return die("%s: a language pack needs assets/strings.txt", dir);
     }
     size_t cap = total + 4096;
     uint8_t *pkg = malloc(cap);
@@ -329,11 +412,36 @@ static int read_pkg_manifest(const uint8_t *pkg, size_t len, mc_spore_manifest_t
     const mc_spore_entry_t *e = mc_spore_find(&dir, "app.json");
     static char json[MC_SPORE_MANIFEST_MAX];
     if (!e || mc_spore_read_entry(mem_read, mem, e, json, sizeof(json)) != MC_OK ||
-        mc_spore_manifest_parse(json, e->size, m) != MC_OK || check_manifest(m)) {
+        mc_spore_manifest_parse(json, e->size, NULL, m) != MC_OK || check_manifest(m)) {
         return 1;
+    }
+    if (m->type == MC_SPORE_TYPE_LANG) {
+        return !mc_spore_find(&dir, "assets/strings.txt");
     }
     const mc_spore_entry_t *w = mc_spore_find(&dir, m->entry);
     return !w || w->size < 8;
+}
+
+/* Copies the "i18n" object of the package's app.json as it is (it was
+ * checked when the manifest was parsed). */
+static void write_i18n(FILE *f, const uint8_t *pkg, size_t len)
+{
+    const uint8_t *mem[2] = {pkg, pkg + len};
+    mc_spore_dir_t dir;
+    static char json[MC_SPORE_MANIFEST_MAX];
+    static mc_json_tok_t toks[512];
+    const mc_spore_entry_t *e = NULL;
+    mc_json_t doc;
+    if (mc_spore_open(mem_read, mem, (uint32_t)len, &dir) != MC_OK || !(e = mc_spore_find(&dir, "app.json")) ||
+        mc_spore_read_entry(mem_read, mem, e, json, sizeof(json)) != MC_OK ||
+        mc_json_parse(&doc, json, e->size, toks, sizeof(toks) / sizeof(toks[0])) != MC_OK) {
+        return;
+    }
+    int i18n = mc_json_get(&doc, 0, "i18n");
+    if (mc_json_type(&doc, i18n) == MC_JSON_OBJECT) {
+        fprintf(f, ",\n     \"i18n\": %.*s", (int)(doc.toks[i18n].end - doc.toks[i18n].start),
+                json + doc.toks[i18n].start);
+    }
 }
 
 static int cmd_index(int argc, char **argv)
@@ -394,6 +502,9 @@ static int cmd_index(int argc, char **argv)
         }
         fprintf(f, "%s\n    {\"id\": ", k > i ? "," : "");
         json_str(f, m.id);
+        if (m.type == MC_SPORE_TYPE_LANG) {
+            fprintf(f, ", \"type\": \"lang\", \"lang\": \"%s\"", m.lang);
+        }
         fprintf(f, ", \"name\": ");
         json_str(f, m.name);
         fprintf(f, ", \"version\": \"%s\", \"os_min\": \"%s\",\n     \"caps\": [", m.version, m.os_min);
@@ -404,6 +515,7 @@ static int cmd_index(int argc, char **argv)
         json_str(f, m.category);
         fprintf(f, ",\n     \"description\": ");
         json_str(f, m.description);
+        write_i18n(f, pkg, len);
         fprintf(f, ",\n     \"url\": ");
         json_str(f, url);
         fprintf(f, ",\n     \"sha256\": \"%s\",\n     \"sig\": \"%s\"}", hhex, shex);
@@ -438,6 +550,9 @@ static int cmd_info(const char *file)
            m.name, m.version, m.os_min, m.entry, (unsigned)m.psram_kib);
     for (size_t c = 0; c < m.cap_count; c++) {
         printf(" %s", m.caps[c]);
+    }
+    if (m.type == MC_SPORE_TYPE_LANG) {
+        printf("\ntype:     language pack %s (%s)", m.lang, m.lang_name);
     }
     printf("\nsize:     %zu bytes\nsha256:   %s\n", len, hex);
     return 0;

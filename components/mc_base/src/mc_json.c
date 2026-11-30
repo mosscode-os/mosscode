@@ -55,41 +55,6 @@ static int hex4(const char *s)
     return v;
 }
 
-/* Length of the UTF-8 sequence at @p s (at most @p avail bytes), 0 if invalid. */
-static size_t utf8_seq(const unsigned char *s, size_t avail)
-{
-    unsigned c = s[0];
-    size_t n;
-    uint32_t cp;
-    if (c < 0x80) {
-        return 1;
-    } else if (c >= 0xC2 && c <= 0xDF) {
-        n = 2;
-        cp = c & 0x1F;
-    } else if (c >= 0xE0 && c <= 0xEF) {
-        n = 3;
-        cp = c & 0x0F;
-    } else if (c >= 0xF0 && c <= 0xF4) {
-        n = 4;
-        cp = c & 0x07;
-    } else {
-        return 0;
-    }
-    if (avail < n) {
-        return 0;
-    }
-    for (size_t i = 1; i < n; i++) {
-        if ((s[i] & 0xC0) != 0x80) {
-            return 0;
-        }
-        cp = (cp << 6) | (s[i] & 0x3F);
-    }
-    if ((n == 3 && cp < 0x800) || (n == 4 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF)) {
-        return 0; /* overlong, out of range or surrogate */
-    }
-    return n;
-}
-
 /* p->pos at the opening quote. Keys may not contain escapes. */
 static bool parse_string(parser_t *p, bool is_key)
 {
@@ -140,7 +105,7 @@ static bool parse_string(parser_t *p, bool is_key)
             p->pos += 2;
             continue;
         }
-        size_t n = utf8_seq((const unsigned char *)p->s + p->pos, p->len - p->pos);
+        size_t n = mc_utf8_seq((const unsigned char *)p->s + p->pos, p->len - p->pos);
         if (!n) {
             return false;
         }

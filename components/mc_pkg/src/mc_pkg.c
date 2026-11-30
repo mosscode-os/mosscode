@@ -2,10 +2,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "mc_display.h"
 #include "mc_fs.h"
 #include "mc_log.h"
 #include "mc_mem.h"
 #include "mc_mutex.h"
+#include "mc_lang.h"
+#include "mc_lang_text.h"
 #include "mc_pkg_internal.h"
 #include "mc_settings.h"
 
@@ -149,7 +152,9 @@ static mc_err_t read_manifest(const char *path, const mc_spore_dir_t *dir, mc_sp
         err = mc_fs_read_file(path, json, MC_SPORE_MANIFEST_MAX, &len);
     }
     if (err == MC_OK) {
-        err = mc_spore_manifest_parse(json, len, out);
+        char lang[MC_LANG_CODE_MAX];
+        mc_lang_code(lang);
+        err = mc_spore_manifest_parse(json, len, lang, out);
     }
     pkg_free(json);
     return err;
@@ -170,16 +175,17 @@ mc_err_t pkg_check_spore(pkg_t *p, const char *spore, bool verified)
     if (err == MC_OK) {
         err = read_manifest(spore, dir, &p->sm);
     }
-    const mc_spore_entry_t *mod = err == MC_OK ? mc_spore_find(dir, p->sm.entry) : NULL;
-    if (err == MC_OK && (!mod || mod->size < 8)) {
+    bool is_lang = err == MC_OK && p->sm.type == MC_SPORE_TYPE_LANG;
+    const mc_spore_entry_t *mod = err == MC_OK && !is_lang ? mc_spore_find(dir, p->sm.entry) : NULL;
+    if (err == MC_OK && !is_lang && (!mod || mod->size < 8)) {
         MC_LOGE(TAG, "%s: module %s missing", p->sm.id, p->sm.entry);
         err = MC_ERR_INVALID_ARG;
     }
     if (err == MC_OK) {
         uint32_t crc = 0;
         snprintf(p->path, sizeof(p->path), "%s", spore);
-        p->module_off = mod->offset;
-        p->module_size = mod->size;
+        p->module_off = mod ? mod->offset : 0;
+        p->module_size = mod ? mod->size : 0;
         p->asset_count = 0;
         for (size_t i = 0; i < dir->count; i++) {
             const mc_spore_entry_t *a = &dir->entries[i];
@@ -196,9 +202,11 @@ mc_err_t pkg_check_spore(pkg_t *p, const char *spore, bool verified)
             t->offset = a->offset;
             t->size = a->size;
         }
-        err = pkg_hash_range(spore, mod->offset, mod->size, p->module_hash, &crc);
-        if (err == MC_OK && crc != mod->crc32) {
-            err = MC_ERR_INVALID_ARG;
+        if (mod) {
+            err = pkg_hash_range(spore, mod->offset, mod->size, p->module_hash, &crc);
+            if (err == MC_OK && crc != mod->crc32) {
+                err = MC_ERR_INVALID_ARG;
+            }
         }
     }
     pkg_free(dir);
@@ -255,6 +263,10 @@ mc_err_t pkg_check_dir(const char *id, pkg_t *p)
             return MC_ERR_NOT_FOUND;
         }
         err = read_manifest(path, NULL, &p->sm);
+        if (err == MC_OK && p->sm.type == MC_SPORE_TYPE_LANG) {
+            MC_LOGE(TAG, "%s: language packs load only as a package", id);
+            err = MC_ERR_INVALID_ARG;
+        }
         if (err == MC_OK && !pkg_path(p->path, id, p->sm.entry)) {
             err = MC_ERR_INVALID_ARG;
         }
@@ -440,6 +452,10 @@ mc_err_t pkg_activate_locked(pkg_t *p)
         MC_LOGW(TAG, "%s %s needs OS ABI %s, not started", p->sm.id, p->sm.version, p->sm.os_min);
         return MC_OK;
     }
+    if (p->sm.type == MC_SPORE_TYPE_LANG) {
+        MC_LOGI(TAG, "%s %s: language %s", p->sm.id, p->sm.version, p->sm.lang);
+        return MC_OK; /* mc_lang learns of it in pkg_sync_langs_locked() */
+    }
     mc_err_t err = g_pkg.hooks.add ? g_pkg.hooks.add(&p->m, p->module_size, load_module) : MC_OK;
     if (err != MC_OK) {
         MC_LOGE(TAG, "%s: cannot register: %s", p->sm.id, mc_err_name(err));
@@ -462,7 +478,167 @@ mc_err_t pkg_deactivate_locked(pkg_t *p)
     }
     p->registered = false;
     p->used = false;
+    pkg_free(p->strings);
+    p->strings = NULL;
+    p->strings_len = 0;
+    p->strings_tried = false;
     return MC_OK;
+}
+
+/* ---- language packs and texts of apps ------------------------------------ */
+
+/* The ready language pack for @p code (the first in id order). */
+static pkg_t *lang_pack_locked(const char *code)
+{
+    for (size_t i = 0; g_pkg.pkgs && i < MC_PKG_MAX; i++) {
+        pkg_t *p = &g_pkg.pkgs[i];
+        if (p->used && p->sm.type == MC_SPORE_TYPE_LANG && p->state == MC_PKG_READY &&
+            strcmp(p->sm.lang, code) == 0) {
+            return p;
+        }
+    }
+    return NULL;
+}
+
+static mc_err_t lang_locate(const char *code, const char *file, char path[MC_FS_PATH_MAX], uint32_t *off,
+                            uint32_t *size)
+{
+    char id[MC_APP_ID_MAX] = "";
+    mc_mutex_lock(&g_pkg.mutex);
+    pkg_t *p = lang_pack_locked(code);
+    if (p) {
+        snprintf(id, sizeof(id), "%s", p->sm.id);
+    }
+    mc_mutex_unlock(&g_pkg.mutex);
+    return id[0] ? asset_locate(id, file, path, off, size) : MC_ERR_NOT_FOUND;
+}
+
+static mc_err_t lang_size(void *ctx, const char *code, const char *file, uint32_t *size)
+{
+    (void)ctx;
+    char path[MC_FS_PATH_MAX];
+    uint32_t off;
+    return lang_locate(code, file, path, &off, size);
+}
+
+static mc_err_t lang_read(void *ctx, const char *code, const char *file, void *buf, size_t size)
+{
+    (void)ctx;
+    char path[MC_FS_PATH_MAX];
+    uint32_t off, len;
+    size_t got = 0;
+    mc_err_t err = lang_locate(code, file, path, &off, &len);
+    if (err == MC_OK && size > len) {
+        err = MC_ERR_INVALID_ARG;
+    }
+    if (err == MC_OK) {
+        err = mc_fs_read_at(path, off, buf, size, &got);
+    }
+    return err == MC_OK && got != size ? MC_ERR_IO : err;
+}
+
+void pkg_sync_langs_locked(void)
+{
+    /* Packs mc_lang knows that are gone now. */
+    char gone[MC_LANG_PACKS_MAX][MC_LANG_CODE_MAX];
+    size_t n_gone = 0;
+    mc_lang_info_t info;
+    for (size_t i = 0; mc_lang_info(i, &info) == MC_OK; i++) {
+        if (!info.builtin && !lang_pack_locked(info.code) && n_gone < MC_LANG_PACKS_MAX) {
+            snprintf(gone[n_gone++], MC_LANG_CODE_MAX, "%s", info.code);
+        }
+    }
+    for (size_t i = 0; i < n_gone; i++) {
+        mc_lang_pack_remove(gone[i]);
+    }
+    for (size_t i = 0; g_pkg.pkgs && i < MC_PKG_MAX; i++) {
+        pkg_t *p = &g_pkg.pkgs[i];
+        if (!p->used || p->sm.type != MC_SPORE_TYPE_LANG || lang_pack_locked(p->sm.lang) != p) {
+            continue;
+        }
+        /* The same version and size again keeps the loaded texts. */
+        uint32_t stamp = mc_crc32(p->pkg_size, p->sm.version, strlen(p->sm.version));
+        mc_lang_source_t src = {.size = lang_size, .read = lang_read, .stamp = stamp};
+        mc_err_t err = mc_lang_pack_add(p->sm.lang, p->sm.lang_name, &src);
+        if (err != MC_OK) {
+            MC_LOGE(TAG, "%s: language %s not added: %s", p->sm.id, p->sm.lang, mc_err_name(err));
+        }
+    }
+}
+
+/* Copies the app's strings.txt into its slot (once); false if it has none. */
+static bool app_strings_locked(pkg_t *p)
+{
+    if (p->strings || p->strings_tried) {
+        return p->strings != NULL;
+    }
+    p->strings_tried = true;
+    if (p->unpacked) {
+        /* Developer mode: assets/strings.txt next to app.json. */
+        char path[MC_FS_PATH_MAX];
+        mc_fs_stat_t st;
+        size_t got = 0;
+        if (!pkg_path(path, p->sm.id, "assets/strings.txt") || mc_fs_stat(path, &st) != MC_OK || st.is_dir ||
+            st.size == 0 || st.size > PKG_STRINGS_MAX) {
+            return false;
+        }
+        char *buf = pkg_alloc(st.size + 1);
+        if (buf && mc_fs_read_file(path, buf, st.size, &got) == MC_OK && got == st.size) {
+            buf[got] = '\0';
+            p->strings = buf;
+            p->strings_len = (uint32_t)got;
+            return true;
+        }
+        pkg_free(buf);
+        return false;
+    }
+    for (size_t i = 0; i < p->asset_count; i++) {
+        const pkg_asset_t *a = &p->assets[i];
+        if (strcmp(a->name, "strings.txt") != 0) {
+            continue;
+        }
+        if (a->size == 0 || a->size > PKG_STRINGS_MAX) {
+            MC_LOGW(TAG, "%s: strings.txt empty or larger than %u bytes", p->sm.id, (unsigned)PKG_STRINGS_MAX);
+            return false;
+        }
+        char *buf = pkg_alloc(a->size + 1);
+        size_t got = 0;
+        if (buf && mc_fs_read_at(p->path, a->offset, buf, a->size, &got) == MC_OK && got == a->size) {
+            buf[a->size] = '\0';
+            p->strings = buf;
+            p->strings_len = a->size;
+            return true;
+        }
+        pkg_free(buf);
+        MC_LOGW(TAG, "%s: strings.txt not readable", p->sm.id);
+    }
+    return false;
+}
+
+mc_err_t mc_pkg_app_text(const char *app_id, const char *key, char *buf, size_t size)
+{
+    if (!app_id || !key || !buf || !size) {
+        return MC_ERR_INVALID_ARG;
+    }
+    buf[0] = '\0';
+    const char *pack = mc_lang_pack_text(app_id, key);
+    if (pack) {
+        mc_text_copy(buf, size, pack);
+        return MC_OK;
+    }
+    char lang[MC_LANG_CODE_MAX];
+    mc_lang_code(lang);
+    const char *chain[] = {lang, "en", "de"};
+    mc_err_t err = MC_ERR_NOT_FOUND;
+    mc_mutex_lock(&g_pkg.mutex);
+    pkg_t *p = pkg_find_locked(app_id);
+    if (p && p->sm.type == MC_SPORE_TYPE_APP && app_strings_locked(p)) {
+        for (size_t i = 0; i < 3 && err != MC_OK; i++) {
+            err = mc_lang_text_find(p->strings, p->strings_len, chain[i], key, buf, size);
+        }
+    }
+    mc_mutex_unlock(&g_pkg.mutex);
+    return err;
 }
 
 pkg_t *pkg_free_slot_locked(void)
@@ -537,7 +713,9 @@ mc_err_t mc_pkg_scan(void)
         pkg_copy(slot, tmp);
         pkg_activate_locked(slot);
     }
+    pkg_sync_langs_locked();
     mc_mutex_unlock(&g_pkg.mutex);
+    mc_lang_restore(); /* outside the lock: it reads packs and calls listeners */
     if (!tmp) {
         err = MC_ERR_NO_MEM;
     }
@@ -652,6 +830,47 @@ mc_err_t mc_pkg_set_dev_mode(bool on)
     return MC_OK;
 }
 
+/* Language listener: names and descriptions of the packages in the new
+ * language (app.json "i18n"); the shell shows them when it rebuilds. */
+static void pkg_lang_changed(void *ctx)
+{
+    (void)ctx;
+    mc_spore_manifest_t *sm = pkg_alloc(sizeof(*sm));
+    mc_spore_dir_t *dir = pkg_alloc(sizeof(*dir));
+    mc_mutex_lock(&g_pkg.mutex);
+    for (size_t i = 0; sm && dir && i < MC_PKG_MAX; i++) {
+        pkg_t *p = &g_pkg.pkgs[i];
+        if (!p->used) {
+            continue;
+        }
+        char path[MC_FS_PATH_MAX];
+        mc_err_t err;
+        if (p->unpacked) {
+            err = pkg_path(path, p->sm.id, "app.json") ? read_manifest(path, NULL, sm) : MC_ERR_INVALID_ARG;
+        } else {
+            err = mc_spore_open(pkg_read_exact, p->path, p->pkg_size, dir);
+            if (err == MC_OK) {
+                err = read_manifest(p->path, dir, sm);
+            }
+        }
+        if (err != MC_OK || strcmp(sm->id, p->sm.id) != 0) {
+            continue; /* changed on the card: the next scan sorts it out */
+        }
+        bool ui = mc_display_ready(); /* the shell reads names under the UI lock */
+        if (ui) {
+            mc_display_ui_lock();
+        }
+        memcpy(p->sm.name, sm->name, sizeof(p->sm.name));
+        memcpy(p->sm.description, sm->description, sizeof(p->sm.description));
+        if (ui) {
+            mc_display_ui_unlock();
+        }
+    }
+    mc_mutex_unlock(&g_pkg.mutex);
+    pkg_free(dir);
+    pkg_free(sm);
+}
+
 mc_err_t mc_pkg_init(const mc_pkg_config_t *cfg)
 {
     if (g_pkg.ready) {
@@ -676,5 +895,6 @@ mc_err_t mc_pkg_init(const mc_pkg_config_t *cfg)
     g_pkg.dev_mode = mc_settings_get(OWNER, "devmode", &v, &len) == MC_OK && len == 1 && v;
     mc_mutex_init(&g_pkg.mutex);
     g_pkg.ready = true;
+    mc_lang_add_listener(pkg_lang_changed, NULL); /* before the shell's: names are ready when it rebuilds */
     return MC_OK;
 }

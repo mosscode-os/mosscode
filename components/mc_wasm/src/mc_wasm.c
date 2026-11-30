@@ -434,6 +434,20 @@ static int32_t n_asset_size(wasm_exec_env_t env, const char *name)
     return err != MC_OK ? err : size > INT32_MAX ? MC_ERR_NOT_SUPPORTED : (int32_t)size;
 }
 
+/* Languages (gate ABI 0.14): length (>= 0) or an error (< 0). A missing text
+ * still leaves the key in the buffer. */
+static int32_t n_lang_get(wasm_exec_env_t env, char *buf, uint32_t size)
+{
+    mc_err_t err = mc_gate_lang_get(app_of(env), buf, size);
+    return err == MC_OK ? (int32_t)strlen(buf) : err;
+}
+
+static int32_t n_text(wasm_exec_env_t env, const char *key, char *buf, uint32_t size)
+{
+    mc_err_t err = mc_gate_app_text(app_of(env), key, buf, size);
+    return err == MC_OK ? (int32_t)strlen(buf) : err;
+}
+
 /* Canvas (gate ABI 0.12). */
 static int32_t n_canvas_show(wasm_exec_env_t env, int32_t on)
 {
@@ -505,6 +519,8 @@ static NativeSymbol s_natives[] = {
     {"mc_canvas_draw", (void *)n_canvas_draw, "(iiii*~)i", NULL},
     {"mc_canvas_fill", (void *)n_canvas_fill, "(iiiii)i", NULL},
     {"mc_canvas_flush", (void *)n_canvas_flush, "()i", NULL},
+    {"mc_lang_get", (void *)n_lang_get, "(*~)i", NULL},
+    {"mc_text", (void *)n_text, "($*~)i", NULL},
 };
 
 /* ---- runtime and apps ---------------------------------------------------- */

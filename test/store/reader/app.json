@@ -1,12 +1,13 @@
 {
   "id": "org.mosscode.reader",
   "name": "Leser",
-  "version": "1.1.0",
-  "os_min": "0.4",
+  "version": "1.2.0",
+  "os_min": "0.14",
   "entry": "app.wasm",
   "caps": ["SD"],
   "psram_kib": 80,
   "icon": "file",
   "category": "Lesen",
-  "description": "Liest Textdateien aus dem Ordner books auf der SD-Karte, Seite für Seite, und merkt sich die Stelle."
+  "description": "Liest Textdateien aus dem Ordner books auf der SD-Karte, Seite für Seite, und merkt sich die Stelle.",
+  "i18n": {"en": {"name": "Reader", "description": "Reads text files from the books folder on the SD card, page by page, and remembers your place."}}
 }

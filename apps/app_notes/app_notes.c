@@ -3,6 +3,10 @@
 #include <string.h>
 
 #include "app_notes.h"
+#include "notes_texts.h"
+
+static mc_app_t *s_app;
+#define T(id) mc_gate_text(s_app, &notes_texts, T_##id)
 
 const mc_app_manifest_t app_notes_manifest = {
     .id = "os.mosscode.notes",
@@ -12,6 +16,8 @@ const mc_app_manifest_t app_notes_manifest = {
     .psram_kib = 16,
     .stack_kib = 6,
     .icon = MC_ICON_EDIT,
+    .texts = &notes_texts,
+    .name_text = T_TITLE,
 };
 
 enum { MAX_NOTES = 20, NOTE_LEN = MC_UI_INPUT_BUF };
@@ -67,7 +73,7 @@ static void show(notes_t *n)
     if (n->list) {
         mc_gate_ui_remove(n->app, n->list);
     }
-    mc_gate_ui_set_text(n->app, n->empty, n->count ? "Antippen zum Abhaken." : "Noch keine Notizen.");
+    mc_gate_ui_set_text(n->app, n->empty, n->count ? T(HINT) : T(EMPTY));
     mc_gate_ui_add(n->app, MC_UI_ROOT, MC_UI_LIST, NULL, &n->list);
     for (int i = 0; i < n->count; i++) {
         mc_gate_ui_add(n->app, n->list, MC_UI_LIST_ITEM, n->notes[i], &n->items[i]);
@@ -98,6 +104,7 @@ static void remove_note(notes_t *n, int i)
 
 mc_err_t app_notes_main(mc_app_t *app)
 {
+    s_app = app;
     notes_t *n = mc_gate_mem_alloc(app, MC_GATE_MEM_PSRAM, sizeof(*n));
     if (!n) {
         return MC_ERR_NO_MEM;
@@ -106,9 +113,9 @@ mc_err_t app_notes_main(mc_app_t *app)
     n->app = app;
     load(n);
 
-    mc_err_t err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, "Notizen", NULL);
+    mc_err_t err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_HEADING, T(TITLE), NULL);
     if (err == MC_OK) {
-        err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_INPUT, "Neue Notiz …", &n->input);
+        err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_INPUT, T(INPUT), &n->input);
     }
     if (err == MC_OK) {
         err = mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, "", &n->empty);

@@ -74,6 +74,26 @@ typedef struct {
     uint32_t partial_since_full;
 } mc_display_stats_t;
 
+/** Text fonts a language pack can extend with more characters. */
+typedef enum {
+    MC_FONT_TEXT_16 = 0,
+    MC_FONT_TEXT_20,
+    MC_FONT_TEXT_28,
+    MC_FONT_MONO_20,
+    MC_FONT_MONO_48,
+    MC_FONT_SLOTS,
+} mc_font_slot_t;
+
+/** File name of a slot in a language pack: "font-16.bin" ... "font-mono-48.bin". */
+const char *mc_display_font_file(mc_font_slot_t slot);
+
+/**
+ * Hangs a font in LVGL's binary format (lv_font_conv --format bin) on text
+ * font @p slot as fallback: characters missing in the built-in font come
+ * from it. @p data is copied. NULL removes the extension. Takes the UI lock.
+ */
+mc_err_t mc_display_font_extend(mc_font_slot_t slot, const void *data, size_t len);
+
 /** Allocates the framebuffer (white), plugs in the panel and starts LVGL. Only once. */
 mc_err_t mc_display_init(const mc_display_panel_t *panel);
 bool mc_display_ready(void);

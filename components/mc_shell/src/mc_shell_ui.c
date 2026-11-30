@@ -18,7 +18,11 @@
 #include "mc_log.h"
 #include "mc_notify.h"
 #include "mc_power.h"
+#include "mc_lang.h"
 #include "mc_shell_internal.h"
+#include "shell_texts.h"
+
+#define T(id) mc_lang_text(&shell_texts, T_##id)
 
 enum {
     BAR_H = 44,
@@ -38,6 +42,7 @@ enum {
 static bool s_started;
 static atomic_bool s_notify_dirty;
 static atomic_bool s_apps_dirty;
+static atomic_bool s_lang_dirty;
 static lv_obj_t *s_grid;          /* app icons on the home screen */
 static lv_obj_t *s_back;          /* status bar: "Mosscode", or a pill back to the home screen */
 static lv_obj_t *s_title;
@@ -59,13 +64,11 @@ static bool s_ring_changed;
 static lv_obj_t *s_home;
 static lv_obj_t *s_app_area;
 static lv_obj_t *s_notify_box;
+static lv_obj_t *s_notify_title;
 static lv_obj_t *s_notify_clear;
 static mc_shell_entry_t *s_fg;
 static lv_obj_t *s_kb;
 static _Atomic(const char *) s_fg_id;
-
-static const char *const MONTHS[12] = {"Januar", "Februar", "März", "April", "Mai", "Juni",
-                                       "Juli", "August", "September", "Oktober", "November", "Dezember"};
 
 void *mc_shell_app_area(void)
 {
@@ -107,16 +110,20 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, const char *text
     return l;
 }
 
-/* Icon of an app: its symbol, or the first letter of its name. */
+/* Icon of an app: its symbol, or the first letter of its name (a whole UTF-8 character). */
 static lv_obj_t *app_icon(lv_obj_t *parent, const mc_app_manifest_t *m, bool big)
 {
-    const char *name = m->name ? m->name : m->id;
     if (m->icon) {
         return label(parent, big ? &mc_font_icons_32 : &mc_font_icons_20, m->icon);
     }
-    lv_obj_t *l = label(parent, big ? &mc_font_28 : &mc_font_20, "");
-    lv_label_set_text_fmt(l, "%c", name[0]);
-    return l;
+    const char *name = mc_shell_display_name(m);
+    char first[5] = "?";
+    size_t n = name[0] ? mc_utf8_seq((const unsigned char *)name, strlen(name)) : 0;
+    if (n) {
+        memcpy(first, name, n);
+        first[n] = '\0';
+    }
+    return label(parent, big ? &mc_font_28 : &mc_font_20, first);
 }
 
 /* ---- OS keyboard (German QWERTZ) ----------------------------------------- */
@@ -195,8 +202,7 @@ void mc_shell_show_locked(mc_shell_entry_t *e)
     set_hidden(s_clock, e == NULL); /* the home screen shows the time on its card */
     if (e) {
         set_hidden(mc_shell_appui_page(e), false);
-        lv_label_set_text_fmt(s_title, LV_SYMBOL_LEFT " %s", e->app.manifest->name ? e->app.manifest->name
-                                                                                   : e->app.manifest->id);
+        lv_label_set_text_fmt(s_title, LV_SYMBOL_LEFT " %s", mc_shell_display_name(e->app.manifest));
         lv_obj_set_style_bg_opa(s_back, LV_OPA_COVER, 0);
     } else {
         lv_label_set_text(s_title, "Mosscode");
@@ -253,7 +259,7 @@ static void add_tile(lv_obj_t *parent, mc_shell_entry_t *e, unsigned unread)
     lv_obj_add_event_cb(icon, app_clicked, LV_EVENT_CLICKED, e);
     lv_obj_center(app_icon(icon, m, true));
 
-    lv_obj_t *name = label(tile, &mc_font_16, m->name ? m->name : m->id);
+    lv_obj_t *name = label(tile, &mc_font_16, mc_shell_display_name(m));
     lv_obj_set_width(name, LV_PCT(100));
     lv_label_set_long_mode(name, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
@@ -397,7 +403,7 @@ static void update_notifications(void)
     size_t n = mc_notify_list(list, MC_NOTIFY_MAX);
     set_hidden(s_notify_clear, n == 0);
     if (n == 0) {
-        lv_obj_t *l = label(s_notify_box, &mc_font_16, "Keine Mitteilungen");
+        lv_obj_t *l = label(s_notify_box, &mc_font_16, T(HOME_NO_NOTIFICATIONS));
         lv_obj_set_style_text_color(l, DARK, 0);
         lv_obj_set_style_pad_left(l, 6, 0);
     }
@@ -405,8 +411,10 @@ static void update_notifications(void)
         add_notification(&list[i]);
     }
     if (n > NOTIFY_SHOWN) {
-        lv_obj_t *l = label(s_notify_box, &mc_font_16, "");
-        lv_label_set_text_fmt(l, "%u weitere", (unsigned)(n - NOTIFY_SHOWN));
+        char count[12], text[48];
+        snprintf(count, sizeof(count), "%u", (unsigned)(n - NOTIFY_SHOWN));
+        mc_text_fmt(text, sizeof(text), T(HOME_MORE), count);
+        lv_obj_t *l = label(s_notify_box, &mc_font_16, text);
         lv_obj_set_style_text_color(l, DARK, 0);
         lv_obj_set_style_pad_left(l, 6, 0);
     }
@@ -415,8 +423,8 @@ static void update_notifications(void)
 
 /* ---- clock: status bar and home card ---------------------------------------- */
 
-/* "Wecker 7:30 · Timer bis 10:45", or what is not set. */
-static void alarm_info(const mc_datetime_t *now, char *out, size_t size)
+/* The next alarm ("Wecker 7:30", or "Kein Wecker"); true if there is one. */
+static bool alarm_next(const mc_datetime_t *now, char *out, size_t size)
 {
     uint32_t best = UINT32_MAX;
     mc_alarm_t next = {0};
@@ -430,15 +438,31 @@ static void alarm_info(const mc_datetime_t *now, char *out, size_t size)
             }
         }
     }
-    size_t o = best == UINT32_MAX ? (size_t)snprintf(out, size, "Kein Wecker")
-                                  : (size_t)snprintf(out, size, "Wecker %d:%02d", next.hour, next.minute);
-    uint32_t left = mc_alarm_timer_left_s();
-    if (left && o < size) {
-        int end = (now->hour * 60 + now->minute + (int)((left + 59) / 60)) % (24 * 60);
-        snprintf(out + o, size - o, " · Timer bis %d:%02d", end / 60, end % 60);
-    } else if (o < size) {
-        snprintf(out + o, size - o, " · Timer aus");
+    if (best == UINT32_MAX) {
+        mc_text_copy(out, size, T(CLOCK_NO_ALARM));
+        return false;
     }
+    char at[8];
+    snprintf(at, sizeof(at), "%d:%02d", next.hour, next.minute);
+    mc_text_fmt(out, size, T(CLOCK_ALARM), at);
+    return true;
+}
+
+/* "Wecker 7:30 · Timer bis 10:45", or what is not set. */
+static void alarm_info(const mc_datetime_t *now, char *out, size_t size)
+{
+    char alarm[40], timer[40];
+    alarm_next(now, alarm, sizeof(alarm));
+    uint32_t left = mc_alarm_timer_left_s();
+    if (left) {
+        int end = (now->hour * 60 + now->minute + (int)((left + 59) / 60)) % (24 * 60);
+        char at[8];
+        snprintf(at, sizeof(at), "%d:%02d", end / 60, end % 60);
+        mc_text_fmt(timer, sizeof(timer), T(CLOCK_TIMER_UNTIL), at);
+    } else {
+        mc_text_copy(timer, sizeof(timer), T(CLOCK_TIMER_OFF));
+    }
+    mc_text_fmt(out, size, "{1} · {2}", alarm, timer);
 }
 
 /* Texts change once a minute (the alarm line when it changes), so the panel too. */
@@ -449,7 +473,7 @@ static void update_clock(void)
         if (s_clock_minute != -2) {
             lv_label_set_text(s_clock, "--:--");
             lv_label_set_text(s_card_time, "--:--");
-            lv_label_set_text(s_card_date, "Uhrzeit nicht gestellt");
+            lv_label_set_text(s_card_date, T(CLOCK_NOT_SET));
             s_clock_minute = -2;
         }
         return;
@@ -458,8 +482,9 @@ static void update_clock(void)
         s_clock_minute = now.minute;
         lv_label_set_text_fmt(s_clock, "%02d:%02d", now.hour, now.minute);
         lv_label_set_text_fmt(s_card_time, "%02d:%02d", now.hour, now.minute);
-        lv_label_set_text_fmt(s_card_date, "%s, %d. %s", mc_clock_weekday_name(now.weekday), now.day,
-                              MONTHS[(now.month + 11) % 12]);
+        char date[64];
+        mc_clock_format_date(&now, date, sizeof(date));
+        lv_label_set_text(s_card_date, date);
     }
     char info[sizeof(s_info_shown)];
     alarm_info(&now, info, sizeof(info));
@@ -538,7 +563,7 @@ static void ring_show_locked(const char *text)
     lv_obj_set_style_border_width(ring, 4, 0);
     lv_obj_center(label(ring, &mc_font_icons_32, LV_SYMBOL_BELL));
     lv_label_set_text(lv_label_create(s_ringing), text);
-    lv_obj_t *hint = label(s_ringing, &mc_font_20, "Zum Beenden tippen");
+    lv_obj_t *hint = label(s_ringing, &mc_font_20, T(RING_HINT));
     lv_obj_set_style_text_color(hint, LIGHT, 0);
 }
 
@@ -557,12 +582,41 @@ bool mc_shell_ui_pending(void)
     mc_lock(&s_ring_lock);
     bool ring = s_ring_changed;
     mc_unlock(&s_ring_lock);
-    return ring || atomic_load(&s_notify_dirty) || atomic_load(&s_apps_dirty);
+    return ring || atomic_load(&s_notify_dirty) || atomic_load(&s_apps_dirty) || atomic_load(&s_lang_dirty);
+}
+
+/* Fixed texts of the home screen (also after a language change). */
+static void apply_texts(void)
+{
+    lv_label_set_text(s_notify_title, T(HOME_NOTIFICATIONS));
+    lv_label_set_text(s_notify_clear, T(HOME_CLEAR_ALL));
+}
+
+/* Language listener (the switching task): only notes the change. */
+static void on_lang(void *ctx)
+{
+    (void)ctx;
+    atomic_store(&s_lang_dirty, true);
+}
+
+/* New language: texts of the shell, names, and the apps start again. */
+static void lang_changed_locked(void)
+{
+    apply_texts();
+    s_clock_minute = -1; /* date and alarm line */
+    s_info_shown[0] = '\0';
+    mc_shell_show_locked(s_fg); /* the title */
+    update_notifications();     /* "no notifications", app names on the icons */
+    mc_shell_restart_apps_locked();
 }
 
 static void ui_timer(lv_timer_t *t)
 {
     (void)t;
+    if (atomic_exchange(&s_lang_dirty, false)) {
+        lang_changed_locked();
+    }
+    mc_shell_relaunch_locked();
     update_clock();
     update_battery(false);
     char text[sizeof(s_ring_text)];
@@ -744,8 +798,8 @@ static void build_home(lv_obj_t *scr)
     lv_obj_set_style_pad_hor(head, 6, 0);
     lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    label(head, &mc_font_20, "Mitteilungen");
-    s_notify_clear = label(head, &mc_font_16, "Alle löschen");
+    s_notify_title = label(head, &mc_font_20, "");
+    s_notify_clear = label(head, &mc_font_16, "");
     lv_obj_set_style_text_decor(s_notify_clear, LV_TEXT_DECOR_UNDERLINE, 0);
     lv_obj_set_clickable(s_notify_clear, true);
     lv_obj_set_ext_click_area(s_notify_clear, 12);
@@ -786,9 +840,9 @@ static void standby_build_locked(void)
     lv_obj_set_style_pad_row(col, 14, 0);
     lv_obj_align(col, LV_ALIGN_TOP_MID, 0, 140);
     if (have_time) {
-        lv_obj_t *d = lv_label_create(col);
-        lv_label_set_text_fmt(d, "%s, %d. %s", mc_clock_weekday_name(now.weekday), now.day,
-                              MONTHS[(now.month + 11) % 12]);
+        char date[64];
+        mc_clock_format_date(&now, date, sizeof(date));
+        lv_label_set_text(lv_label_create(col), date);
         lv_obj_t *t = label(col, &mc_font_mono_120, "");
         lv_label_set_text_fmt(t, "%02d:%02d", now.hour, now.minute);
     } else {
@@ -810,18 +864,14 @@ static void standby_build_locked(void)
         lv_obj_set_style_bg_color(p, INK, 0);
         lv_obj_set_style_bg_opa(p, LV_OPA_COVER, 0);
         lv_obj_set_style_text_color(p, PAPER, 0);
-        lv_obj_t *l = lv_label_create(p);
-        lv_label_set_text_fmt(l, LV_SYMBOL_BELL " %u %s", (unsigned)unread, unread == 1 ? "neue Mitteilung"
-                                                                                       : "neue Mitteilungen");
+        char count[12], text[64];
+        snprintf(count, sizeof(count), "%u", (unsigned)unread);
+        mc_text_fmt(text, sizeof(text), unread == 1 ? T(STANDBY_UNREAD_ONE) : T(STANDBY_UNREAD_OTHER), count);
+        lv_label_set_text_fmt(lv_label_create(p), LV_SYMBOL_BELL " %s", text);
     }
     if (have_time) {
-        char info[64];
-        alarm_info(&now, info, sizeof(info));
-        if (strncmp(info, "Wecker", 6) == 0) {
-            char *dot = strstr(info, " · ");
-            if (dot) {
-                *dot = '\0';
-            }
+        char info[40];
+        if (alarm_next(&now, info, sizeof(info))) {
             lv_obj_t *p = pill(row);
             lv_obj_set_style_pad_ver(p, 4, 0);
             lv_obj_set_style_border_color(p, INK, 0);
@@ -833,11 +883,13 @@ static void standby_build_locked(void)
     mc_power_battery_t b;
     mc_power_battery(&b);
     if (b.percent >= 0) {
-        lv_obj_t *l = label(col, &mc_font_16, "");
+        char pct[12], text[48];
+        snprintf(pct, sizeof(pct), "%d", b.percent);
+        mc_text_fmt(text, sizeof(text), b.charging == 1 ? T(STANDBY_CHARGING) : T(STANDBY_BATTERY), pct);
+        lv_obj_t *l = label(col, &mc_font_16, text);
         lv_obj_set_style_text_color(l, DARK, 0);
-        lv_label_set_text_fmt(l, "Akku %d %%%s", b.percent, b.charging == 1 ? ", lädt" : "");
     }
-    lv_obj_t *hint = label(s_standby, &mc_font_16, "Tippen zum Aufwecken");
+    lv_obj_t *hint = label(s_standby, &mc_font_16, T(STANDBY_HINT));
     lv_obj_set_style_text_color(hint, DARK, 0);
     lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -236);
 }
@@ -892,9 +944,9 @@ static void on_off(void *ctx, bool off)
         lv_obj_t *moss = lv_image_create(s_off);
         lv_image_set_src(moss, &mc_art_moss_hill);
         lv_obj_align(moss, LV_ALIGN_BOTTOM_MID, 0, 0);
-        lv_obj_t *t = label(s_off, &mc_font_28, "Ausgeschaltet");
+        lv_obj_t *t = label(s_off, &mc_font_28, T(OFF_TITLE));
         lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 260);
-        lv_obj_t *h = label(s_off, &mc_font_16, "Zum Einschalten die Ein-Taste drücken");
+        lv_obj_t *h = label(s_off, &mc_font_16, T(OFF_HINT));
         lv_obj_set_style_text_color(h, DARK, 0);
         lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 310);
     } else if (!off && s_off) {
@@ -920,6 +972,7 @@ mc_err_t mc_shell_ui_start(void)
     lv_obj_clean(scr);
     build_status_bar(scr);
     build_home(scr);
+    apply_texts();
     update_clock();
     update_notifications();
     lv_timer_create(ui_timer, 250, NULL); /* cheap: only changed texts cause a refresh */
@@ -930,6 +983,7 @@ mc_err_t mc_shell_ui_start(void)
     mc_power_set_listener(on_power, NULL);
     mc_power_set_off_listener(on_off, NULL);
     mc_alarm_set_listener(on_alarm, NULL);
+    mc_lang_add_listener(on_lang, NULL);
     atomic_store(&s_notify_dirty, true); /* catch posts made before the listener was set */
     return MC_OK;
 }

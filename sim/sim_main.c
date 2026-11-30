@@ -35,6 +35,7 @@
 #include "mc_boot.h"
 #include "mc_crypto.h"
 #include "mc_display.h"
+#include "mc_fonts.h"
 #include "mc_fs.h"
 #include "mc_mesh.h"
 #include "mc_power.h"
@@ -670,6 +671,46 @@ static void run_demo(bool headless)
     mc_display_pointer(240, 300, false);
     settle();
     printf("badge left: %s\n", mc_shell_foreground() ? "no" : "yes");
+
+    /* Languages: English is built in; Polish comes from a language pack in
+     * the store, with a font for the letters beyond Latin-1. Switching
+     * restarts the apps in the new language. */
+    tap_text("Einstellungen");
+    tap_text("English");
+    wait_text("Language", 5000, false);
+    shot(); /* 51 settings in English */
+    back_home();
+    wait_text("Notifications", 3000, false);
+    shot(); /* 52 home in English */
+    tap_text("Store");
+    tap_text("Polish (test)");
+    shot(); /* 53 a language pack in the store */
+    tap_text("Install");
+    tap_at("Install", 1, AT_TEXT, 50); /* confirm (after the heading "Install …?"): no permissions to ask */
+    mc_tasks_wait_idle(1000);
+    wait_text("Installed", 5000, false);
+    back_home();
+    tap_text("Settings");
+    tap_text("Polski");
+    wait_text("Język", 5000, false);
+    lv_font_glyph_dsc_t g;
+    mc_display_ui_lock();
+    bool glyph = lv_font_get_glyph_dsc(&mc_font_20, &g, 0x119 /* ę */, 0);
+    mc_display_ui_unlock();
+    if (!glyph) {
+        fprintf(stderr, "demo: the language pack's font is missing\n");
+        s_demo_failed = true;
+    }
+    shot(); /* 54 settings in Polish from the pack */
+    back_home();
+    wait_text("Powiadomienia", 3000, false);
+    shot(); /* 55 home in Polish */
+    tap_text("Ustawienia");
+    tap_text("Deutsch");
+    wait_text("Sprache", 5000, false);
+    back_home();
+    wait_text("Mitteilungen", 3000, false);
+    printf("language: back to German\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }

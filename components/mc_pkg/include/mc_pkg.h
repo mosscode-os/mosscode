@@ -13,6 +13,9 @@
  * The module is read again when the app starts and must match the hash
  * taken when it was checked.
  *
+ * Language packs ("type": "lang" in app.json) lie there as well; they are
+ * not apps but are handed to mc_lang.
+ *
  * The package manager does not know the shell or the WebAssembly host:
  * boot connects them through hooks.
  */
@@ -93,6 +96,11 @@ mc_err_t mc_pkg_store_remove(const char *id, bool keep_data);
 mc_err_t mc_pkg_asset_read(const char *app_id, const char *name, uint32_t offset, void *buf, size_t size,
                            size_t *got);
 mc_err_t mc_pkg_asset_size(const char *app_id, const char *name, uint32_t *size);
+
+/** Text @p key for an app in the active language: language pack, then the
+ *  app's assets/strings.txt (active language, en, de). MC_ERR_NOT_FOUND if
+ *  none has it. */
+mc_err_t mc_pkg_app_text(const char *app_id, const char *key, char *buf, size_t size);
 
 bool mc_pkg_dev_mode(void);
 mc_err_t mc_pkg_set_dev_mode(bool on);

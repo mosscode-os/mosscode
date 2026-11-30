@@ -105,6 +105,11 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_CANVAS_FILL] = {"canvas_fill", MC_CAP_CANVAS},
     [MC_OP_CANVAS_FLUSH] = {"canvas_flush", MC_CAP_CANVAS},
     [MC_OP_POWER_OFF] = {"power_off", MC_CAP_SYSTEM},
+    [MC_OP_LANG_GET] = {"lang_get", 0},
+    [MC_OP_APP_TEXT] = {"app_text", 0},
+    [MC_OP_TEXT] = {"text", 0},
+    [MC_OP_LANG_INFO] = {"lang_info", 0},
+    [MC_OP_LANG_SET] = {"lang_set", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -881,6 +886,57 @@ mc_err_t mc_gate_power_off(mc_app_t *app)
 {
     ENTER(app, MC_OP_POWER_OFF);
     return s_ops.power_off ? s_ops.power_off() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_lang_get(mc_app_t *app, char *buf, size_t size)
+{
+    ENTER(app, MC_OP_LANG_GET);
+    if (!buf || !size) {
+        return MC_ERR_INVALID_ARG;
+    }
+    buf[0] = '\0';
+    return s_ops.lang_get ? s_ops.lang_get(buf, size) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_app_text(mc_app_t *app, const char *key, char *buf, size_t size)
+{
+    ENTER(app, MC_OP_APP_TEXT);
+    if (!key || !buf || !size) {
+        return MC_ERR_INVALID_ARG;
+    }
+    buf[0] = '\0';
+    mc_err_t err = s_ops.app_text ? s_ops.app_text(app->manifest->id, key, buf, size) : MC_ERR_NOT_FOUND;
+    if (err == MC_ERR_NOT_FOUND) {
+        mc_text_copy(buf, size, key); /* something to show */
+    }
+    return err;
+}
+
+const char *mc_gate_text(mc_app_t *app, const mc_text_table_t *table, unsigned id)
+{
+    if (enter(app, MC_OP_TEXT) != MC_OK || !table || id >= table->count) {
+        return "";
+    }
+    return s_ops.text ? s_ops.text(table, id) : table->de[id];
+}
+
+mc_err_t mc_gate_lang_info(mc_app_t *app, uint32_t index, mc_gate_lang_t *out)
+{
+    ENTER(app, MC_OP_LANG_INFO);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    return s_ops.lang_info ? s_ops.lang_info(index, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_lang_set(mc_app_t *app, const char *code)
+{
+    ENTER(app, MC_OP_LANG_SET);
+    if (!code) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.lang_set ? s_ops.lang_set(code) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_store_load(mc_app_t *app, mc_store_info_t *out)

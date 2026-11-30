@@ -13,6 +13,7 @@
 #define PKG_QUOTA (512u * 1024u) /* table, catalog and buffers (PSRAM) */
 #define PKG_ASSETS_MAX 8          /* files in assets/ of a package */
 #define PKG_ASSET_NAME_MAX 48     /* incl. NUL, without "assets/" */
+#define PKG_STRINGS_MAX (32u * 1024u) /* assets/strings.txt of an app */
 
 typedef struct {
     char name[PKG_ASSET_NAME_MAX];
@@ -36,6 +37,9 @@ typedef struct {
     bool unpacked;   /* developer mode: app.json, module and assets/ as files */
     uint8_t asset_count;
     pkg_asset_t assets[PKG_ASSETS_MAX];
+    char *strings;     /* assets/strings.txt, read on the first text (NUL-terminated) */
+    uint32_t strings_len;
+    bool strings_tried;
 } pkg_t;
 
 typedef struct {
@@ -80,3 +84,5 @@ pkg_t *pkg_find_locked(const char *id);
 pkg_t *pkg_free_slot_locked(void);
 mc_err_t pkg_activate_locked(pkg_t *p);
 mc_err_t pkg_deactivate_locked(pkg_t *p);
+/* Tells mc_lang which language packs there are (after scans, installs, removals). */
+void pkg_sync_langs_locked(void);

@@ -1,0 +1,29 @@
+# owner: os.mosscode.clock
+# table: clock_app_texts
+title	Uhr	Clock
+weekday.mon	Montag	Monday
+weekday.tue	Dienstag	Tuesday
+weekday.wed	Mittwoch	Wednesday
+weekday.thu	Donnerstag	Thursday
+weekday.fri	Freitag	Friday
+weekday.sat	Samstag	Saturday
+weekday.sun	Sonntag	Sunday
+date	{1}, {2}.{3}.{4}	{1}, {4}-{3}-{2}
+date.unset	Uhrzeit nicht gestellt	Time not set
+uptime	Seit dem Start: {1} h {2} min	Since start: {1} h {2} min
+seconds	Sekunden anzeigen	Show seconds
+timer	Timer	Timer
+timer.none	Kein Timer	No timer
+timer.until	Läuft bis {1}	Ends at {1}
+timer.left	Läuft noch {1} min	{1} min left
+timer.stop	Timer stoppen	Stop timer
+alarm	Wecker	Alarm
+alarm.item	{1}:{2}\ntäglich · {3}	{1}:{2}\ndaily · {3}
+alarm.on	an	on
+alarm.off	aus	off
+alarm.hint	Antippen schaltet ein oder aus.	Tap to switch on or off.
+alarm.none	Noch kein Wecker gestellt.	No alarm set yet.
+alarm.input	Neue Weckzeit, z. B. 7:30	New alarm time, e.g. 7:30
+alarm.invalid	Bitte als Uhrzeit eingeben, z. B. 7:30.	Please enter a time, e.g. 7:30.
+alarm.full	Mehr als vier Wecker gehen nicht.	No more than four alarms.
+alarm.clean	Ausgeschaltete löschen	Delete switched-off

@@ -177,7 +177,7 @@ void test_wasm_lifecycle(void)
     CHECK_STR(n.text, "Abgesicherter Modus: läuft nicht mehr im Hintergrund.");
 
     /* crash found in a core dump after a reboot: booked by task name */
-    CHECK_EQ(mc_shell_record_crash_by_task("Hang"), MC_OK);
+    CHECK_EQ(mc_shell_record_crash_by_task("hang"), MC_OK); /* last part of the id, not the name */
     CHECK(mc_crash_safe_mode("test.wasm.hang")); /* forced stop + core dump = 2 */
     CHECK_EQ(mc_shell_record_crash_by_task("unknown"), MC_ERR_NOT_FOUND);
     mc_shell_set_quit_timeout(MC_SHELL_QUIT_TIMEOUT_MS);

@@ -9,11 +9,13 @@
 
 #include "lvgl.h"
 
-LV_FONT_DECLARE(mc_font_16)       /* small text: details, labels */
-LV_FONT_DECLARE(mc_font_20)       /* text */
-LV_FONT_DECLARE(mc_font_28)       /* headings */
-LV_FONT_DECLARE(mc_font_mono_20)  /* numbers */
-LV_FONT_DECLARE(mc_font_mono_48)  /* big display */
+/* Text fonts are not const: a language pack hangs its glyphs on them as
+ * fallback (mc_display_font_extend). */
+extern lv_font_t mc_font_16;      /* small text: details, labels */
+extern lv_font_t mc_font_20;      /* text */
+extern lv_font_t mc_font_28;      /* headings */
+extern lv_font_t mc_font_mono_20; /* numbers */
+extern lv_font_t mc_font_mono_48; /* big display */
 LV_FONT_DECLARE(mc_font_mono_72)  /* clock on the home screen (digits only) */
 LV_FONT_DECLARE(mc_font_mono_120) /* clock on the standby screen (digits only) */
 LV_FONT_DECLARE(mc_font_icons_20) /* symbols in rows */

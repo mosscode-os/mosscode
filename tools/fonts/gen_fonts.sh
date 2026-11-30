@@ -26,6 +26,9 @@ gen() { # name, font file, size
         --font "src/FontAwesome5-Solid+Brands+Regular.woff" -r "$SYMS" \
         --format lvgl --force-fast-kern-format --lv-font-name "$1" \
         -o "$OUT/$1.c"
+    # Text fonts stay writable: a language pack hangs its glyphs on them as
+    # fallback (mc_display_font_extend).
+    sed -i "s/^const lv_font_t $1 = {/lv_font_t $1 = { \/* not const: language packs add a fallback *\//" "$OUT/$1.c"
 }
 
 # Extra symbols for the round app icons and rows (Font Awesome 5): clock, book,

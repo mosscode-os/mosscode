@@ -7,8 +7,9 @@
 #define MC_DISPLAY_LVGL_BUF_ROWS 80
 #define MC_DISPLAY_LVGL_BUF_BYTES (MC_DISPLAY_W * MC_DISPLAY_LVGL_BUF_ROWS)
 
-/* LVGL heap quota (PSRAM; internal RAM only as fallback). */
-#define MC_DISPLAY_LVGL_HEAP_PSRAM (512u * 1024u)
+/* LVGL heap quota (PSRAM; internal RAM only as fallback). The second
+ * MiB holds the fonts of a language pack. */
+#define MC_DISPLAY_LVGL_HEAP_PSRAM (1536u * 1024u)
 #define MC_DISPLAY_LVGL_HEAP_INTERNAL (64u * 1024u)
 
 /* Starts LVGL; the draw buffer is charged to @p quota. */

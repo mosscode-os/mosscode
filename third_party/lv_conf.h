@@ -2079,11 +2079,11 @@
 #endif /*LV_USE_FS_FROGFS*/
 
 /** Reach data already in memory through the lv_fs API, without a real file system. */
-#define LV_USE_FS_MEMFS 0
+#define LV_USE_FS_MEMFS 1 /* Mosscode: fonts of language packs (lv_binfont_create_from_buffer) */
 
 #if LV_USE_FS_MEMFS
 /** Drive letter for memfs (65 = 'A', 0 = disabled) */
-#define LV_FS_MEMFS_LETTER 0
+#define LV_FS_MEMFS_LETTER 'M'
 
 #endif /*LV_USE_FS_MEMFS*/
 

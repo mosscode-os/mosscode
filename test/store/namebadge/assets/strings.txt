@@ -1,0 +1,30 @@
+[de]
+head=KOPF
+eyes=AUGEN
+nose=NASE
+mouth=MUND
+body=KÖRPER
+none=nichts
+done=FERTIG
+name=NAME
+name.hint=Er steht groß unten auf dem Namensschild.
+name.input=Vorname oder Nick
+next=Weiter
+help=Auf dem Schild: Tippen öffnet die Bearbeitung, langes Drücken führt zum Start. Im Ruhezustand bleibt das Schild stehen.
+title=Dein Name
+missing=Die Dateien des Schilds fehlen im Paket.
+[en]
+head=HEAD
+eyes=EYES
+nose=NOSE
+mouth=MOUTH
+body=BODY
+none=none
+done=DONE
+name=NAME
+name.hint=It is shown large at the bottom of the badge.
+name.input=First name or nick
+next=Next
+help=On the badge: tap to edit, long press to go home. The badge stays visible in standby.
+title=Your name
+missing=The badge files are missing from the package.

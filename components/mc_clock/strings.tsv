@@ -1,0 +1,23 @@
+# owner: os.clock
+# table: clock_texts
+# Weekdays, months and the long date of the shell (home card, standby screen).
+weekday.mon	Montag	Monday
+weekday.tue	Dienstag	Tuesday
+weekday.wed	Mittwoch	Wednesday
+weekday.thu	Donnerstag	Thursday
+weekday.fri	Freitag	Friday
+weekday.sat	Samstag	Saturday
+weekday.sun	Sonntag	Sunday
+month.jan	Januar	January
+month.feb	Februar	February
+month.mar	März	March
+month.apr	April	April
+month.may	Mai	May
+month.jun	Juni	June
+month.jul	Juli	July
+month.aug	August	August
+month.sep	September	September
+month.oct	Oktober	October
+month.nov	November	November
+month.dec	Dezember	December
+date.long	{1}, {2}. {3}	{1}, {3} {2}

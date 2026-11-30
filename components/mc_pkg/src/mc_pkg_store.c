@@ -5,6 +5,7 @@
 #include "mc_fs.h"
 #include "mc_json.h"
 #include "mc_log.h"
+#include "mc_lang.h"
 #include "mc_pkg_internal.h"
 #include "mc_settings.h"
 
@@ -64,7 +65,10 @@ mc_err_t mc_pkg_store_load(mc_store_info_t *out)
         }
     }
     if (err == MC_OK) {
-        err = mc_spore_catalog_parse(json, len, &cat, entries, PKG_CATALOG_MAX, toks, ntoks * sizeof(mc_json_tok_t));
+        char lang[MC_LANG_CODE_MAX];
+        mc_lang_code(lang);
+        err = mc_spore_catalog_parse(json, len, lang, &cat, entries, PKG_CATALOG_MAX, toks,
+                                     ntoks * sizeof(mc_json_tok_t));
     }
     if (err == MC_OK) {
         /* A catalog older than the last one could bring back fixed versions. */
@@ -112,6 +116,8 @@ static void fill_from_catalog(const mc_spore_catalog_entry_t *e, mc_store_entry_
     snprintf(out->category, sizeof(out->category), "%s", e->category);
     snprintf(out->description, sizeof(out->description), "%s", e->description);
     out->size_kib = e->size_kib;
+    out->is_lang = e->type == MC_SPORE_TYPE_LANG;
+    snprintf(out->lang, sizeof(out->lang), "%s", e->lang);
     bool known = caps_of(e->caps, e->cap_count, &out->caps);
     const pkg_t *p = pkg_find_locked(e->id);
     if (!known || !mc_spore_abi_ok(e->os_min, MC_GATE_ABI_MAJOR, MC_GATE_ABI_MINOR)) {
@@ -183,6 +189,8 @@ mc_err_t mc_pkg_store_installed(uint32_t i, mc_store_entry_t *out)
         out->size_kib = (p->pkg_size + 1023) / 1024;
         out->state = p->state == MC_PKG_READY ? MC_STORE_INSTALLED : MC_STORE_NEEDS_OS;
         out->verified = p->verified;
+        out->is_lang = p->sm.type == MC_SPORE_TYPE_LANG;
+        snprintf(out->lang, sizeof(out->lang), "%s", p->sm.lang);
     }
     if (p && e) {
         /* sizes and description of the installed package */
@@ -460,7 +468,8 @@ mc_err_t mc_pkg_store_install(const char *id)
         err = pkg_check_spore(tmp, dst, true);
     }
     if (err == MC_OK && (strcmp(tmp->sm.id, e.id) != 0 || strcmp(tmp->sm.version, e.version) != 0 ||
-                         !mc_spore_same_caps(tmp->sm.caps, tmp->sm.cap_count, e.caps, e.cap_count))) {
+                         !mc_spore_same_caps(tmp->sm.caps, tmp->sm.cap_count, e.caps, e.cap_count) ||
+                         tmp->sm.type != e.type || strcmp(tmp->sm.lang, e.lang) != 0)) {
         MC_LOGE(TAG, "%s: app.json does not match the catalog", id);
         err = MC_ERR_INVALID_ARG;
     }
@@ -493,7 +502,9 @@ mc_err_t mc_pkg_store_install(const char *id)
         MC_LOGI(TAG, "%s %s installed", id, e.version);
     }
 out:
+    pkg_sync_langs_locked();
     mc_mutex_unlock(&g_pkg.mutex);
+    mc_lang_restore(); /* a language pack may have come or changed */
     pkg_free(tmp);
     if (err != MC_OK) {
         MC_LOGE(TAG, "%s: not installed: %s", id, mc_err_name(err));
@@ -520,7 +531,9 @@ mc_err_t mc_pkg_store_remove(const char *id, bool keep_data)
         }
         mc_settings_erase_owner(id);
     }
+    pkg_sync_langs_locked();
     mc_mutex_unlock(&g_pkg.mutex);
+    mc_lang_restore(); /* the active language pack may be gone */
     if (err == MC_OK) {
         MC_LOGI(TAG, "%s removed%s", id, keep_data ? " (data kept)" : "");
     }

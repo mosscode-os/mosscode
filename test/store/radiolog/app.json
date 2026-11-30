@@ -1,12 +1,13 @@
 {
   "id": "org.mosscode.radiolog",
   "name": "Funkbuch",
-  "version": "1.0.0",
-  "os_min": "0.8",
+  "version": "1.1.0",
+  "os_min": "0.14",
   "entry": "app.wasm",
   "caps": ["LORA_RX", "LORA_TX"],
   "psram_kib": 80,
   "icon": "wifi",
   "category": "Funk",
-  "description": "Zeigt den Funk (Frequenz, empfangene Pakete, Signal) und die letzten Nachrichten aus allen Chats und Kanälen auf einen Blick."
+  "description": "Zeigt den Funk (Frequenz, empfangene Pakete, Signal) und die letzten Nachrichten aus allen Chats und Kanälen auf einen Blick.",
+  "i18n": {"en": {"name": "Radio log", "description": "Shows the radio (frequency, received packets, signal) and the latest messages from all chats and channels at a glance."}}
 }
