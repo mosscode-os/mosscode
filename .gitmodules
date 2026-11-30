@@ -26,3 +26,6 @@
 	path = third_party/base64
 	url = https://github.com/Densaugeo/base64_arduino.git
 	shallow = true
+[submodule "apps/app_meshcore"]
+	path = apps/app_meshcore
+	url = https://github.com/mosscode-os/meshcore-app.git
