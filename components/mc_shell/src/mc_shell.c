@@ -100,6 +100,7 @@ mc_err_t mc_shell_unregister(const char *app_id)
     }
     mc_unlock(&s_lock);
     if (err == MC_OK && ui) {
+        mc_shell_canvas_destroy_locked(e);
         mc_shell_appui_destroy_locked(e);
         mc_shell_ui_apps_changed_locked();
     }
@@ -420,4 +421,5 @@ bool mc_shell_running(const char *app_id)
 void mc_shell_fill_gate_ops(mc_gate_ops_t *ops)
 {
     mc_shell_appui_fill_ops(ops);
+    mc_shell_canvas_fill_ops(ops);
 }

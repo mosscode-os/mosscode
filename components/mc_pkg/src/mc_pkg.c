@@ -180,6 +180,22 @@ mc_err_t pkg_check_spore(pkg_t *p, const char *spore, bool verified)
         snprintf(p->path, sizeof(p->path), "%s", spore);
         p->module_off = mod->offset;
         p->module_size = mod->size;
+        p->asset_count = 0;
+        for (size_t i = 0; i < dir->count; i++) {
+            const mc_spore_entry_t *a = &dir->entries[i];
+            const char *n = a->name + 7;
+            if (strncmp(a->name, "assets/", 7) != 0 || !*n || strlen(n) >= PKG_ASSET_NAME_MAX) {
+                continue;
+            }
+            if (p->asset_count == PKG_ASSETS_MAX) {
+                MC_LOGW(TAG, "%s: more than %d assets, %s left out", p->sm.id, PKG_ASSETS_MAX, n);
+                continue;
+            }
+            pkg_asset_t *t = &p->assets[p->asset_count++];
+            snprintf(t->name, sizeof(t->name), "%s", n);
+            t->offset = a->offset;
+            t->size = a->size;
+        }
         err = pkg_hash_range(spore, mod->offset, mod->size, p->module_hash, &crc);
         if (err == MC_OK && crc != mod->crc32) {
             err = MC_ERR_INVALID_ARG;
@@ -247,6 +263,7 @@ mc_err_t pkg_check_dir(const char *id, pkg_t *p)
             err = MC_ERR_INVALID_ARG;
         }
         if (err == MC_OK) {
+            p->unpacked = true;
             p->module_off = 0;
             p->module_size = st.size;
             p->pkg_size = st.size;
@@ -303,6 +320,95 @@ static mc_err_t load_module(const char *app_id, void *buf, size_t size)
         return MC_ERR_DENIED;
     }
     return MC_OK;
+}
+
+/* ---- files of a package -------------------------------------------------- */
+
+/* Plain file names: letters, digits, '.', '-', '_', not starting with '.'. */
+static bool asset_name_ok(const char *name)
+{
+    size_t n = name ? strlen(name) : 0;
+    if (n == 0 || n >= PKG_ASSET_NAME_MAX || name[0] == '.') {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' ||
+              c == '_')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Where an asset lies: file, offset and size (an unpacked app: its own file). */
+static mc_err_t asset_locate(const char *app_id, const char *name, char path[MC_FS_PATH_MAX], uint32_t *off,
+                             uint32_t *size)
+{
+    if (!app_id || !asset_name_ok(name)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_err_t err = MC_ERR_NOT_FOUND;
+    bool unpacked = false;
+    mc_mutex_lock(&g_pkg.mutex);
+    pkg_t *p = pkg_find_locked(app_id);
+    if (p && p->unpacked) {
+        unpacked = true;
+    } else if (p) {
+        for (size_t i = 0; i < p->asset_count; i++) {
+            if (strcmp(p->assets[i].name, name) == 0) {
+                snprintf(path, MC_FS_PATH_MAX, "%s", p->path);
+                *off = p->assets[i].offset;
+                *size = p->assets[i].size;
+                err = MC_OK;
+            }
+        }
+    }
+    mc_mutex_unlock(&g_pkg.mutex);
+    if (unpacked) {
+        char file[PKG_ASSET_NAME_MAX + 8];
+        mc_fs_stat_t st;
+        snprintf(file, sizeof(file), "assets/%s", name);
+        if (!pkg_path(path, app_id, file)) {
+            return MC_ERR_INVALID_ARG;
+        }
+        err = mc_fs_stat(path, &st);
+        if (err == MC_OK && st.is_dir) {
+            err = MC_ERR_NOT_FOUND;
+        }
+        *off = 0;
+        *size = err == MC_OK ? st.size : 0;
+    }
+    return err;
+}
+
+mc_err_t mc_pkg_asset_size(const char *app_id, const char *name, uint32_t *size)
+{
+    char path[MC_FS_PATH_MAX];
+    uint32_t off = 0;
+    if (!size) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return asset_locate(app_id, name, path, &off, size);
+}
+
+mc_err_t mc_pkg_asset_read(const char *app_id, const char *name, uint32_t offset, void *buf, size_t size,
+                           size_t *got)
+{
+    char path[MC_FS_PATH_MAX];
+    uint32_t off = 0, len = 0;
+    if ((!buf && size) || !got) {
+        return MC_ERR_INVALID_ARG;
+    }
+    *got = 0;
+    mc_err_t err = asset_locate(app_id, name, path, &off, &len);
+    if (err != MC_OK || offset >= len || !size) {
+        return err;
+    }
+    if (size > len - offset) {
+        size = len - offset;
+    }
+    return mc_fs_read_at(path, off + offset, buf, size, got);
 }
 
 /* ---- table ------------------------------------------------------------- */

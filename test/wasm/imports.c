@@ -24,6 +24,13 @@ IMPORT(mc_mesh_contact_remove) int32_t mc_mesh_contact_remove(const uint8_t *key
 IMPORT(mc_mesh_channel_add) int32_t mc_mesh_channel_add(const char *name, const char *psk, uint32_t *slot);
 IMPORT(mc_mesh_channel_remove) int32_t mc_mesh_channel_remove(uint32_t slot);
 IMPORT(mc_radio_get) int32_t mc_radio_get(void *out);
+/* gate ABI 0.12 */
+IMPORT(mc_asset_read) int32_t mc_asset_read(const char *name, uint32_t offset, void *buf, uint32_t size);
+IMPORT(mc_asset_size) int32_t mc_asset_size(const char *name);
+IMPORT(mc_canvas_show) int32_t mc_canvas_show(int32_t on);
+IMPORT(mc_canvas_draw) int32_t mc_canvas_draw(int32_t x, int32_t y, int32_t w, int32_t h, const void *px, uint32_t len);
+IMPORT(mc_canvas_fill) int32_t mc_canvas_fill(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t level);
+IMPORT(mc_canvas_flush) int32_t mc_canvas_flush(void);
 
 #define BAD ((void *)0x20000) /* past the 64 KiB memory */
 #define INVALID (-1)
@@ -73,6 +80,13 @@ APP_MAIN
     if (mc_mesh_contact_remove(key) != DENIED) return 37;
     if (mc_mesh_channel_add("#a", "", 0) != DENIED) return 38;
     if (mc_mesh_channel_remove(1) != DENIED) return 39;
+    if (mc_canvas_show(1) != DENIED) return 50;
+    if (mc_canvas_draw(0, 0, 4, 1, buf, 1) != DENIED) return 51;
+    if (mc_canvas_fill(0, 0, 1, 1, 0) != DENIED) return 52;
+    if (mc_canvas_flush() != DENIED) return 53;
+    /* files of the package need no capability; a test module has none */
+    if (mc_asset_size("a.bin") != -6) return 54; /* MC_ERR_NOT_FOUND */
+    if (mc_asset_read("a.bin", 0, buf, 16) != -6) return 55;
 
     /* free to read (the test OS may not provide them) */
     int32_t r = mc_power_info(buf);

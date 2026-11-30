@@ -81,6 +81,68 @@ static uint32_t reg_size(const char *id)
 
 static const uint8_t WASM[] = {0, 'a', 's', 'm', 1, 0, 0, 0, 0x42};
 
+/* Files in assets/ of a package, and of an unpacked app in developer mode. */
+static void check_assets(const uint8_t sk[64])
+{
+    static uint8_t pkg[4096];
+    const char *json = "{\"id\":\"de.test.assets\",\"name\":\"Dateien\",\"version\":\"1.0.0\",\"os_min\":\"0.12\","
+                       "\"psram_kib\":80}";
+    const char *data = "0123456789abcdef";
+    mc_spore_file_t files[] = {{"app.json", json, strlen(json)},
+                               {"app.wasm", WASM, sizeof(WASM)},
+                               {"assets/data.bin", data, 16},
+                               {"assets/empty.txt", "", 0}};
+    size_t len = 0;
+    CHECK_EQ(mc_spore_build(files, 4, pkg, sizeof(pkg), &len), MC_OK);
+    CHECK_EQ(mc_fs_mkdir("/sd/apps/de.test.assets"), MC_OK);
+    CHECK_EQ(test_pkg_write_signed("/sd/apps/de.test.assets", pkg, len, sk), MC_OK);
+    CHECK_EQ(mc_pkg_scan(), MC_OK);
+    CHECK(registered("de.test.assets"));
+
+    uint32_t size = 0;
+    char buf[32];
+    size_t got = 0;
+    CHECK_EQ(mc_pkg_asset_size("de.test.assets", "data.bin", &size), MC_OK);
+    CHECK_EQ(size, 16);
+    CHECK_EQ(mc_pkg_asset_read("de.test.assets", "data.bin", 4, buf, 8, &got), MC_OK);
+    CHECK_EQ(got, 8);
+    CHECK(memcmp(buf, "456789ab", 8) == 0);
+    CHECK_EQ(mc_pkg_asset_read("de.test.assets", "data.bin", 10, buf, sizeof(buf), &got), MC_OK);
+    CHECK_EQ(got, 6); /* up to the end of the file, not into the next entry */
+    CHECK(memcmp(buf, "abcdef", 6) == 0);
+    CHECK_EQ(mc_pkg_asset_read("de.test.assets", "data.bin", 16, buf, sizeof(buf), &got), MC_OK);
+    CHECK_EQ(got, 0);
+    CHECK_EQ(mc_pkg_asset_size("de.test.assets", "empty.txt", &size), MC_OK);
+    CHECK_EQ(size, 0);
+    CHECK_EQ(mc_pkg_asset_size("de.test.assets", "app.json", &size), MC_ERR_NOT_FOUND); /* only assets/ */
+    CHECK_EQ(mc_pkg_asset_size("de.test.assets", "missing", &size), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_pkg_asset_size("de.test.assets", "../app.json", &size), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_pkg_asset_size("de.test.assets", ".hidden", &size), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_pkg_asset_size("de.test.assets", "", &size), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_pkg_asset_size("de.test.none", "data.bin", &size), MC_ERR_NOT_FOUND);
+
+    /* unpacked: the folder assets/ next to app.json */
+    const char *loose = "{\"id\":\"de.test.loose\",\"name\":\"Lose\",\"version\":\"0.0.1\",\"os_min\":\"0.1\","
+                        "\"psram_kib\":80,\"entry\":\"main.wasm\"}";
+    CHECK_EQ(mc_fs_write_file("/sd/apps/de.test.loose/app.json", loose, strlen(loose)), MC_OK);
+    CHECK_EQ(mc_fs_mkdir("/sd/apps/de.test.loose/assets"), MC_OK);
+    CHECK_EQ(mc_fs_write_file("/sd/apps/de.test.loose/assets/font.bin", "xyz", 3), MC_OK);
+    CHECK_EQ(mc_pkg_set_dev_mode(true), MC_OK);
+    CHECK(registered("de.test.loose"));
+    CHECK_EQ(mc_pkg_asset_size("de.test.loose", "font.bin", &size), MC_OK);
+    CHECK_EQ(size, 3);
+    CHECK_EQ(mc_pkg_asset_read("de.test.loose", "font.bin", 1, buf, sizeof(buf), &got), MC_OK);
+    CHECK_EQ(got, 2);
+    CHECK(memcmp(buf, "yz", 2) == 0);
+    CHECK_EQ(mc_pkg_asset_size("de.test.loose", "app.json", &size), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_pkg_set_dev_mode(false), MC_OK);
+    CHECK_EQ(mc_pkg_asset_size("de.test.loose", "font.bin", &size), MC_ERR_NOT_FOUND); /* not loaded any more */
+
+    CHECK_EQ(mc_fs_remove_tree("/sd/apps/de.test.assets"), MC_OK); /* the store test counts the apps */
+    CHECK_EQ(mc_pkg_scan(), MC_OK);
+    CHECK(!registered("de.test.assets"));
+}
+
 void test_pkg(void)
 {
     uint8_t sk[64], pk[32], other_sk[64], other_pk[32];
@@ -182,6 +244,8 @@ void test_pkg(void)
     CHECK_EQ(mc_fs_mount("sd", g_test_sd_root), MC_OK);
     CHECK_EQ(mc_pkg_scan(), MC_OK);
     CHECK_EQ(s_reg.count, 1);
+
+    check_assets(sk);
 }
 
 /* Last test using the card: remove the directory. */

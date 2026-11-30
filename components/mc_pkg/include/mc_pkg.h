@@ -88,6 +88,12 @@ mc_err_t mc_pkg_store_install(const char *id);
 mc_err_t mc_pkg_store_remove(const char *id, bool keep_data);
 
 /** Developer mode (stored): also load unsigned apps. Rescans when it changes. */
+/** Files an app brought in its package (assets/<name>), read only. Names are
+ *  plain file names; MC_ERR_NOT_FOUND for unknown apps or names. */
+mc_err_t mc_pkg_asset_read(const char *app_id, const char *name, uint32_t offset, void *buf, size_t size,
+                           size_t *got);
+mc_err_t mc_pkg_asset_size(const char *app_id, const char *name, uint32_t *size);
+
 bool mc_pkg_dev_mode(void);
 mc_err_t mc_pkg_set_dev_mode(bool on);
 

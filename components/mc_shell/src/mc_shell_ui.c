@@ -202,6 +202,7 @@ void mc_shell_show_locked(mc_shell_entry_t *e)
         lv_obj_set_style_bg_opa(s_back, LV_OPA_TRANSP, 0);
     }
     lv_obj_set_clickable(s_back, e != NULL);
+    mc_shell_canvas_show_locked(e);
 }
 
 static void on_notify_change(void *ctx)
@@ -582,9 +583,8 @@ static void badge_clicked(lv_event_t *e)
 }
 
 /* Back to the home screen. Apps without BACKGROUND (or in safe mode) are asked to quit. */
-static void title_clicked(lv_event_t *ev)
+void mc_shell_leave_locked(void)
 {
-    (void)ev;
     mc_shell_entry_t *e = s_fg;
     if (!e) {
         return;
@@ -595,6 +595,12 @@ static void title_clicked(lv_event_t *ev)
     } else {
         mc_shell_request_stop(e); /* QUIT with timeout */
     }
+}
+
+static void title_clicked(lv_event_t *ev)
+{
+    (void)ev;
+    mc_shell_leave_locked();
 }
 
 static lv_obj_t *pill(lv_obj_t *parent)
@@ -828,16 +834,22 @@ static void standby_build_locked(void)
 }
 
 /* Power listener (power task): standby screen before sleeping, the old
- * screen again after waking. Both show with a full refresh. */
+ * screen again after waking. Both show with a full refresh. An app that shows
+ * its canvas (a badge, a picture) keeps it on the screen instead. */
 static void on_power(void *ctx, bool sleeping)
 {
     (void)ctx;
     if (sleeping) {
         mc_display_ui_lock();
         mc_shell_keyboard_hide_locked();
-        standby_build_locked();
+        bool keep = mc_shell_canvas_on_locked(s_fg);
+        if (!keep) {
+            standby_build_locked();
+        }
         mc_display_ui_unlock();
-        mc_display_ui_render_now(); /* the whole screen changes: full refresh */
+        if (!keep) {
+            mc_display_ui_render_now(); /* the whole screen changes: full refresh */
+        }
         mc_display_refresh_idle(10000);
         return;
     }

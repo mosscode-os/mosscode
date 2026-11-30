@@ -11,6 +11,14 @@
 #define PKG_STORE_DIR "/sd/store"
 #define PKG_DATA_DIR "/sd/data"
 #define PKG_QUOTA (512u * 1024u) /* table, catalog and buffers (PSRAM) */
+#define PKG_ASSETS_MAX 8          /* files in assets/ of a package */
+#define PKG_ASSET_NAME_MAX 48     /* incl. NUL, without "assets/" */
+
+typedef struct {
+    char name[PKG_ASSET_NAME_MAX];
+    uint32_t offset; /* in the package file */
+    uint32_t size;
+} pkg_asset_t;
 
 typedef struct {
     bool used;
@@ -25,6 +33,9 @@ typedef struct {
     mc_pkg_state_t state;
     bool verified;
     bool has_prev;
+    bool unpacked;   /* developer mode: app.json, module and assets/ as files */
+    uint8_t asset_count;
+    pkg_asset_t assets[PKG_ASSETS_MAX];
 } pkg_t;
 
 typedef struct {

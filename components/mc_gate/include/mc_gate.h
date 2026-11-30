@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 11 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 12 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -25,7 +25,8 @@ extern "C" {
                                      icons and counts on rows; more icons; mesh contacts by key,
                                      own position, automatic advert, path by hand, ping, trace;
                                0.11: mesh login to repeaters and rooms, status, telemetry, regions,
-                                     remote commands, room posts, flood scope, export and import */
+                                     remote commands, room posts, flood scope, export and import;
+                               0.12: canvas (own full-screen picture, taps), files of the package */
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -135,6 +136,15 @@ mc_err_t mc_gate_fs_list(mc_app_t *app, mc_fs_area_t area, uint32_t index, char 
 /* Replaces a file in the app's own folder (all or nothing). */
 mc_err_t mc_gate_fs_write(mc_app_t *app, const char *name, const void *data, size_t len);
 mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name);
+
+/* ---- Files of the package (gate ABI 0.12) -----------------------------------
+ * Read only, no capability: the files an app brings in its package (assets/
+ * in the .spore, or the folder assets/ of an unpacked app in developer mode).
+ * Names are plain file names as in the package. MC_ERR_NOT_FOUND for apps
+ * without a package (built-in apps) or an unknown name.
+ */
+mc_err_t mc_gate_asset_read(mc_app_t *app, const char *name, uint32_t offset, void *buf, size_t size, size_t *got);
+mc_err_t mc_gate_asset_size(mc_app_t *app, const char *name, uint32_t *size);
 
 /* ---- Alarms and timer ------------------------------------------------------
  * Need NOTIFY. A due alarm or timer rings even in standby (it wakes the
@@ -603,6 +613,7 @@ typedef enum {
     MC_UI_EV_FOREGROUND,  /* the app is visible again */
     MC_UI_EV_BACKGROUND,  /* the user left the app; it may keep working (BACKGROUND) */
     MC_UI_EV_QUIT,        /* the app should end soon: return from its main function */
+    MC_UI_EV_TAP,         /* 0.12: tap on the canvas, id = MC_UI_ROOT, value = x << 16 | y */
 } mc_ui_event_kind_t;
 
 typedef struct {
@@ -628,6 +639,34 @@ mc_err_t mc_gate_ui_remove(mc_app_t *app, mc_ui_id_t id);
 mc_err_t mc_gate_ui_set_icon(mc_app_t *app, mc_ui_id_t id, const char *icon);
 /* Waits for the next event. MC_ERR_TIMEOUT if none came in time. */
 mc_err_t mc_gate_ui_next_event(mc_app_t *app, mc_ui_event_t *ev, uint32_t timeout_ms);
+
+/* ---- Canvas (gate ABI 0.12) -------------------------------------------------
+ * Needs CANVAS. Instead of its widget page the app shows a picture of its own
+ * on the whole screen, MC_GATE_CANVAS_W x MC_GATE_CANVAS_H pixels in four
+ * levels, without the status bar. A tap sends MC_UI_EV_TAP (value = x << 16 |
+ * y); a long press always leads to the home screen (the app keeps running and
+ * its canvas shows again when it comes to the front). Drawing changes the
+ * canvas; the screen follows with mc_gate_canvas_flush, and the OS picks the
+ * refresh (a large change gets a full refresh with clean greys). In standby
+ * a shown canvas stays on the screen instead of the standby screen.
+ */
+#define MC_GATE_CANVAS_W 480
+#define MC_GATE_CANVAS_H 800
+#define MC_GATE_CANVAS_BLACK 0
+#define MC_GATE_CANVAS_DARK  1
+#define MC_GATE_CANVAS_LIGHT 2
+#define MC_GATE_CANVAS_WHITE 3
+
+/* Shows the canvas (on = true) or the widget page again. The canvas starts white. */
+mc_err_t mc_gate_canvas_show(mc_app_t *app, bool on);
+/* Copies w x h pixels to x/y: 2 bits each (MC_GATE_CANVAS_*), the leftmost in
+ * the high bits, every row starting on a new byte ((w + 3) / 4 bytes). Parts
+ * outside the canvas are cut off. */
+mc_err_t mc_gate_canvas_draw(mc_app_t *app, int32_t x, int32_t y, int32_t w, int32_t h, const void *px, size_t len);
+/* Fills a rectangle with one level. */
+mc_err_t mc_gate_canvas_fill(mc_app_t *app, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t level);
+/* Shows what was drawn since the last flush. */
+mc_err_t mc_gate_canvas_flush(mc_app_t *app);
 
 /* Memory within the quota from the manifest. NULL if the quota is used up. */
 void *mc_gate_mem_alloc(mc_app_t *app, mc_gate_mem_t kind, size_t size);

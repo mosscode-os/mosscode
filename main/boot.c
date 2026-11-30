@@ -774,6 +774,8 @@ void mc_boot(const mc_board_t *board)
         .fs_list = fs_list,
         .fs_write = mc_fs_app_write,
         .fs_remove = mc_fs_app_remove,
+        .asset_read = mc_pkg_asset_read,
+        .asset_size = mc_pkg_asset_size,
         .alarm_get = alarm_get,
         .alarm_set = alarm_set,
         .timer_start = mc_alarm_timer_start,

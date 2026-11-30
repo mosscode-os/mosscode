@@ -6,6 +6,7 @@
 #define MC_SHELL_EVENTS 16
 
 typedef struct mc_shell_appui mc_shell_appui_t;
+typedef struct mc_shell_canvas mc_shell_canvas_t;
 
 typedef struct {
     bool used;
@@ -19,6 +20,8 @@ typedef struct {
     bool killed;       /* stopped by force in this run */
     /* Page and widgets; created on the first UI call, only under the UI lock. */
     mc_shell_appui_t *ui;
+    /* Full-screen picture (CANVAS); created by the first canvas call, same rules as ui. */
+    mc_shell_canvas_t *canvas;
     /* Event queue, under the shell lock. */
     mc_sem_t ev_sem;
     mc_ui_event_t ev[MC_SHELL_EVENTS];
@@ -44,6 +47,9 @@ void mc_shell_request_stop(mc_shell_entry_t *e);
 /* Foreground handling, caller holds the UI lock. NULL shows the home screen. */
 void mc_shell_show_locked(mc_shell_entry_t *e);
 mc_shell_entry_t *mc_shell_foreground_locked(void);
+/* Leaves the foreground app for the home screen (like the pill in the status
+ * bar): it gets BACKGROUND, or QUIT without that capability. UI lock held. */
+void mc_shell_leave_locked(void);
 /* Launcher action (tap on an app), caller holds the UI lock. */
 mc_err_t mc_shell_open_locked(mc_shell_entry_t *e);
 
@@ -65,3 +71,12 @@ void mc_shell_appui_fill_ops(mc_gate_ops_t *ops);
 void *mc_shell_appui_page(mc_shell_entry_t *e);
 /* Deletes the page of an app; caller holds the UI lock. */
 void mc_shell_appui_destroy_locked(mc_shell_entry_t *e);
+
+/* Gate canvas ops (mc_shell_canvas.c). */
+void mc_shell_canvas_fill_ops(mc_gate_ops_t *ops);
+/* Shows the canvas of @p fg if it is switched on and hides all others; caller holds the UI lock. */
+void mc_shell_canvas_show_locked(mc_shell_entry_t *fg);
+/* True if @p e shows its canvas instead of its page. */
+bool mc_shell_canvas_on_locked(const mc_shell_entry_t *e);
+/* Deletes the canvas of an app; caller holds the UI lock. */
+void mc_shell_canvas_destroy_locked(mc_shell_entry_t *e);

@@ -137,6 +137,31 @@ void test_gate(void)
     CHECK_EQ(mc_gate_store_installed(app, 0, &sentry), MC_ERR_DENIED);
     CHECK_EQ(mc_gate_store_install(app, "de.x"), MC_ERR_DENIED);
     CHECK_EQ(mc_gate_store_remove(app, "de.x", false), MC_ERR_DENIED);
+    /* canvas needs CANVAS; files of the package need nothing */
+    uint8_t px[4] = {0};
+    CHECK_EQ(mc_gate_canvas_show(app, true), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_canvas_draw(app, 0, 0, 4, 1, px, 1), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_canvas_fill(app, 0, 0, 1, 1, 0), MC_ERR_DENIED);
+    CHECK_EQ(mc_gate_canvas_flush(app), MC_ERR_DENIED);
+    uint32_t asize = 0;
+    size_t got = 0;
+    CHECK_EQ(mc_gate_asset_size(app, "x.bin", &asize), MC_ERR_NOT_FOUND); /* no op in the test table */
+    CHECK_EQ(mc_gate_asset_read(app, "x.bin", 0, px, sizeof(px), &got), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_gate_asset_read(app, NULL, 0, px, sizeof(px), &got), MC_ERR_INVALID_ARG);
+    mc_gate_app_close(app);
+    static const mc_app_manifest_t painter = {.id = "test.painter", .name = "P", .caps = MC_CAP_CANVAS, .psram_kib = 4};
+    CHECK_EQ(mc_gate_app_open(&painter, &app), MC_OK);
+    CHECK_EQ(mc_gate_canvas_draw(app, 0, 0, 5, 2, px, 3), MC_ERR_INVALID_ARG); /* needs 2 bytes per row */
+    CHECK_EQ(mc_gate_canvas_draw(app, 0, 0, -1, 2, px, 4), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_gate_canvas_draw(app, 0, 0, 4, 1, NULL, 0), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_gate_canvas_fill(app, 0, 0, 1, 1, 4), MC_ERR_INVALID_ARG);
+    /* wholly outside: nothing to do */
+    CHECK_EQ(mc_gate_canvas_draw(app, MC_GATE_CANVAS_W, 0, 4, 1, px, 1), MC_OK);
+    CHECK_EQ(mc_gate_canvas_fill(app, -10, -10, 10, 10, 0), MC_OK);
+    CHECK_EQ(mc_gate_canvas_fill(app, INT32_MAX, 0, INT32_MAX, 1, 0), MC_OK);
+    /* a context opened directly at the gate has no canvas */
+    CHECK_EQ(mc_gate_canvas_show(app, true), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(mc_gate_canvas_fill(app, 0, 0, 1, 1, 0), MC_ERR_NOT_SUPPORTED);
     mc_gate_app_close(app);
     static const mc_app_manifest_t store = {.id = "test.store", .name = "S", .caps = MC_CAP_INSTALL, .psram_kib = 4};
     CHECK_EQ(mc_gate_app_open(&store, &app), MC_OK);

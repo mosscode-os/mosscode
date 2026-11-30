@@ -98,6 +98,12 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_MESH_COMMAND] = {"mesh_command", MC_CAP_LORA_TX},
     [MC_OP_MESH_EXPORT] = {"mesh_export", MC_CAP_LORA_TX | MC_CAP_SD},
     [MC_OP_MESH_IMPORT] = {"mesh_import", MC_CAP_LORA_TX | MC_CAP_SD},
+    [MC_OP_ASSET_READ] = {"asset_read", 0},
+    [MC_OP_ASSET_SIZE] = {"asset_size", 0},
+    [MC_OP_CANVAS_SHOW] = {"canvas_show", MC_CAP_CANVAS},
+    [MC_OP_CANVAS_DRAW] = {"canvas_draw", MC_CAP_CANVAS},
+    [MC_OP_CANVAS_FILL] = {"canvas_fill", MC_CAP_CANVAS},
+    [MC_OP_CANVAS_FLUSH] = {"canvas_flush", MC_CAP_CANVAS},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -827,6 +833,25 @@ mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name)
     return s_ops.fs_remove ? s_ops.fs_remove(app->manifest->id, name) : MC_ERR_NOT_SUPPORTED;
 }
 
+mc_err_t mc_gate_asset_read(mc_app_t *app, const char *name, uint32_t offset, void *buf, size_t size, size_t *got)
+{
+    ENTER(app, MC_OP_ASSET_READ);
+    if (!name || (!buf && size) || !got) {
+        return MC_ERR_INVALID_ARG;
+    }
+    *got = 0;
+    return s_ops.asset_read ? s_ops.asset_read(app->manifest->id, name, offset, buf, size, got) : MC_ERR_NOT_FOUND;
+}
+
+mc_err_t mc_gate_asset_size(mc_app_t *app, const char *name, uint32_t *size)
+{
+    ENTER(app, MC_OP_ASSET_SIZE);
+    if (!name || !size) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.asset_size ? s_ops.asset_size(app->manifest->id, name, size) : MC_ERR_NOT_FOUND;
+}
+
 mc_err_t mc_gate_power_info(mc_app_t *app, mc_power_info_t *out)
 {
     ENTER(app, MC_OP_POWER_INFO);
@@ -966,6 +991,71 @@ mc_err_t mc_gate_ui_next_event(mc_app_t *app, mc_ui_event_t *ev, uint32_t timeou
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.ui_next_event ? s_ops.ui_next_event(app->manifest->id, ev, timeout_ms) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_canvas_show(mc_app_t *app, bool on)
+{
+    ENTER(app, MC_OP_CANVAS_SHOW);
+    return s_ops.canvas_show ? s_ops.canvas_show(app->manifest->id, on) : MC_ERR_NOT_SUPPORTED;
+}
+
+/* Cuts [x, x + w) x [y, y + h) down to the canvas; false if nothing is left.
+ * @p dx/@p dy receive how far the start moved (into the source). */
+static bool canvas_clip(int32_t *x, int32_t *y, int32_t *w, int32_t *h, int32_t *dx, int32_t *dy)
+{
+    int64_t x0 = *x, y0 = *y, x1 = x0 + *w, y1 = y0 + *h;
+    int64_t cx0 = x0 < 0 ? 0 : x0, cy0 = y0 < 0 ? 0 : y0;
+    int64_t cx1 = x1 > MC_GATE_CANVAS_W ? MC_GATE_CANVAS_W : x1;
+    int64_t cy1 = y1 > MC_GATE_CANVAS_H ? MC_GATE_CANVAS_H : y1;
+    if (cx0 >= cx1 || cy0 >= cy1) {
+        return false;
+    }
+    *dx = (int32_t)(cx0 - x0);
+    *dy = (int32_t)(cy0 - y0);
+    *x = (int32_t)cx0;
+    *y = (int32_t)cy0;
+    *w = (int32_t)(cx1 - cx0);
+    *h = (int32_t)(cy1 - cy0);
+    return true;
+}
+
+mc_err_t mc_gate_canvas_draw(mc_app_t *app, int32_t x, int32_t y, int32_t w, int32_t h, const void *px, size_t len)
+{
+    ENTER(app, MC_OP_CANVAS_DRAW);
+    /* At most one canvas in each direction: keeps the size math small. */
+    if (w < 0 || h < 0 || w > MC_GATE_CANVAS_H || h > MC_GATE_CANVAS_H || (!px && w && h)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    uint32_t stride = ((uint32_t)w + 3u) / 4u;
+    if (len < (size_t)stride * (size_t)h) {
+        return MC_ERR_INVALID_ARG;
+    }
+    int32_t dx = 0, dy = 0;
+    if (!canvas_clip(&x, &y, &w, &h, &dx, &dy)) {
+        return MC_OK;
+    }
+    return s_ops.canvas_draw ? s_ops.canvas_draw(app->manifest->id, x, y, w, h, px, stride, dx, dy)
+                             : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_canvas_fill(mc_app_t *app, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t level)
+{
+    ENTER(app, MC_OP_CANVAS_FILL);
+    if (w < 0 || h < 0 || level > MC_GATE_CANVAS_WHITE) {
+        return MC_ERR_INVALID_ARG;
+    }
+    int32_t dx = 0, dy = 0;
+    if (!canvas_clip(&x, &y, &w, &h, &dx, &dy)) {
+        return MC_OK;
+    }
+    return s_ops.canvas_fill ? s_ops.canvas_fill(app->manifest->id, x, y, w, h, (uint8_t)level)
+                             : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_canvas_flush(mc_app_t *app)
+{
+    ENTER(app, MC_OP_CANVAS_FLUSH);
+    return s_ops.canvas_flush ? s_ops.canvas_flush(app->manifest->id) : MC_ERR_NOT_SUPPORTED;
 }
 
 void *mc_gate_mem_alloc(mc_app_t *app, mc_gate_mem_t kind, size_t size)

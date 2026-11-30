@@ -89,6 +89,9 @@ typedef struct {
     mc_err_t (*time_from_epoch)(uint32_t epoch, mc_datetime_t *out);
     mc_err_t (*radio_get)(mc_gate_radio_t *out);
     mc_err_t (*radio_set)(const mc_gate_radio_t *cfg);
+    mc_err_t (*asset_read)(const char *app_id, const char *name, uint32_t offset, void *buf, size_t size,
+                           size_t *got);
+    mc_err_t (*asset_size)(const char *app_id, const char *name, uint32_t *size);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -99,6 +102,12 @@ typedef struct {
     mc_err_t (*ui_remove)(const char *app_id, mc_ui_id_t id);
     mc_err_t (*ui_next_event)(const char *app_id, mc_ui_event_t *ev, uint32_t timeout_ms);
     mc_err_t (*ui_set_icon)(const char *app_id, mc_ui_id_t id, const char *icon);
+    /* Canvas: arguments are checked and clipped by the gate. */
+    mc_err_t (*canvas_show)(const char *app_id, bool on);
+    mc_err_t (*canvas_draw)(const char *app_id, int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t *px,
+                            uint32_t stride, int32_t src_x, int32_t src_y);
+    mc_err_t (*canvas_fill)(const char *app_id, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t level);
+    mc_err_t (*canvas_flush)(const char *app_id);
 
     /* Called by mc_gate_app_close() before the context is released. */
     void (*app_closed)(const char *app_id);
@@ -189,6 +198,12 @@ typedef enum {
     MC_OP_MESH_COMMAND,
     MC_OP_MESH_EXPORT,
     MC_OP_MESH_IMPORT,
+    MC_OP_ASSET_READ,
+    MC_OP_ASSET_SIZE,
+    MC_OP_CANVAS_SHOW,
+    MC_OP_CANVAS_DRAW,
+    MC_OP_CANVAS_FILL,
+    MC_OP_CANVAS_FLUSH,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

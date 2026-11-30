@@ -561,6 +561,44 @@ static void run_demo(bool headless)
     tap(240, 400); /* tap: stop */
     pump(400);
     printf("ringing: %s\n", mc_alarm_ringing() ? "yes" : "no");
+
+    /* The name badge draws its own picture (CANVAS) from files in its package. */
+    tap_text("Store");
+    tap_text("Namensschild");
+    tap_text("Installieren");
+    confirm_install();
+    back_home();
+    tap_text("Namensschild");
+    pump(400);
+    shot(); /* 46 badge: the name first */
+    tap_text("Vorname");
+    type("mossi\n");
+    pump(800);
+    shot(); /* 47 badge editor */
+    tap(400, 507); /* head: next */
+    tap(400, 559); /* eyes: next */
+    tap(80, 663);  /* mouth: back */
+    pump(400);
+    shot(); /* 48 editor with other parts */
+    tap(360, 766); /* FERTIG */
+    pump(800);
+    shot(); /* 49 badge */
+    mc_power_sleep_now();
+    for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
+        SDL_Delay(10);
+    }
+    pump(400);
+    shot(); /* 50 standby keeps the badge */
+    sim_wake();
+    for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
+        SDL_Delay(10);
+    }
+    pump(400);
+    mc_display_pointer(240, 300, true); /* a long press leaves the badge */
+    pump(1200);
+    mc_display_pointer(240, 300, false);
+    pump(400);
+    printf("badge left: %s\n", mc_shell_foreground() ? "no" : "yes");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }

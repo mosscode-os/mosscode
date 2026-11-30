@@ -963,17 +963,18 @@ void mc_shell_appui_destroy_locked(mc_shell_entry_t *e)
 }
 
 /*
- * The page is created and deleted only by the app's own task (UI calls and
+ * Page and canvas are created and deleted only by the app's own task (UI calls and
  * the close at its end), so e->ui can be checked here without the lock. A
  * failed launch from the UI thread therefore never takes the UI lock twice.
  */
 static void app_closed(const char *app_id)
 {
     mc_shell_entry_t *e = mc_shell_find(app_id);
-    if (!e || !e->ui) {
+    if (!e || (!e->ui && !e->canvas)) {
         return;
     }
     mc_display_ui_lock();
+    mc_shell_canvas_destroy_locked(e);
     mc_shell_appui_destroy_locked(e);
     mc_display_ui_unlock();
 }

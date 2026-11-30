@@ -32,6 +32,7 @@ int main(void)
     RUN(test_notify);
     RUN(test_shell);
     RUN(test_shell_app_ui);
+    RUN(test_shell_canvas);
     RUN(test_shell_stop_timeout);
 #ifdef MC_TEST_WASM
     RUN(test_wasm_lifecycle);

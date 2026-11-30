@@ -1,0 +1,9 @@
+Assets of the name badge, made by tools/gen_assets.py from the 40C3 design package
+(https://events.ccc.de/congress/2026/infos/styleguide/).
+
+citizen.bin  Citizen creator parts and the 40C3 logo by the 40C3 design team, CC0 1.0
+             (https://creativecommons.org/publicdomain/zero/1.0/), rendered in four grey levels.
+             Part positions after the unofficial citizen creator by sebastian-tschen (CC0).
+fonts.bin    Bitmaps of Jersey 10 (https://github.com/scfried/soft-type-jersey, SIL Open Font
+             License 1.1, see LICENSE-Jersey10.txt) and Hack (https://github.com/source-foundry/Hack,
+             MIT and Bitstream Vera License, see LICENSE-Hack.txt).

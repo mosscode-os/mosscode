@@ -414,6 +414,43 @@ static int32_t n_mesh_channel_remove(wasm_exec_env_t env, uint32_t slot)
     return mc_gate_mesh_channel_remove(app_of(env), slot);
 }
 
+/* Files of the package (gate ABI 0.12): byte count or size (>= 0) or an error (< 0). */
+static int32_t n_asset_read(wasm_exec_env_t env, const char *name, uint32_t offset, void *buf, uint32_t size)
+{
+    size_t got = 0;
+    mc_err_t err = mc_gate_asset_read(app_of(env), name, offset, buf, size, &got);
+    return err == MC_OK ? (int32_t)got : err;
+}
+
+static int32_t n_asset_size(wasm_exec_env_t env, const char *name)
+{
+    uint32_t size = 0;
+    mc_err_t err = mc_gate_asset_size(app_of(env), name, &size);
+    return err != MC_OK ? err : size > INT32_MAX ? MC_ERR_NOT_SUPPORTED : (int32_t)size;
+}
+
+/* Canvas (gate ABI 0.12). */
+static int32_t n_canvas_show(wasm_exec_env_t env, int32_t on)
+{
+    return mc_gate_canvas_show(app_of(env), on != 0);
+}
+
+static int32_t n_canvas_draw(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, const void *px,
+                             uint32_t len)
+{
+    return mc_gate_canvas_draw(app_of(env), x, y, w, h, px, len);
+}
+
+static int32_t n_canvas_fill(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t level)
+{
+    return mc_gate_canvas_fill(app_of(env), x, y, w, h, level);
+}
+
+static int32_t n_canvas_flush(wasm_exec_env_t env)
+{
+    return mc_gate_canvas_flush(app_of(env));
+}
+
 /* Signatures: i = i32, I = i64, $ = string (checked), * ~ = buffer + length (checked). */
 static NativeSymbol s_natives[] = {
     {"mc_log", (void *)n_log, "($)", NULL},
@@ -457,6 +494,12 @@ static NativeSymbol s_natives[] = {
     {"mc_mesh_channel_add", (void *)n_mesh_channel_add, "($$i)i", NULL},
     {"mc_mesh_channel_remove", (void *)n_mesh_channel_remove, "(i)i", NULL},
     {"mc_radio_get", (void *)n_radio_get, "(i)i", NULL},
+    {"mc_asset_read", (void *)n_asset_read, "($i*~)i", NULL},
+    {"mc_asset_size", (void *)n_asset_size, "($)i", NULL},
+    {"mc_canvas_show", (void *)n_canvas_show, "(i)i", NULL},
+    {"mc_canvas_draw", (void *)n_canvas_draw, "(iiii*~)i", NULL},
+    {"mc_canvas_fill", (void *)n_canvas_fill, "(iiiii)i", NULL},
+    {"mc_canvas_flush", (void *)n_canvas_flush, "()i", NULL},
 };
 
 /* ---- runtime and apps ---------------------------------------------------- */

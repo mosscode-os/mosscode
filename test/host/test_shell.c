@@ -257,6 +257,105 @@ void test_shell_app_ui(void)
     mc_display_ui_render_now();
 }
 
+/* ---- canvas ---------------------------------------------------------------- */
+
+static atomic_int s_cv_step;   /* > 0: drawn; < 0: failed check */
+static atomic_int s_cv_tap;    /* x << 16 | y + 1 of the last tap */
+static atomic_int s_cv_quit;
+
+static mc_err_t canvas_main(mc_app_t *app)
+{
+    int step = 0;
+#define CV_CHECK(cond)                         \
+    do {                                       \
+        step++;                                \
+        if (!(cond)) {                         \
+            atomic_store(&s_cv_step, -step);   \
+            return MC_ERR_IO;                  \
+        }                                      \
+    } while (0)
+    mc_ui_id_t text = 0;
+    CV_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, "Seite", &text) == MC_OK);
+    CV_CHECK(mc_gate_canvas_fill(app, 0, 0, MC_GATE_CANVAS_W, MC_GATE_CANVAS_H, MC_GATE_CANVAS_BLACK) == MC_OK);
+    /* 4 x 2 pixels: white, light, dark, black / black, dark, light, white */
+    static const uint8_t px[2] = {0xE4, 0x1B};
+    CV_CHECK(mc_gate_canvas_draw(app, 10, 20, 4, 2, px, sizeof(px)) == MC_OK);
+    /* cut off at the left edge: only the last two pixels land at 0 and 1 */
+    CV_CHECK(mc_gate_canvas_draw(app, -2, 30, 4, 1, px, 1) == MC_OK);
+    CV_CHECK(mc_gate_canvas_show(app, true) == MC_OK);
+    CV_CHECK(mc_gate_canvas_flush(app) == MC_OK);
+    atomic_store(&s_cv_step, step);
+    for (;;) {
+        mc_ui_event_t ev;
+        if (mc_gate_ui_next_event(app, &ev, MC_UI_WAIT_FOREVER) != MC_OK) {
+            return MC_ERR_IO;
+        }
+        if (ev.kind == MC_UI_EV_TAP) {
+            atomic_store(&s_cv_tap, ev.value + 1);
+        } else if (ev.kind == MC_UI_EV_QUIT) {
+            atomic_store(&s_cv_quit, 1);
+            return MC_OK;
+        }
+    }
+#undef CV_CHECK
+}
+
+static const mc_app_manifest_t s_cv_manifest = {
+    .id = "test.canvas", .name = "Canvas-Test", .version = "1.0.0", .stack_kib = 4, .caps = MC_CAP_CANVAS,
+};
+
+/* Presses for @p hold_ms and lets LVGL read the pointer meanwhile. */
+static void tap(int x, int y, int hold_ms)
+{
+    mc_display_pointer(x, y, true);
+    for (int t = 0; t <= hold_ms + 40; t += 20) {
+        sleep_ms(20);
+        mc_display_ui_step();
+    }
+    mc_display_pointer(x, y, false);
+    for (int t = 0; t < 100; t += 20) {
+        sleep_ms(20);
+        mc_display_ui_step();
+    }
+}
+
+/* Runs after test_shell_app_ui: shell UI is up, no app in front. */
+void test_shell_canvas(void)
+{
+    mc_shell_app_t app = {.manifest = &s_cv_manifest, .main = canvas_main};
+    CHECK_EQ(mc_shell_register(&app), MC_OK);
+    CHECK_EQ(mc_shell_open("test.canvas"), MC_OK);
+    CHECK(wait_for(&s_cv_step, 2000));
+    CHECK(atomic_load(&s_cv_step) > 0);
+    mc_display_ui_render_now();
+
+    /* the canvas covers the whole screen, status bar included */
+    CHECK_EQ(mc_display_get_pixel(0, 0), MC_GRAY_BLACK);
+    CHECK_EQ(mc_display_get_pixel(MC_DISPLAY_W - 1, MC_DISPLAY_H - 1), MC_GRAY_BLACK);
+    CHECK_EQ(mc_display_get_pixel(10, 20), MC_GRAY_WHITE);
+    CHECK_EQ(mc_display_get_pixel(11, 20), MC_GRAY_LIGHT);
+    CHECK_EQ(mc_display_get_pixel(12, 20), MC_GRAY_DARK);
+    CHECK_EQ(mc_display_get_pixel(13, 20), MC_GRAY_BLACK);
+    CHECK_EQ(mc_display_get_pixel(10, 21), MC_GRAY_BLACK);
+    CHECK_EQ(mc_display_get_pixel(13, 21), MC_GRAY_WHITE);
+    CHECK_EQ(mc_display_get_pixel(0, 30), MC_GRAY_DARK);
+    CHECK_EQ(mc_display_get_pixel(1, 30), MC_GRAY_BLACK);
+
+    /* a tap goes to the app with its position */
+    tap(123, 456, 0);
+    CHECK(wait_for(&s_cv_tap, 2000));
+    CHECK_EQ(atomic_load(&s_cv_tap) - 1, 123 << 16 | 456);
+
+    /* a long press leaves the app (no BACKGROUND: it is asked to quit) */
+    tap(200, 200, 1000);
+    CHECK(mc_shell_foreground() == NULL);
+    CHECK(wait_for(&s_cv_quit, 2000));
+    CHECK(mc_tasks_wait_idle(2000));
+    mc_display_ui_render_now();
+    CHECK(mc_display_get_pixel(0, 0) != MC_GRAY_BLACK || mc_display_get_pixel(479, 799) != MC_GRAY_BLACK);
+    CHECK_EQ(mc_shell_unregister("test.canvas"), MC_OK);
+}
+
 /* A C app that ignores QUIT cannot be stopped by force: the user is told. */
 static atomic_int s_stubborn_release;
 
