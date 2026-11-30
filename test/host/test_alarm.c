@@ -1,6 +1,9 @@
 #include "mc_alarm.h"
 #include "mc_clock.h"
 #include "mc_test.h"
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 
 static int s_rings, s_stops;
 static char s_text[48];
@@ -34,6 +37,26 @@ void test_alarm(void)
     mon_0700.second = 1;
     CHECK_EQ(mc_alarm_ms_until(&mon_0700, &a), 1440u * 60000u - 1000u); /* this minute has begun */
     mon_0700.second = 0;
+
+    /* Berlin: the spring hour is skipped, the autumn hour occurs twice. */
+    const char *old_tz = getenv("TZ");
+    char *saved_tz = old_tz ? strdup(old_tz) : NULL;
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    mc_alarm_t dst = {.used = true, .on = true, .hour = 3, .minute = 0, .days = MC_ALARM_DAILY};
+    CHECK_EQ(mc_alarm_ms_until_epoch(1774744200u, &dst), 30u * 60000u); /* 01:30 -> 03:00 */
+    dst.hour = 2;
+    dst.minute = 30;
+    CHECK_EQ(mc_alarm_ms_until_epoch(1774744200u, &dst), 24u * 3600000u); /* missing 02:30 */
+    CHECK_EQ(mc_alarm_ms_until_epoch(1792888200u, &dst), 0); /* first 02:30 */
+    CHECK_EQ(mc_alarm_ms_until_epoch(1792890000u, &dst), 30u * 60000u); /* second 02:30 */
+    if (saved_tz) {
+        setenv("TZ", saved_tz, 1);
+        free(saved_tz);
+    } else {
+        unsetenv("TZ");
+    }
+    tzset();
 
     /* setting */
     mc_alarm_t bad = {.used = true, .hour = 24};

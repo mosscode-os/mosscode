@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "mc_alarm.h"
 #include "mc_clock.h"
@@ -19,6 +20,7 @@ static mc_alarm_t s_alarms[MC_ALARM_MAX];
 static int64_t s_fired_at[MC_ALARM_MAX]; /* uptime of the last ring, so a minute rings once */
 static int64_t s_timer_end;              /* uptime ms, 0 = no timer */
 static bool s_ringing;
+static bool s_ring_pending; /* due event claimed, callbacks not yet run */
 static int64_t s_ring_until;
 static mc_alarm_backend_t s_backend;
 static mc_alarm_listener_t s_listener;
@@ -43,6 +45,50 @@ uint32_t mc_alarm_ms_until(const mc_datetime_t *now, const mc_alarm_t *a)
         return ms < 0 ? 0 : (uint32_t)ms;
     }
     return UINT32_MAX;
+}
+
+uint32_t mc_alarm_ms_until_epoch(uint32_t epoch, const mc_alarm_t *a)
+{
+    if (!a || !a->used || !a->on || !(a->days & MC_ALARM_DAILY)) {
+        return UINT32_MAX;
+    }
+    time_t now = (time_t)epoch;
+    struct tm today;
+    if (!localtime_r(&now, &today)) {
+        return UINT32_MAX;
+    }
+    uint32_t best = UINT32_MAX;
+    for (int d = 0; d <= 7; d++) {
+        /* Noon exists even on a DST transition day. Normalize the date first. */
+        struct tm day = today;
+        day.tm_mday += d;
+        day.tm_hour = 12;
+        day.tm_min = day.tm_sec = 0;
+        day.tm_isdst = -1;
+        if (mktime(&day) == (time_t)-1 || !(a->days & (1 << ((day.tm_wday + 6) % 7)))) {
+            continue;
+        }
+        /* Check both occurrences of a repeated autumn hour. Reject normalized
+         * times in the nonexistent spring hour instead of ringing at 03:xx. */
+        for (int dst = 0; dst <= 1; dst++) {
+            struct tm candidate = day;
+            candidate.tm_hour = a->hour;
+            candidate.tm_min = a->minute;
+            candidate.tm_sec = 0;
+            candidate.tm_isdst = dst;
+            time_t at = mktime(&candidate);
+            if (at == (time_t)-1 || candidate.tm_year != day.tm_year || candidate.tm_mon != day.tm_mon ||
+                candidate.tm_mday != day.tm_mday || candidate.tm_hour != a->hour || candidate.tm_min != a->minute ||
+                at < now) {
+                continue;
+            }
+            uint64_t ms = (uint64_t)(at - now) * 1000u;
+            if (ms < best) {
+                best = (uint32_t)ms;
+            }
+        }
+    }
+    return best;
 }
 
 static void save_locked(mc_alarm_t copy[MC_ALARM_MAX])
@@ -109,13 +155,16 @@ uint32_t mc_alarm_timer_left_s(void)
 
 uint32_t mc_alarm_ms_until_next(void)
 {
-    mc_datetime_t now;
-    bool have_time = mc_clock_now(&now) == MC_OK;
+    uint32_t epoch;
+    bool have_time = mc_clock_epoch(&epoch) == MC_OK;
     int64_t up = mc_clock_uptime_ms();
     uint32_t best = UINT32_MAX;
     mc_lock(&s_lock);
+    if (s_ringing || s_ring_pending) {
+        best = 0;
+    }
     for (int i = 0; have_time && i < MC_ALARM_MAX; i++) {
-        uint32_t ms = mc_alarm_ms_until(&now, &s_alarms[i]);
+        uint32_t ms = mc_alarm_ms_until_epoch(epoch, &s_alarms[i]);
         if (ms < best) {
             best = ms;
         }
@@ -144,6 +193,7 @@ static void ring(const char *text, int64_t up)
     mc_lock(&s_lock);
     bool was = s_ringing;
     s_ringing = true;
+    s_ring_pending = false;
     s_ring_until = up + MC_ALARM_RING_S * 1000;
     mc_alarm_backend_t b = s_backend;
     mc_alarm_listener_t l = s_listener;
@@ -184,7 +234,7 @@ void mc_alarm_dismiss(void)
 bool mc_alarm_ringing(void)
 {
     mc_lock(&s_lock);
-    bool r = s_ringing;
+    bool r = s_ringing || s_ring_pending;
     mc_unlock(&s_lock);
     return r;
 }
@@ -206,6 +256,9 @@ bool mc_alarm_poll_at(const mc_datetime_t *now, int64_t up)
             s_fired_at[i] = up;
             snprintf(text, sizeof(text), "Wecker %02d:%02d", a->hour, a->minute);
         }
+    }
+    if (text[0]) {
+        s_ring_pending = true;
     }
     mc_unlock(&s_lock);
     if (text[0]) {

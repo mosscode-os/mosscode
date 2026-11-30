@@ -337,10 +337,15 @@ static int32_t n_alarm_set(wasm_exec_env_t env, int32_t index, uint32_t off)
     if (!in) {
         return MC_ERR_INVALID_ARG;
     }
-    mc_gate_alarm_t a;
-    memcpy(&a, in, sizeof(a));
-    a.used = a.used != 0; /* bools from the app may hold any byte */
-    a.on = a.on != 0;
+    /* Read untrusted bool representations as bytes: loading an invalid C bool
+     * is undefined even when the result is immediately normalized. */
+    const uint8_t *bytes = in;
+    mc_gate_alarm_t a = {0};
+    a.used = bytes[offsetof(mc_gate_alarm_t, used)] != 0;
+    a.on = bytes[offsetof(mc_gate_alarm_t, on)] != 0;
+    a.hour = bytes[offsetof(mc_gate_alarm_t, hour)];
+    a.minute = bytes[offsetof(mc_gate_alarm_t, minute)];
+    a.days = bytes[offsetof(mc_gate_alarm_t, days)];
     return mc_gate_alarm_set(app_of(env), index, &a);
 }
 
@@ -607,6 +612,65 @@ static mc_err_t check_memory(wasm_module_inst_t inst, const mc_app_manifest_t *m
     return MC_OK;
 }
 
+/* ---- code that would run while instantiating ----------------------------
+ * WAMR runs a start function and the exports below inside
+ * wasm_runtime_instantiate(), before the instance is registered for
+ * mc_wasm_terminate() and before its memory is checked: a loop there could
+ * not be stopped. Such modules are refused; the SDK never produces them. */
+
+static bool read_u32(const uint8_t **p, const uint8_t *end, uint32_t *out)
+{
+    uint32_t v = 0;
+    for (unsigned shift = 0; shift < 35; shift += 7) {
+        if (*p >= end) {
+            return false;
+        }
+        uint8_t b = *(*p)++;
+        v |= (uint32_t)(b & 0x7f) << shift;
+        if (!(b & 0x80)) {
+            *out = v;
+            return true;
+        }
+    }
+    return false;
+}
+
+static mc_err_t check_start_section(const uint8_t *b, size_t size)
+{
+    if (size < 8) {
+        return MC_ERR_INVALID_ARG;
+    }
+    const uint8_t *p = b + 8, *end = b + size; /* after magic and version */
+    while (p < end) {
+        uint8_t id = *p++;
+        uint32_t len;
+        if (!read_u32(&p, end, &len) || len > (size_t)(end - p)) {
+            return MC_ERR_INVALID_ARG;
+        }
+        if (id == 8) {
+            return MC_ERR_NOT_SUPPORTED;
+        }
+        p += len;
+    }
+    return MC_OK;
+}
+
+static mc_err_t check_init_exports(wasm_module_t module)
+{
+    static const char *const init[] = {"__wasm_call_ctors", "__post_instantiate", "_initialize"};
+    int32_t n = wasm_runtime_get_export_count(module);
+    for (int32_t i = 0; i < n; i++) {
+        wasm_export_t ex;
+        wasm_runtime_get_export_type(module, i, &ex);
+        for (size_t k = 0; ex.name && k < sizeof(init) / sizeof(init[0]); k++) {
+            if (strcmp(ex.name, init[k]) == 0) {
+                return MC_ERR_NOT_SUPPORTED;
+            }
+        }
+    }
+    return MC_OK;
+}
+
 mc_err_t mc_wasm_app_main(mc_app_t *app)
 {
     if (!s_ready) {
@@ -641,12 +705,22 @@ mc_err_t mc_wasm_app_main(mc_app_t *app)
     wasm_exec_env_t env = NULL;
     bool thread_env = wasm_runtime_init_thread_env();
 
+    err = check_start_section(copy, wa->module_size);
+    if (err != MC_OK) {
+        snprintf(error, sizeof(error), "%s", err == MC_ERR_NOT_SUPPORTED ? "start function not supported" : "malformed module");
+        goto out;
+    }
     module = wasm_runtime_load(copy, (uint32_t)wa->module_size, error, sizeof(error));
     if (!module) {
         err = MC_ERR_INVALID_ARG;
         goto out;
     }
-    inst = wasm_runtime_instantiate(module, WASM_STACK_SIZE, 0, error, sizeof(error));
+    err = check_init_exports(module);
+    if (err != MC_OK) {
+        snprintf(error, sizeof(error), "init exports not supported");
+        goto out;
+    }
+    inst =wasm_runtime_instantiate(module, WASM_STACK_SIZE, 0, error, sizeof(error));
     if (!inst) {
         err = MC_ERR_NO_MEM;
         goto out;

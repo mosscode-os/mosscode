@@ -16,6 +16,14 @@ typedef struct item {
 static mc_lock_t s_lock = MC_LOCK_INIT;
 static item_t *s_items;
 
+/* Host fault injection for the Mesh identity persistence tests. */
+static int s_fail_identity_get, s_fail_identity_set;
+void mc_settings_test_fail_identity(bool get, bool set)
+{
+    __atomic_store_n(&s_fail_identity_get, get, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&s_fail_identity_set, set, __ATOMIC_SEQ_CST);
+}
+
 /* Caller holds s_lock. Returns the link that points to the item, or NULL. */
 static item_t **find(const char *ns, const char *key)
 {
@@ -34,6 +42,9 @@ mc_err_t mc_settings_port_init(void)
 
 mc_err_t mc_settings_port_get(const char *ns, const char *key, void *buf, size_t *len)
 {
+    if (strcmp(key, "identity") == 0 && __atomic_exchange_n(&s_fail_identity_get, 0, __ATOMIC_SEQ_CST)) {
+        return MC_ERR_IO;
+    }
     mc_err_t err = MC_OK;
     mc_lock(&s_lock);
     item_t **pp = find(ns, key);
@@ -54,6 +65,9 @@ mc_err_t mc_settings_port_get(const char *ns, const char *key, void *buf, size_t
 
 mc_err_t mc_settings_port_set(const char *ns, const char *key, const void *buf, size_t len)
 {
+    if (strcmp(key, "identity") == 0 && __atomic_exchange_n(&s_fail_identity_set, 0, __ATOMIC_SEQ_CST)) {
+        return MC_ERR_IO;
+    }
     item_t *it = malloc(sizeof(*it) + len);
     if (!it) {
         return MC_ERR_NO_MEM;

@@ -2,8 +2,11 @@
  * Settings service (L3): small key/value blobs per owner (app id or OS part),
  * stored in NVS on the device and in memory on the host.
  *
- * Each owner gets its own NVS namespace "m" + 8 hex digits of the FNV-1a hash
- * of its id, because NVS namespaces are limited to 15 characters.
+ * Shipped legacy owners retain their namespace to preserve their NVS data.
+ * New owners use a separate 56-bit namespace, with a stored full owner ID
+ * checked on every access so hash collisions fail closed. NVS names are
+ * limited to 15 characters. Untagged third-party legacy data cannot be
+ * safely attributed from its 32-bit hash and is not migrated automatically.
  */
 #pragma once
 

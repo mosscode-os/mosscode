@@ -33,7 +33,11 @@ static const char *OWNER = "os.mesh";
 
 static mc_mem_quota_t s_quota;
 static mc_mutex_t s_mutex;
+/* Serializes contact snapshots and their writes so an older snapshot cannot
+ * overwrite a newer one when an API call and the mesh task save together. */
+static mc_mutex_t s_contacts_save_mutex;
 static Node *s_node;
+static bool s_start_incomplete; /* new identity exists in RAM but was not saved */
 static void *s_node_mem;              /* the node lives here */
 static char s_default_name[MC_MESH_NAME_MAX];
 static std::atomic<bool> s_running;   /* the mesh task runs: the node sends and receives */
@@ -171,20 +175,28 @@ static void hook_contacts_full(void *)
 
 static void save_contacts(void)
 {
+    mc_mutex_lock(&s_contacts_save_mutex);
     uint8_t *blob = (uint8_t *)mc_mem_alloc(&s_quota, MC_MEM_PSRAM, CONTACTS_BLOB);
     if (!blob) {
+        mc_mutex_lock(&s_mutex);
+        s_contacts_dirty = true;
+        mc_mutex_unlock(&s_mutex);
+        mc_mutex_unlock(&s_contacts_save_mutex);
         return;
     }
     mc_mutex_lock(&s_mutex);
     size_t n = s_node->saveContacts(blob, CONTACTS_BLOB);
     s_contacts_dirty = false;
     mc_mutex_unlock(&s_mutex);
-    if (n) {
-        mc_settings_set(OWNER, "contacts", blob, n);
-    } else {
-        mc_settings_erase(OWNER, "contacts");
+    mc_err_t err = n ? mc_settings_set(OWNER, "contacts", blob, n) : mc_settings_erase(OWNER, "contacts");
+    if (err != MC_OK && !(n == 0 && err == MC_ERR_NOT_FOUND)) {
+        MC_LOGW(TAG, "could not store contacts: %s", mc_err_name(err));
+        mc_mutex_lock(&s_mutex);
+        s_contacts_dirty = true; /* retry, preserving any changes since the snapshot */
+        mc_mutex_unlock(&s_mutex);
     }
     mc_mem_free(&s_quota, blob);
+    mc_mutex_unlock(&s_contacts_save_mutex);
 }
 
 static void save_channels(void)
@@ -227,9 +239,17 @@ static void save_log(void)
     size_t n = s_node->saveLog(buf, size);
     s_node->clearLogDirty();
     mc_mutex_unlock(&s_mutex);
-    mc_fs_mkdir(LOG_DIR);
-    if (n && mc_fs_write_file(LOG_FILE, buf, n) != MC_OK) {
-        MC_LOGW(TAG, "could not store the messages");
+    mc_err_t err = mc_fs_mkdir(LOG_DIR);
+    if (err == MC_OK && n) {
+        err = mc_fs_write_file(LOG_FILE, buf, n);
+    } else if (err == MC_OK) {
+        err = MC_ERR_IO;
+    }
+    if (err != MC_OK) {
+        MC_LOGW(TAG, "could not store the messages: %s", mc_err_name(err));
+        mc_mutex_lock(&s_mutex);
+        s_node->markLogDirty(); /* retry without losing newer changes */
+        mc_mutex_unlock(&s_mutex);
     }
     mc_mem_free(&s_quota, buf);
 }
@@ -330,12 +350,16 @@ static mc_err_t start_task(void)
 /* A new identity (stored at once) and, without a stored name, the default
  * name: "Mosscode-" and the start of the public key, like MeshCore names new
  * nodes. Under s_mutex. */
-static void name_new_node(char *name, size_t size)
+static mc_err_t name_new_node(char *name, size_t size)
 {
     uint8_t id[128];
     size_t len = s_node->identity(id, sizeof(id));
-    mc_settings_set(OWNER, "identity", id, len);
+    mc_err_t err = len ? mc_settings_set(OWNER, "identity", id, len) : MC_ERR_IO;
     memset(id, 0, sizeof(id));
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "could not save new identity: %s", mc_err_name(err));
+        return err;
+    }
     MC_LOGI(TAG, "new identity");
     if (!name[0]) {
         uint8_t k[MC_MESH_KEY_LEN];
@@ -343,6 +367,7 @@ static void name_new_node(char *name, size_t size)
         snprintf(name, size, "Mosscode-%02X%02X", k[0], k[1]);
     }
     s_node->setName(name);
+    return MC_OK;
 }
 
 /* Builds the node in s_node_mem from the stored state (a new identity if
@@ -354,13 +379,24 @@ static mc_err_t start_node(void)
     mosscode::NodeHooks hooks = {nullptr, hook_contacts, hook_message, hook_now, hook_epoch, hook_new_contact,
                                  hook_contacts_full, hook_battery};
     mc_mutex_lock(&s_mutex);
-    s_node = new (s_node_mem) Node(port, hooks);
-
     /* Identity: made once, then kept (losing it means a new node to everyone). */
-
     uint8_t id[128];
     size_t len = sizeof(id);
-    bool have = mc_settings_get(OWNER, "identity", id, &len) == MC_OK && len > 0;
+    bool have = false;
+    if (!s_node) {
+        mc_err_t err = mc_settings_get(OWNER, "identity", id, &len);
+        if (err != MC_OK && err != MC_ERR_NOT_FOUND) {
+            memset(id, 0, sizeof(id));
+            mc_mutex_unlock(&s_mutex);
+            return err;
+        }
+        have = err == MC_OK;
+        if (have && len != 64 && len != 96) {
+            memset(id, 0, sizeof(id));
+            mc_mutex_unlock(&s_mutex);
+            return MC_ERR_INVALID_STATE;
+        }
+    }
     char name[MC_MESH_NAME_MAX] = "";
     size_t nlen = sizeof(name) - 1;
     if (mc_settings_get(OWNER, "name", name, &nlen) == MC_OK) {
@@ -368,10 +404,19 @@ static mc_err_t start_node(void)
     } else if (s_default_name[0]) {
         snprintf(name, sizeof(name), "%s", s_default_name);
     }
-    s_node->start(have ? id : nullptr, have ? len : 0, name);
+    if (!s_node) {
+        s_node = new (s_node_mem) Node(port, hooks);
+        s_node->start(have ? id : nullptr, have ? len : 0, name);
+        s_start_incomplete = !have;
+    }
     memset(id, 0, sizeof(id));
-    if (!have) {
-        name_new_node(name, sizeof(name));
+    if (s_start_incomplete) {
+        mc_err_t err = name_new_node(name, sizeof(name));
+        if (err != MC_OK) {
+            mc_mutex_unlock(&s_mutex);
+            return err;
+        }
+        s_start_incomplete = false;
     } else if (!name[0]) {
         uint8_t k[MC_MESH_KEY_LEN];
         s_node->selfKey(k);
@@ -427,15 +472,19 @@ static mc_err_t start_node(void)
 extern "C" mc_err_t mc_mesh_init(const mc_mesh_config_t *cfg)
 {
     if (s_node) {
-        return MC_ERR_INVALID_STATE;
+        return s_start_incomplete ? start_node() : MC_ERR_INVALID_STATE;
     }
     if (!mc_radio_ready()) {
         return MC_ERR_NOT_SUPPORTED;
     }
-    mc_mem_quota_init(&s_quota, OWNER, 0, 256 * 1024);
-    s_node_mem = mc_mem_alloc(&s_quota, MC_MEM_PSRAM, sizeof(Node));
     if (!s_node_mem) {
-        return MC_ERR_NO_MEM;
+        mc_mem_quota_init(&s_quota, OWNER, 0, 256 * 1024);
+        s_node_mem = mc_mem_alloc(&s_quota, MC_MEM_PSRAM, sizeof(Node));
+        if (!s_node_mem) {
+            return MC_ERR_NO_MEM;
+        }
+        mc_mutex_init(&s_mutex);
+        mc_mutex_init(&s_contacts_save_mutex);
     }
     if (cfg && cfg->owner_app) {
         snprintf(s_owner, sizeof(s_owner), "%s", cfg->owner_app);
@@ -446,7 +495,6 @@ extern "C" mc_err_t mc_mesh_init(const mc_mesh_config_t *cfg)
     if (cfg) {
         s_battery_mv = cfg->battery_mv;
     }
-    mc_mutex_init(&s_mutex);
     return start_node();
 }
 
@@ -471,6 +519,9 @@ extern "C" mc_err_t mc_mesh_restart(void)
     if (!s_node) {
         return MC_ERR_NOT_SUPPORTED;
     }
+    if (s_start_incomplete) {
+        return start_node(); /* never start an unpersisted identity */
+    }
     if (s_running.load()) {
         return MC_OK;
     }
@@ -484,8 +535,11 @@ extern "C" mc_err_t mc_mesh_restart(void)
         s_node->setPosition(0, 0, false); /* the scope went with resetState() */
         char name[MC_MESH_NAME_MAX];
         snprintf(name, sizeof(name), "%s", s_default_name);
-        name_new_node(name, sizeof(name));
+        mc_err_t err = name_new_node(name, sizeof(name));
         mc_mutex_unlock(&s_mutex);
+        if (err != MC_OK) {
+            return err;
+        }
         s_erased = false;
     }
     MC_LOGI(TAG, "started again");
@@ -497,10 +551,14 @@ extern "C" mc_err_t mc_mesh_erase_data(void)
     if (s_running.load()) {
         return MC_ERR_INVALID_STATE;
     }
-    mc_settings_erase_owner(OWNER);
+    mc_err_t err = mc_settings_erase_owner(OWNER);
+    if (err != MC_OK) {
+        return err;
+    }
     if (mc_fs_mounted("sd")) {
         mc_fs_remove(LOG_FILE);
     }
+    s_start_incomplete = false;
     s_erased = s_node != nullptr; /* the next restart starts afresh */
     MC_LOGI(TAG, "stored state erased");
     return MC_OK;
@@ -1220,23 +1278,33 @@ static mc_err_t import_identity(const uint8_t prv[64], bool *changed)
     if (same) {
         return MC_OK;
     }
+    if (!mesh::LocalIdentity::validatePrivateKey(prv)) {
+        return MC_ERR_INVALID_ARG;
+    }
     uint8_t *scratch = (uint8_t *)mc_mem_alloc(&s_quota, MC_MEM_PSRAM, CONTACTS_BLOB);
     if (!scratch) {
         return MC_ERR_NO_MEM;
     }
+    mesh::LocalIdentity next;
+    next.readFrom(prv, 64);
+    size_t len = next.writeTo(cur, sizeof(cur));
     mc_mutex_lock(&s_mutex);
-    bool ok = s_node->replaceIdentity(prv, scratch, CONTACTS_BLOB);
-    size_t len = ok ? s_node->identity(cur, sizeof(cur)) : 0;
+    /* Persist before switching the live identity; the mesh task cannot send
+     * under an identity that would be lost at the next reboot. */
+    mc_err_t err = len ? mc_settings_set(OWNER, "identity", cur, len) : MC_ERR_IO;
+    bool ok = err == MC_OK && s_node->replaceIdentity(prv, scratch, CONTACTS_BLOB);
     mc_mutex_unlock(&s_mutex);
     mc_mem_free(&s_quota, scratch);
+    memset(cur, 0, sizeof(cur));
+    if (err != MC_OK) {
+        return err;
+    }
     if (!ok) {
         return MC_ERR_INVALID_ARG;
     }
-    mc_err_t err = mc_settings_set(OWNER, "identity", cur, len);
-    memset(cur, 0, sizeof(cur));
     MC_LOGI(TAG, "identity imported");
     *changed = true;
-    return err;
+    return MC_OK;
 }
 
 static bool only_hex(const char *t, size_t len, size_t *start, size_t *n)

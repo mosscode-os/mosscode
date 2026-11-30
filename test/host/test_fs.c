@@ -31,6 +31,7 @@ void test_fs(void)
     CHECK(!mc_fs_path_valid("/sd/a\tb"));
     CHECK(!mc_fs_path_valid("/sd/ a"));
     CHECK(!mc_fs_path_valid("/sd/a."));
+    CHECK(mc_fs_path_valid("/sd/a.mcfsbak")); /* legacy names remain addressable */
     CHECK(!mc_fs_path_valid("/sd/..."));
     CHECK(!mc_fs_path_valid("/"));
     CHECK(!mc_fs_path_valid("/sd/1/2/3/4/5/6/7/8/9"));
@@ -47,6 +48,30 @@ void test_fs(void)
     CHECK_EQ(mc_fs_mkdir("/sd/a/b"), MC_OK); /* exists */
     CHECK_EQ(mc_fs_write_file("/sd/a/b/c/f.txt", "hello", 5), MC_OK);
     CHECK_EQ(mc_fs_write_file("/sd/a/b/c/f.txt", "hello world", 11), MC_OK); /* replaces */
+    /* Existing .tmp files belong to the user, not to a writer for their base name. */
+    CHECK_EQ(mc_fs_write_file("/sd/a/collision.tmp", "keep", 4), MC_OK);
+    CHECK_EQ(mc_fs_write_file("/sd/a/collision", "new", 3), MC_OK);
+    char testbuf[8];
+    size_t testlen = 0;
+    CHECK_EQ(mc_fs_read_file("/sd/a/collision.tmp", testbuf, sizeof(testbuf), &testlen), MC_OK);
+    CHECK(testlen == 4 && memcmp(testbuf, "keep", 4) == 0);
+    CHECK_EQ(mc_fs_remove("/sd/a/collision"), MC_OK);
+    CHECK_EQ(mc_fs_remove("/sd/a/collision.tmp"), MC_OK);
+    mc_fs_writer_t *one = NULL, *two = NULL;
+    CHECK_EQ(mc_fs_writer_open("/sd/a/same", &one), MC_OK);
+    CHECK_EQ(mc_fs_writer_open("/sd/a/same", &two), MC_ERR_INVALID_STATE);
+    if (two) mc_fs_writer_abort(two);
+    if (one) mc_fs_writer_abort(one);
+    /* A stale partial temporary marker does not block a later write. */
+    char partial[128];
+    snprintf(partial, sizeof(partial), "%s/a/.mcfs-00000001.tmp", g_test_sd_root);
+    FILE *partial_file = fopen(partial, "wb");
+    CHECK(partial_file != NULL);
+    if (partial_file) { fputs("partial", partial_file); fclose(partial_file); }
+    CHECK_EQ(mc_fs_write_file("/sd/a/after_crash", "ok", 2), MC_OK);
+    CHECK(access(partial, F_OK) == 0);
+    CHECK_EQ(unlink(partial), 0);
+    CHECK_EQ(mc_fs_remove("/sd/a/after_crash"), MC_OK);
     CHECK_EQ(mc_fs_mkdir("/sd/a/b/c/f.txt"), MC_ERR_INVALID_STATE);         /* a file is in the way */
     mc_fs_stat_t st;
     CHECK_EQ(mc_fs_stat("/sd/a/b/c/f.txt", &st), MC_OK);
@@ -81,6 +106,65 @@ void test_fs(void)
     CHECK_EQ(mc_fs_read_file("/sd/a/w.bin", buf, sizeof(buf), &len), MC_OK);
     CHECK(len == 4 && memcmp(buf, "1234", 4) == 0);
 
+    /* Simulate power loss after moving the old file aside, and after the
+     * new file has been installed. Mount must recover the right version. */
+    char original[128], backup[144], journal[144];
+    snprintf(original, sizeof(original), "%s/a/w.bin", g_test_sd_root);
+    snprintf(backup, sizeof(backup), "%s.mcfsbak", original);
+    snprintf(journal, sizeof(journal), "%s.mcfsjournal", original);
+    mc_fs_unmount("sd");
+    char foreign[128];
+    snprintf(foreign, sizeof(foreign), "%s/a/foreign.mcfsbak", g_test_sd_root);
+    FILE *foreign_file = fopen(foreign, "wb");
+    CHECK(foreign_file != NULL);
+    if (foreign_file) { fputs("user data", foreign_file); fclose(foreign_file); }
+    CHECK_EQ(rename(original, backup), 0);
+    FILE *marker = fopen(journal, "wb");
+    CHECK(marker != NULL);
+    if (marker) { fputs("mosscode-fs-v1\n", marker); fclose(marker); }
+    CHECK_EQ(mc_fs_mount("sd", g_test_sd_root), MC_OK);
+    CHECK(access(foreign, F_OK) == 0); /* no journal: leave foreign files alone */
+    CHECK_EQ(unlink(foreign), 0);
+    CHECK_EQ(mc_fs_read_file("/sd/a/w.bin", buf, sizeof(buf), &len), MC_OK);
+    CHECK(len == 4 && memcmp(buf, "1234", 4) == 0);
+    mc_fs_unmount("sd");
+    CHECK_EQ(rename(original, backup), 0);
+    marker = fopen(journal, "wb");
+    CHECK(marker != NULL);
+    if (marker) { fputs("mosscode-fs-v1\n", marker); fclose(marker); }
+    FILE *new_file = fopen(original, "wb");
+    CHECK(new_file != NULL);
+    if (new_file) { CHECK_EQ(fwrite("new", 1, 3, new_file), 3); fclose(new_file); }
+    CHECK_EQ(mc_fs_mount("sd", g_test_sd_root), MC_OK);
+    CHECK_EQ(mc_fs_read_file("/sd/a/w.bin", buf, sizeof(buf), &len), MC_OK);
+    CHECK(len == 3 && memcmp(buf, "new", 3) == 0);
+    CHECK(access(backup, F_OK) != 0);
+    CHECK_EQ(mc_fs_write_file("/sd/a/w.bin", "1234", 4), MC_OK);
+
+    /* A cut-off marker never got as far as moving the original aside: mount
+     * removes it, so it no longer blocks writes. Next to a backup it stays. */
+    mc_fs_unmount("sd");
+    marker = fopen(journal, "wb");
+    CHECK(marker != NULL);
+    if (marker) { fputs("mosscode-f", marker); fclose(marker); }
+    CHECK_EQ(mc_fs_mount("sd", g_test_sd_root), MC_OK);
+    CHECK(access(journal, F_OK) != 0);
+    CHECK_EQ(mc_fs_write_file("/sd/a/w.bin", "1234", 4), MC_OK);
+    mc_fs_unmount("sd");
+    marker = fopen(journal, "wb"); /* empty */
+    CHECK(marker != NULL);
+    if (marker) fclose(marker);
+    FILE *old_file = fopen(backup, "wb");
+    CHECK(old_file != NULL);
+    if (old_file) { fputs("old", old_file); fclose(old_file); }
+    CHECK_EQ(mc_fs_mount("sd", g_test_sd_root), MC_OK);
+    CHECK(access(journal, F_OK) == 0);
+    CHECK_EQ(mc_fs_write_file("/sd/a/w.bin", "5678", 4), MC_ERR_INVALID_STATE);
+    CHECK_EQ(mc_fs_read_file("/sd/a/w.bin", buf, sizeof(buf), &len), MC_OK);
+    CHECK(len == 4 && memcmp(buf, "1234", 4) == 0);
+    CHECK_EQ(unlink(journal), 0);
+    CHECK_EQ(unlink(backup), 0);
+
     int n = 0;
     CHECK_EQ(mc_fs_list("/sd/a", count_cb, &n), MC_OK);
     CHECK_EQ(n, 2); /* b, w.bin */
@@ -107,6 +191,11 @@ void test_fs(void)
     CHECK_EQ(mc_fs_rename("/sd", "/sd/x"), MC_ERR_INVALID_ARG);
     CHECK_EQ(mc_fs_remove("/sd/a"), MC_ERR_INVALID_STATE); /* not empty */
     CHECK_EQ(mc_fs_remove("/sd"), MC_ERR_DENIED);
+    char reserved[128];
+    snprintf(reserved, sizeof(reserved), "%s/a/foreign.mcfsbak", g_test_sd_root);
+    FILE *reserved_file = fopen(reserved, "wb");
+    CHECK(reserved_file != NULL);
+    if (reserved_file) { fputs("foreign", reserved_file); fclose(reserved_file); }
     CHECK_EQ(mc_fs_remove_tree("/sd/a"), MC_OK);
     CHECK_EQ(mc_fs_stat("/sd/a", &st), MC_ERR_NOT_FOUND);
     CHECK_EQ(mc_fs_remove_tree("/sd/a"), MC_OK); /* already gone */

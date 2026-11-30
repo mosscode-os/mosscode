@@ -62,6 +62,9 @@ bool mc_alarm_poll(void);
 bool mc_alarm_poll_at(const mc_datetime_t *now, int64_t uptime_ms);
 /** Milliseconds from @p now to the next ring of @p alarm; UINT32_MAX if never. */
 uint32_t mc_alarm_ms_until(const mc_datetime_t *now, const mc_alarm_t *alarm);
+/** Next occurrence after UTC epoch, accounting for local daylight saving time.
+ * Nonexistent local times on spring transition days are skipped. */
+uint32_t mc_alarm_ms_until_epoch(uint32_t epoch, const mc_alarm_t *alarm);
 
 bool mc_alarm_ringing(void);
 void mc_alarm_dismiss(void);

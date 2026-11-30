@@ -22,9 +22,7 @@ mc_err_t mc_settings_port_init(void)
 {
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        MC_LOGW(TAG, "NVS unreadable (%s), erasing it", esp_err_to_name(e));
-        nvs_flash_erase();
-        e = nvs_flash_init();
+        MC_LOGE(TAG, "NVS unreadable (%s); preserving stored data", esp_err_to_name(e));
     }
     return map_err(e);
 }

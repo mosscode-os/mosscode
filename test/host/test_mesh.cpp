@@ -1,13 +1,19 @@
 /* Two MeshCore nodes on a loopback radio: adverts, direct messages with
  * acknowledgement, the public channel, stored identity and contacts. */
 #include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
 
+#include "mc_fs.h"
 #include "mc_mesh.h"
 #include "mc_radio.h"
+#include "mc_settings.h"
+#include "mc_tasks.h"
 #include "mc_test.h"
 #include "mesh_node.h"
 
 using mosscode::Node;
+extern "C" void mc_settings_test_fail_identity(bool get, bool set);
 
 namespace {
 
@@ -768,11 +774,60 @@ bool has_channel(const char *name)
 
 extern "C" void test_mesh_service(void)
 {
+    char sd[] = "/tmp/mc_mesh_retry_XXXXXX";
+    CHECK(mkdtemp(sd) != nullptr);
+    CHECK_EQ(mc_fs_mount("sd", sd), MC_OK);
+    /* A file in place of the mesh directory forces the first log save to
+     * fail. Once removed, the same message must be saved without another
+     * message or user action marking the log dirty. */
+    CHECK_EQ(mc_fs_write_file("/sd/mesh", "x", 1), MC_OK);
     static const mc_radio_backend_t silent = {nullptr, silent_start, silent_recv, silent_send, silent_done, nullptr};
     CHECK_EQ(mc_radio_init(&silent), MC_OK);
     mc_mesh_config_t cfg = {nullptr, "Moos", nullptr};
-    CHECK_EQ(mc_mesh_init(&cfg), MC_OK);
+
+    /* A failed read must never be interpreted as a first boot or overwrite
+     * the stored key. Invalid persisted lengths also fail closed. */
+    uint8_t corrupt[] = {1, 2, 3};
+    CHECK_EQ(mc_settings_set("os.mesh", "identity", corrupt, sizeof(corrupt)), MC_OK);
+    mc_settings_test_fail_identity(true, false);
+    CHECK_EQ(mc_mesh_init(&cfg), MC_ERR_IO);
+    CHECK(!mc_mesh_ready());
+    uint8_t stored[128] = {};
+    size_t stored_len = sizeof(stored);
+    CHECK_EQ(mc_settings_get("os.mesh", "identity", stored, &stored_len), MC_OK);
+    CHECK(stored_len == sizeof(corrupt) && memcmp(stored, corrupt, sizeof(corrupt)) == 0);
+    CHECK_EQ(mc_mesh_init(&cfg), MC_ERR_INVALID_STATE);
+    CHECK_EQ(mc_settings_erase("os.mesh", "identity"), MC_OK);
+
+    /* A freshly generated identity is never used before it can be persisted;
+     * retry saves the same key, rather than silently generating another. */
+    mc_settings_test_fail_identity(false, true);
+    CHECK_EQ(mc_mesh_init(&cfg), MC_ERR_IO);
+    CHECK(!mc_mesh_ready());
+    uint8_t pending_pub[32], saved_pub[32];
+    mc_mesh_self_pub(pending_pub);
+    stored_len = sizeof(stored);
+    CHECK_EQ(mc_settings_get("os.mesh", "identity", stored, &stored_len), MC_ERR_NOT_FOUND);
+    mc_settings_test_fail_identity(false, true);
+    CHECK_EQ(mc_mesh_restart(), MC_ERR_IO);
+    CHECK(!mc_mesh_ready());
+    CHECK_EQ(mc_mesh_restart(), MC_OK);
     CHECK(mc_mesh_ready());
+    mc_mesh_self_pub(saved_pub);
+    CHECK(memcmp(pending_pub, saved_pub, sizeof(saved_pub)) == 0);
+    stored_len = sizeof(stored);
+    CHECK_EQ(mc_settings_get("os.mesh", "identity", stored, &stored_len), MC_OK);
+    CHECK(stored_len == 96 && memcmp(stored + 64, saved_pub, 32) == 0);
+    CHECK_EQ(mc_mesh_send_channel(0, "retry persistence"), MC_OK);
+    mc_tasks_sleep_ms(4000);
+    CHECK_EQ(mc_fs_remove("/sd/mesh"), MC_OK);
+    mc_fs_stat_t log_stat;
+    mc_err_t log_err = MC_ERR_NOT_FOUND;
+    for (int i = 0; i < 60 && log_err != MC_OK; i++) {
+        mc_tasks_sleep_ms(100);
+        log_err = mc_fs_stat("/sd/mesh/log.bin", &log_stat);
+    }
+    CHECK_EQ(log_err, MC_OK);
 
     /* settings with a scope; names MeshCore would not take are refused */
     mc_mesh_prefs_t pr;
@@ -874,13 +929,19 @@ extern "C" void test_mesh_service(void)
      * refuses (public key starting with 00 or FF), so try until one fits */
     const char orig = key_hex[2];
     mc_err_t ierr = MC_ERR_INVALID_ARG;
-    for (const char *h = "0123456789abcdef"; *h && ierr != MC_OK; h++) {
+    mc_settings_test_fail_identity(false, true);
+    for (const char *h = "0123456789abcdef"; *h && ierr == MC_ERR_INVALID_ARG; h++) {
         if (*h != orig) {
             key_hex[2] = *h;
             ierr = mc_mesh_import(key_hex, 128, &im);
         }
     }
-    CHECK_EQ(ierr, MC_OK);
+    CHECK_EQ(ierr, MC_ERR_IO);
+    CHECK(!im.identity);
+    uint8_t failed_pub[32];
+    mc_mesh_self_pub(failed_pub);
+    CHECK(memcmp(failed_pub, self, sizeof(failed_pub)) == 0);
+    CHECK_EQ(mc_mesh_import(key_hex, 128, &im), MC_OK);
     CHECK(im.identity);
     uint8_t now_pub[32];
     mc_mesh_self_pub(now_pub);
@@ -903,4 +964,8 @@ extern "C" void test_mesh_service(void)
     CHECK_EQ(rm.state, MC_MESH_REMOTE_WAITING);
     CHECK_EQ(mc_mesh_command(pub, "ver"), MC_OK);
     CHECK_EQ(mc_mesh_stop(), MC_OK);
+    CHECK_EQ(mc_fs_remove("/sd/mesh/log.bin"), MC_OK);
+    CHECK_EQ(mc_fs_remove("/sd/mesh"), MC_OK);
+    mc_fs_unmount("sd");
+    CHECK_EQ(rmdir(sd), 0);
 }

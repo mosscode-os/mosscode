@@ -398,6 +398,27 @@ void test_store(void)
     CHECK_EQ(entry_of("de.test.signed").state, MC_STORE_INSTALLED);
     check_manifests();
 
+    /* Simulate power loss after the new package was installed but before its
+     * signature was installed: scan restores the complete previous pair. */
+    CHECK_EQ(mc_fs_write_file("/sd/apps/de.test.signed/.update", "P", 1), MC_OK);
+    CHECK_EQ(mc_fs_write_file("/sd/apps/de.test.signed/app.sig", "broken", 6), MC_OK);
+    CHECK_EQ(mc_pkg_scan(), MC_OK);
+    CHECK_EQ(mc_pkg_find("de.test.signed", &pi), MC_OK);
+    CHECK_STR(pi.version, "1.0.0");
+    CHECK(pi.verified);
+    CHECK_EQ(mc_fs_stat("/sd/apps/de.test.signed/.update", &st), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_pkg_store_install("de.test.signed"), MC_OK);
+    CHECK_EQ(mc_pkg_find("de.test.signed", &pi), MC_OK);
+    CHECK_STR(pi.version, "2.0.0");
+
+    /* A malformed recovery marker must not allow an incomplete app to load. */
+    CHECK_EQ(mc_fs_write_file("/sd/apps/de.test.signed/.update", "?", 1), MC_OK);
+    CHECK_EQ(mc_pkg_scan(), MC_OK);
+    CHECK_EQ(mc_pkg_find("de.test.signed", &pi), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_fs_remove("/sd/apps/de.test.signed/.update"), MC_OK);
+    CHECK_EQ(mc_pkg_scan(), MC_OK);
+    CHECK_EQ(mc_pkg_find("de.test.signed", &pi), MC_OK);
+
     /* installed list, in id order */
     CHECK_EQ(mc_pkg_store_installed(0, &e), MC_OK);
     CHECK_STR(e.id, "de.store.a");
@@ -426,5 +447,13 @@ void test_store(void)
     write_catalog(999, sk, apps, 6, shas);
     CHECK_EQ(mc_pkg_store_load(&info), MC_ERR_DENIED);
     write_catalog(1001, sk, apps, 6, shas);
+    CHECK_EQ(mc_pkg_store_load(&info), MC_OK);
+
+    /* A broken persisted watermark must not silently disable rollback checks. */
+    char bad_timestamp[16] = {0};
+    CHECK_EQ(mc_settings_set("os.pkg", "catalog_ts", bad_timestamp, sizeof(bad_timestamp)), MC_OK);
+    CHECK_EQ(mc_pkg_store_load(&info), MC_ERR_BUF_TOO_SMALL);
+    int64_t timestamp = 1001;
+    CHECK_EQ(mc_settings_set("os.pkg", "catalog_ts", &timestamp, sizeof(timestamp)), MC_OK);
     CHECK_EQ(mc_pkg_store_load(&info), MC_OK);
 }

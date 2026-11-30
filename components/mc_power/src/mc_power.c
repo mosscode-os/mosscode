@@ -184,11 +184,14 @@ static void power_task(void *arg)
         mc_frontlight_suspend(true);
         for (;;) {
             /* Wake up in time for the next alarm or timer. */
+            if (mc_alarm_ringing()) {
+                break;
+            }
             uint32_t max = mc_alarm_ms_until_next();
             if (b.sleep(b.ctx, max < 500 ? 500 : max)) {
                 break; /* the user */
             }
-            if (mc_alarm_poll()) {
+            if (mc_alarm_poll() || mc_alarm_ringing()) {
                 break; /* it rings: show it */
             }
         }

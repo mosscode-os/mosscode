@@ -526,7 +526,7 @@ mc_err_t mc_pkg_scan(void)
         if (pkg_find_locked(list.ids[i])) {
             continue; /* still running */
         }
-        if (pkg_check_dir(list.ids[i], tmp) != MC_OK) {
+        if (pkg_recover_update(list.ids[i]) != MC_OK || pkg_check_dir(list.ids[i], tmp) != MC_OK) {
             continue;
         }
         pkg_t *slot = pkg_free_slot_locked();

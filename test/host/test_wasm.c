@@ -7,6 +7,7 @@
 #include "mc_notify.h"
 #include "mc_shell.h"
 #include "mc_tasks.h"
+#include "mc_settings.h"
 
 #define DECL(n)                         \
     extern const uint8_t test_wasm_##n[]; \
@@ -18,6 +19,7 @@ DECL(big)
 DECL(ignore_quit)
 DECL(imports)
 DECL(spin)
+DECL(kv_collision)
 
 static mc_err_t run(const char *id, const uint8_t *module, size_t size)
 {
@@ -33,6 +35,20 @@ static mc_err_t run(const char *id, const uint8_t *module, size_t size)
     mc_gate_app_close(app);
     return err;
 }
+
+/* Code that WAMR would run while instantiating, before the instance can be
+ * stopped: one function () -> () whose body traps (unreachable). Run, it
+ * would fail with another error than MC_ERR_NOT_SUPPORTED. */
+#define WASM_HEAD 0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, \
+                  0x01, 0x04, 0x01, 0x60, 0x00, 0x00, /* type () -> () */ \
+                  0x03, 0x02, 0x01, 0x00              /* func 0 */
+#define WASM_TRAP_BODY 0x0a, 0x05, 0x01, 0x03, 0x00, 0x00, 0x0b
+static const uint8_t s_start_fn[] = {WASM_HEAD, 0x08, 0x01, 0x00 /* start = func 0 */, WASM_TRAP_BODY};
+static const uint8_t s_ctors[] = {WASM_HEAD,
+                                  0x07, 0x15, 0x01, 0x11, '_', '_', 'w', 'a', 's', 'm', '_', 'c', 'a', 'l', 'l',
+                                  '_', 'c', 't', 'o', 'r', 's', 0x00, 0x00, /* export func 0 */
+                                  WASM_TRAP_BODY};
+static const uint8_t s_cut[] = {WASM_HEAD, 0x08, 0x05, 0x00}; /* section longer than the module */
 
 static bool s_load_fail;
 
@@ -58,8 +74,22 @@ void test_wasm(void)
     CHECK_EQ(run("test.wasm.big", test_wasm_big, test_wasm_big_size), MC_ERR_QUOTA);
     CHECK_EQ(run("test.wasm.imports", test_wasm_imports, test_wasm_imports_size), MC_OK);
 
+    /* A real WASM app with the colliding legacy hash must not reach or
+     * overwrite the mesh identity through the capability-free KV imports. */
+    uint32_t identity = 0x12345678, result = 0;
+    size_t result_size = sizeof(result);
+    CHECK_EQ(mc_settings_set("os.mesh", "identity", &identity, sizeof(identity)), MC_OK);
+    CHECK_EQ(run("org.test0.42e1741a", test_wasm_kv_collision, test_wasm_kv_collision_size), MC_OK);
+    CHECK_EQ(mc_settings_get("os.mesh", "identity", &result, &result_size), MC_OK);
+    CHECK_EQ(result, identity);
+    CHECK_EQ(mc_settings_erase_owner("org.test0.42e1741a"), MC_OK);
+    CHECK_EQ(mc_settings_erase("os.mesh", "identity"), MC_OK);
+
     static const uint8_t garbage[] = {0x00, 'a', 's', 'm', 0x99, 0x99, 0x99, 0x99, 0x01, 0x02};
     CHECK_EQ(run("test.wasm.garbage", garbage, sizeof(garbage)), MC_ERR_INVALID_ARG);
+    CHECK_EQ(run("test.wasm.start", s_start_fn, sizeof(s_start_fn)), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(run("test.wasm.ctors", s_ctors, sizeof(s_ctors)), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(run("test.wasm.cut", s_cut, sizeof(s_cut)), MC_ERR_INVALID_ARG);
 
     /* unknown app and duplicate registration */
     mc_app_manifest_t m = {.id = "test.wasm.none", .name = "x", .psram_kib = 80};

@@ -65,6 +65,7 @@ APP_MAIN
     if (mc_sysinfo(buf) != DENIED) return 22;
     if (mc_display_full_refresh() != DENIED) return 23;
     if (mc_alarm_get(0, buf) != DENIED) return 24;
+    buf[0] = 2; buf[1] = 255; /* arbitrary untrusted bool representations */
     if (mc_alarm_set(0, buf) != DENIED) return 25;
     if (mc_timer_start(60) != DENIED) return 26;
     if (mc_timer_stop() != DENIED) return 27;

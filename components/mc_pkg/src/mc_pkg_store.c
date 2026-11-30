@@ -70,12 +70,17 @@ mc_err_t mc_pkg_store_load(mc_store_info_t *out)
         /* A catalog older than the last one could bring back fixed versions. */
         int64_t last = 0;
         size_t l = sizeof(last);
-        if (mc_settings_get(OWNER, "catalog_ts", &last, &l) == MC_OK && l == sizeof(last) && cat.timestamp < last) {
+        mc_err_t read_err = mc_settings_get(OWNER, "catalog_ts", &last, &l);
+        if (read_err != MC_OK && read_err != MC_ERR_NOT_FOUND) {
+            err = read_err;
+        } else if (read_err == MC_OK && l != sizeof(last)) {
+            err = MC_ERR_INVALID_STATE;
+        } else if (read_err == MC_OK && cat.timestamp < last) {
             MC_LOGE(TAG, "catalog from %lld is older than the last one (%lld)", (long long)cat.timestamp,
                     (long long)last);
             err = MC_ERR_DENIED;
-        } else if (cat.timestamp != last) {
-            mc_settings_set(OWNER, "catalog_ts", &cat.timestamp, sizeof(cat.timestamp));
+        } else if (read_err == MC_ERR_NOT_FOUND || cat.timestamp != last) {
+            err = mc_settings_set(OWNER, "catalog_ts", &cat.timestamp, sizeof(cat.timestamp));
         }
     }
     if (err == MC_OK) {
@@ -236,13 +241,93 @@ static bool file_exists(const char *path)
     return mc_fs_stat(path, &st) == MC_OK;
 }
 
+/* Copy without consuming the source: recovery can be retried after interruption. */
+static mc_err_t copy_file(const char *from, const char *to)
+{
+    mc_fs_stat_t st;
+    mc_err_t err = mc_fs_stat(from, &st);
+    if (err != MC_OK || st.is_dir) {
+        return err != MC_OK ? err : MC_ERR_INVALID_ARG;
+    }
+    uint8_t *buf = pkg_alloc(PKG_CHUNK);
+    if (!buf) {
+        return MC_ERR_NO_MEM;
+    }
+    mc_fs_writer_t *w = NULL;
+    err = mc_fs_writer_open(to, &w);
+    for (uint32_t off = 0; err == MC_OK && off < st.size;) {
+        size_t n = st.size - off < PKG_CHUNK ? st.size - off : PKG_CHUNK;
+        err = pkg_read_exact((void *)from, off, buf, n);
+        if (err == MC_OK) {
+            err = mc_fs_writer_append(w, buf, n);
+            off += (uint32_t)n;
+        }
+    }
+    pkg_free(buf);
+    if (w && err != MC_OK) {
+        mc_fs_writer_abort(w);
+    } else if (w) {
+        err = mc_fs_writer_commit(w);
+    }
+    return err;
+}
+
+/* An update marker is written only after the old package and signature have
+ * been copied to .prev. On interruption, always restore them before scanning.
+ * P = signed package, U = unsigned package, D = unpacked app, N = new app. */
+mc_err_t pkg_recover_update(const char *id)
+{
+    char marker[MC_FS_PATH_MAX], from[MC_FS_PATH_MAX], to[MC_FS_PATH_MAX];
+    char state = 0;
+    size_t len = 0;
+    pkg_path(marker, id, ".update");
+    mc_err_t err = mc_fs_read_file(marker, &state, 1, &len);
+    if (err == MC_ERR_NOT_FOUND) {
+        return MC_OK;
+    }
+    if (err != MC_OK || len != 1 || !state || !strchr("PUDN", state)) {
+        return err != MC_OK ? err : MC_ERR_INVALID_STATE;
+    }
+    pkg_path(to, id, "app.spore");
+    if (state == 'P' || state == 'U') {
+        pkg_path(from, id, ".prev/app.spore");
+        err = copy_file(from, to);
+    } else {
+        err = mc_fs_remove_tree(to);
+    }
+    if (err == MC_OK) {
+        pkg_path(to, id, "app.sig");
+        if (state == 'P') {
+            pkg_path(from, id, ".prev/app.sig");
+            err = copy_file(from, to);
+        } else {
+            err = mc_fs_remove_tree(to);
+        }
+    }
+    if (err == MC_OK) {
+        err = mc_fs_remove(marker);
+    }
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "%s: update recovery failed: %s", id, mc_err_name(err));
+    }
+    return err;
+}
+
 /* Puts the checked new.spore/new.sig in place; the old version goes to .prev. */
 static mc_err_t swap_in(const char *id)
 {
     char a[MC_FS_PATH_MAX], b[MC_FS_PATH_MAX];
     mc_err_t err = MC_OK;
     pkg_path(a, id, "app.spore");
-    if (file_exists(a)) {
+    bool had_package = file_exists(a);
+    pkg_path(b, id, "app.sig");
+    bool had_sig = had_package && file_exists(b);
+    char state = had_package ? (had_sig ? 'P' : 'U') : 'D';
+    pkg_path(b, id, "app.json");
+    if (!had_package && !file_exists(b)) {
+        state = 'N';
+    }
+    if (had_package) {
         pkg_path(b, id, ".prev");
         err = mc_fs_remove_tree(b);
         if (err == MC_OK) {
@@ -250,25 +335,36 @@ static mc_err_t swap_in(const char *id)
         }
         pkg_path(b, id, ".prev/app.spore");
         if (err == MC_OK) {
-            err = mc_fs_rename(a, b);
+            err = copy_file(a, b);
         }
         pkg_path(a, id, "app.sig");
         pkg_path(b, id, ".prev/app.sig");
-        if (err == MC_OK && file_exists(a)) {
-            err = mc_fs_rename(a, b);
+        if (err == MC_OK && had_sig) {
+            err = copy_file(a, b);
         }
     }
-    pkg_path(a, id, "app.sig");
-    mc_fs_remove_tree(a); /* an unsigned developer package */
+    pkg_path(a, id, ".update");
+    if (err == MC_OK) {
+        err = mc_fs_write_file(a, &state, 1);
+    }
     pkg_path(a, id, "new.spore");
     pkg_path(b, id, "app.spore");
     if (err == MC_OK) {
-        err = mc_fs_rename(a, b);
+        err = copy_file(a, b);
     }
     pkg_path(a, id, "new.sig");
     pkg_path(b, id, "app.sig");
     if (err == MC_OK) {
-        err = mc_fs_rename(a, b);
+        err = copy_file(a, b);
+    }
+    if (err == MC_OK) {
+        pkg_path(a, id, ".update");
+        err = mc_fs_remove(a);
+    } else {
+        mc_err_t recovery = pkg_recover_update(id);
+        if (recovery != MC_OK) {
+            MC_LOGE(TAG, "%s: recovery deferred until next scan", id);
+        }
     }
     return err;
 }
@@ -380,9 +476,14 @@ mc_err_t mc_pkg_store_install(const char *id)
             pkg_path(dst, id, NULL);
             mc_fs_remove(dst); /* only if empty */
         }
+    } else {
+        pkg_path(dst, id, "new.spore");
+        mc_fs_remove_tree(dst);
+        pkg_path(dst, id, "new.sig");
+        mc_fs_remove_tree(dst);
     }
     /* New version, or the old one again after an error. */
-    if (err == MC_OK || had_old) {
+    if (err == MC_OK || (had_old && pkg_recover_update(id) == MC_OK)) {
         mc_err_t aerr = activate_dir_locked(id);
         if (err == MC_OK) {
             err = aerr;

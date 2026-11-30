@@ -69,6 +69,8 @@ bool pkg_path(char out[MC_FS_PATH_MAX], const char *id, const char *file);
 
 /* Checks /sd/apps/<id> and fills p. */
 mc_err_t pkg_check_dir(const char *id, pkg_t *p);
+/* Recover an interrupted store installation before opening its files. */
+mc_err_t pkg_recover_update(const char *id);
 
 /* Copies a checked package into its slot; the manifest then points into the slot. */
 void pkg_copy(pkg_t *dst, const pkg_t *src);

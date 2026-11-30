@@ -1,6 +1,7 @@
 #include <stdatomic.h>
 
 #include "mc_alarm.h"
+#include "mc_clock.h"
 #include "mc_power.h"
 #include "mc_sem.h"
 #include "mc_tasks.h"
@@ -8,11 +9,17 @@
 
 static mc_sem_t s_wake;
 static atomic_int s_sleeps, s_events_sleep, s_events_wake;
+static atomic_bool s_claim_alarm;
 
 static bool fake_sleep(void *ctx, uint32_t max_ms)
 {
     (void)ctx;
     atomic_fetch_add(&s_sleeps, 1);
+    if (atomic_exchange(&s_claim_alarm, false)) {
+        /* Simulate the alarm task claiming the timer before power polls it. */
+        mc_alarm_poll_at(NULL, mc_clock_uptime_ms() + 61000);
+        return false;
+    }
     return mc_sem_take(&s_wake, max_ms); /* true: the test "tapped"; false: time is up */
 }
 
@@ -110,6 +117,14 @@ void test_power(void)
     CHECK_EQ(mc_alarm_timer_start(1), MC_OK);
     CHECK_EQ(mc_power_sleep_now(), MC_OK);
     CHECK(wait_for(&s_events_wake, 3, 4000));
+    CHECK(mc_alarm_ringing());
+    mc_alarm_dismiss();
+
+    /* The timer was already consumed by the other task before our poll. */
+    CHECK_EQ(mc_alarm_timer_start(60), MC_OK);
+    atomic_store(&s_claim_alarm, true);
+    CHECK_EQ(mc_power_sleep_now(), MC_OK);
+    CHECK(wait_for(&s_events_wake, 4, 3000));
     CHECK(mc_alarm_ringing());
     mc_alarm_dismiss();
 

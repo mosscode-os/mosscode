@@ -1,6 +1,10 @@
 # STATUS – mosscode (OS)
 
 ## Aktueller Stand
+- Review-Korrekturen im Arbeitsstand: unterbrochene Datei-Ersetzungen und Store-Updates werden beim nächsten Einhängen bzw. Paket-Scan wiederhergestellt; Fehler beim Katalog-Zeitstempel blockieren das Laden, fehlgeschlagene Mesh-Speicherungen werden erneut versucht. Weckzeiten beachten die Sommerzeit, der Energie-Task erkennt bereits ausgelöste Alarme; WASM-Weckerdaten werden byteweise validiert. Hardware- und Stromausfalltests stehen aus.
+- Review-Befunde und Tests: `docs/review-2026-11-30.md`. WASM-Module mit Startfunktion oder Init-Exporten (`__wasm_call_ctors` u. a.) werden abgelehnt, weil ihr Code vor der Registrierung für `mc_wasm_terminate` liefe.
+- Datei-Recovery: Neue Markierungen werden temporär geschrieben und umbenannt; unvollständige Markierungen ohne Sicherung entfernt das Einhängen. Hardwaretest offen.
+- Settings: bekannte ausgelieferte Owner behalten alte NVS-Namensräume; andere nutzen einen neuen Namensraum mit geprüfter vollständiger Owner-ID. Alte, nicht eindeutig zuordenbare Drittanbieter-Einstellungen bleiben erhalten, sind aber nicht automatisch zugänglich.
 - Version 0.26.0, Lizenz GPL-3.0-or-later (bis 0.25.x MIT; Zusatzerlaubnis für WASM-Apps in `LICENSE-EXCEPTION`). Welle 0 fertig, Teile von Welle 2 (Notify, Shell, App-UI, Uhr, Einstellungen, Energie, Wecker), Welle 3 (MeshCore) und Welle 5 (Apps von SD, Store ohne Download) host-only vorgezogen. Gate-ABI 0.13 (0.13: `power_off`, nur für C-Apps; die Mesh-Ops aus 0.9, 0.10 und 0.11 gibt es nur für C-Apps; die Widgets aus 0.10, `mc_ui_set_icon` und alles aus 0.12 auch für WebAssembly, SDK-Header nachgezogen).
 - Canvas (Gate-ABI 0.12, Recht `CANVAS`): `canvas_show/draw/fill/flush` (auch als WASM-Importe). Die Shell legt je App ein L8-`lv_canvas` über den ganzen Bildschirm (480 × 800, 375 KiB PSRAM, Quote `os.canvas` für 2 gleichzeitig) über Statusleiste und App-Bereich; Tastatur, Weckhinweis und Ruhebildschirm (oberste Ebene) liegen darüber. Zeichnen in 2 Bit pro Pixel, das Gate schneidet zu; `flush` invalidiert das geänderte Rechteck, der Refresh-Planer wählt. Tipp → `MC_UI_EV_TAP` (x << 16 | y), langes Drücken → wie die Pille „‹ App“ (`mc_shell_leave_locked`). Im Ruhezustand bleibt ein gezeigtes Canvas stehen statt des Ruhebildschirms. Endet die App, verschwinden Canvas und Seite.
 - Dateien im Paket (Gate-ABI 0.12, frei): `asset_read/size` über `mc_pkg_asset_*`. Die Einträge `assets/*` eines Pakets (bis 8) merkt sich der Paketdienst beim Prüfen; entpackte Apps im Entwicklermodus lesen `/sd/apps/<id>/assets/`. Namen nur `[A-Za-z0-9._-]`, nicht mit `.` am Anfang. Gelesen wird ohne erneute Signaturprüfung (die Daten sind für die App Eingabe wie jede andere).
@@ -72,7 +76,7 @@
 - Eine Code-Basis für Gerät und Host: jede Komponente hat `port_esp.c` und `port_host.c`, die CMakeLists unterscheidet per `ESP_PLATFORM`.
 - Gate trennt App-API (`mc_gate.h`) und OS-Seite (`mc_gate_os.h`); Apps dürfen nur `mc_gate.h`, `mc_caps.h`, `mc_base.h` einbinden.
 - Gate wird einmal beim Boot gefüllt und versiegelt; fehlende Ops liefern `MC_ERR_NOT_SUPPORTED`.
-- NVS-Namespace pro Owner: `m` + FNV-1a-Hash der App-ID (NVS erlaubt nur 15 Zeichen).
+- NVS-Namespace pro Owner: ausgelieferte Alt-Owner behalten `m` + 32-Bit-Hash; andere erhalten `n` + 56-Bit-Hash. Ein gespeicherter vollständiger Owner verhindert Zugriff bei Kollisionen. Unbekannte Alt-Namespaces werden nicht automatisch zugeordnet.
 - Schichtregel: L3-Dienste dürfen sich gegenseitig nutzen, sonst nur nach unten.
 - Display-Panel wird beim Boot eingesteckt (`mc_boot(panel)`): Simulator jetzt, E-Paper-Treiber ab Welle 1; ohne Panel läuft das OS ohne Anzeige.
 - SDL2 als Abhängigkeit nur für den Simulator (abschaltbar mit `MC_BUILD_SIM=OFF`).
@@ -102,6 +106,7 @@
 - Neue Capability `INSTALL` für den Store statt `SYSTEM`: Installieren ist ein eigenes, kritisches Recht.
 - WASM-Importe (Gate-ABI 0.8) kopieren Strukturen byteweise statt Feld für Feld: keine Zeiger, gleiche Ausrichtung auf wasm32, ESP32-S3 und Host. Größen sind ABI und auf beiden Seiten per `_Static_assert` festgelegt; Bools aus App-Speicher werden normalisiert.
 - WAMR mit Thread-Manager (`WAMR_BUILD_THREAD_MGR`, Host und Gerät): Nur so prüft der Interpreter das Ende-Flag bei jedem Sprung, und `mc_wasm_terminate` beendet auch Apps in Schleifen ohne OS-Aufruf (Test `test/wasm/spin.c`). Instruktionszählung von WAMR verworfen: Sie liest das Limit nur beim Funktionseintritt.
+- Keine WASM-Startfunktion und keine Init-Exporte (30.11.2026): WAMR führt sie in `wasm_runtime_instantiate` aus, bevor die Instanz beendbar ist; das SDK erzeugt sie nicht, daher Ablehnung statt Umbau der Laufzeit.
 - WASM-Apps bekommen mindestens 16 KiB Task-Stack (Interpreter), unabhängig von `stack_kib` im Manifest.
 - L0-Helfer dürfen sich gegenseitig nutzen (`same_layer = 0 3`), z. B. `mc_spore` → `mc_crypto`.
 

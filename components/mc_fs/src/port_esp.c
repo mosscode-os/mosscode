@@ -28,7 +28,7 @@ mc_err_t mc_fs_mount_sd(void)
 
     esp_vfs_fat_sdmmc_mount_config_t cfg = {
         .format_if_mount_failed = false, /* never wipe a card the user brought */
-        .max_files = 8,
+        .max_files = 16, /* recovery may traverse the full directory depth */
         .allocation_unit_size = 16 * 1024,
     };
     esp_err_t e = esp_vfs_fat_sdmmc_mount(SD_ROOT, &host, &slot, &cfg, &s_card);
@@ -39,5 +39,10 @@ mc_err_t mc_fs_mount_sd(void)
     }
     MC_LOGI(TAG, "microSD %s, %llu MiB", s_card->cid.name,
             (unsigned long long)s_card->csd.capacity * s_card->csd.sector_size / (1024 * 1024));
-    return mc_fs_mount("sd", SD_ROOT);
+    mc_err_t err = mc_fs_mount("sd", SD_ROOT);
+    if (err != MC_OK) {
+        esp_vfs_fat_sdcard_unmount(SD_ROOT, s_card);
+        s_card = NULL;
+    }
+    return err;
 }

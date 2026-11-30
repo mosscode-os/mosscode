@@ -220,6 +220,7 @@ public:
     /* Set by every change of the log; cleared by the owner after saving. */
     bool logDirty() const { return _log_dirty; }
     void clearLogDirty() { _log_dirty = false; }
+    void markLogDirty() { _log_dirty = true; }
 
 protected:
     float getAirtimeBudgetFactor() const override { return 1.0f; }
