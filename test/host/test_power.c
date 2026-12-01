@@ -30,6 +30,13 @@ static int fake_mv(void *ctx)
 }
 
 static atomic_int s_offs, s_off_shown, s_off_gone;
+static atomic_bool s_key;
+
+static bool fake_key(void *ctx)
+{
+    (void)ctx;
+    return atomic_load(&s_key);
+}
 
 /* Like a device on USB power: the command goes out, the power stays. */
 static void fake_off(void *ctx)
@@ -74,7 +81,7 @@ void test_power(void)
 
     CHECK_EQ(mc_power_sleep_now(), MC_ERR_NOT_SUPPORTED); /* not started */
     mc_sem_init(&s_wake);
-    mc_power_backend_t b = {.sleep = fake_sleep, .battery_mv = fake_mv, .power_off = fake_off};
+    mc_power_backend_t b = {.sleep = fake_sleep, .battery_mv = fake_mv, .power_off = fake_off, .key_down = fake_key};
     CHECK_EQ(mc_power_init(&b), MC_OK);
     CHECK_EQ(mc_power_init(&b), MC_ERR_INVALID_STATE);
     mc_power_set_listener(listener, NULL);
@@ -135,5 +142,29 @@ void test_power(void)
     CHECK_EQ(atomic_load(&s_offs), 1);
     CHECK_EQ(atomic_load(&s_off_shown), 1);
     CHECK_EQ(atomic_load(&s_off_gone), 1);
+
+    /* the device's key: a short press sends it to standby */
+    int sleeps = atomic_load(&s_sleeps);
+    atomic_store(&s_key, true);
+    mc_tasks_sleep_ms(150);
+    atomic_store(&s_key, false);
+    CHECK(wait_for(&s_sleeps, sleeps + 1, 2000));
+    /* the press that wakes it does nothing more, however long */
+    atomic_store(&s_key, true);
+    mc_sem_give(&s_wake);
+    CHECK(wait_for(&s_events_wake, 5, 2000));
+    mc_tasks_sleep_ms(MC_POWER_KEY_OFF_MS + 300);
+    atomic_store(&s_key, false);
+    mc_tasks_sleep_ms(300);
+    CHECK_EQ(atomic_load(&s_offs), 1);
+    CHECK_EQ(atomic_load(&s_sleeps), sleeps + 1);
+    /* held for two seconds: switched off, the release does not send it to standby */
+    atomic_store(&s_key, true);
+    CHECK(wait_for(&s_offs, 2, MC_POWER_KEY_OFF_MS + 1000));
+    CHECK_EQ(atomic_load(&s_off_shown), 2);
+    atomic_store(&s_key, false);
+    CHECK(wait_for(&s_off_gone, 2, 5000)); /* still on (USB): the screen goes again */
+    mc_tasks_sleep_ms(300);
+    CHECK_EQ(atomic_load(&s_sleeps), sleeps + 1);
     mc_power_set_off_listener(NULL, NULL);
 }

@@ -30,7 +30,13 @@ typedef struct {
     /** Switches the device off. Returns only if that failed, or while USB
      *  keeps it powered. NULL: the device cannot switch itself off. */
     void (*power_off)(void *ctx);
+    /** True while one of the device's keys is held. NULL: no keys. A short
+     *  press sends the device to standby, holding one for MC_POWER_KEY_OFF_MS
+     *  switches it off (a picture on the E-paper, e.g. a badge, stays). */
+    bool (*key_down)(void *ctx);
 } mc_power_backend_t;
+
+#define MC_POWER_KEY_OFF_MS 2000
 
 typedef struct {
     int percent; /* 0..100, -1 if unknown */

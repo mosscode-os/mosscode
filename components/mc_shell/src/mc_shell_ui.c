@@ -1090,12 +1090,21 @@ static void on_power(void *ctx, bool sleeping)
 }
 
 /* Off listener (the task that switches off): a calm last picture, since the
- * E-paper keeps it while the device is off. Removed again if it stays on. */
+ * E-paper keeps it while the device is off, unless an app shows its own
+ * picture (a badge): that stays. Removed again if the device stays on. */
 static void on_off(void *ctx, bool off)
 {
     (void)ctx;
     mc_display_ui_lock();
     mc_shell_keyboard_hide_locked();
+    if (off && mc_shell_canvas_on_locked(s_fg)) {
+        /* An app's own picture (a badge) stays on the E-paper while the
+         * device is off: one full refresh for clean grey levels. */
+        mc_display_flush(true, NULL);
+        mc_display_ui_unlock();
+        mc_display_refresh_idle(10000);
+        return;
+    }
     if (off && !s_off) {
         s_off = box(lv_layer_top());
         lv_obj_set_size(s_off, MC_DISPLAY_W, MC_DISPLAY_H);

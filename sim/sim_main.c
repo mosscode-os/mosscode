@@ -28,6 +28,7 @@
  * Environment: MC_SIM_RADIO_PORT  UDP port of the simulated radio (default
  *                     47777); simulators on different ports do not hear each other.
  */
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,6 +87,27 @@ static bool sim_wake(void)
     }
     SDL_UnlockMutex(s_wake_lock);
     return asleep;
+}
+
+/* The device's keys: held while the K key is down (interactive) or the demo
+ * holds them. */
+static atomic_int s_key_down; /* C11, not SDL: the power task asks until the process ends */
+
+static bool sim_key_down(void *ctx)
+{
+    (void)ctx;
+    return atomic_load(&s_key_down) != 0;
+}
+
+/* Switching off: the simulator stays on like a device on USB power (the OS
+ * then takes its "off" picture away again). */
+static atomic_int s_power_offs;
+
+static void sim_power_off(void *ctx)
+{
+    (void)ctx;
+    atomic_fetch_add(&s_power_offs, 1);
+    printf("power off (the simulator stays on)\n");
 }
 
 static int sim_battery_mv(void *ctx)
@@ -702,12 +724,33 @@ static void run_demo(bool headless)
     tap(360, 766); /* FERTIG */
     settle();
     shot(); /* 49 badge */
+    /* Holding the device's key switches off; the badge stays on the E-paper
+     * (no "switched off" picture over it). */
+    atomic_store(&s_key_down, 1);
+    pump(MC_POWER_KEY_OFF_MS + 400);
+    atomic_store(&s_key_down, 0);
+    if (atomic_load(&s_power_offs) != 1) {
+        fprintf(stderr, "demo: the long key press did not switch off\n");
+        s_demo_failed = true;
+    }
+    {
+        int n = 0;
+        mc_display_ui_lock();
+        bool overlay = find_in(lv_layer_top(), "Ausgeschaltet", &n) != NULL;
+        mc_display_ui_unlock();
+        if (overlay) {
+            fprintf(stderr, "demo: \"Ausgeschaltet\" covers the badge\n");
+            s_demo_failed = true;
+        }
+    }
+    shot(); /* 50 switched off: the badge stays */
+    pump(3500); /* mc_power_off gives up after 3 s (the simulator stays on) */
     mc_power_sleep_now();
     for (int i = 0; i < 200 && !mc_power_sleeping(); i++) {
         SDL_Delay(10);
     }
     pump(400); /* the power task builds or removes the standby screen */
-    shot(); /* 50 standby keeps the badge */
+    shot(); /* 51 standby keeps the badge */
     sim_wake();
     for (int i = 0; i < 200 && mc_power_sleeping(); i++) {
         SDL_Delay(10);
@@ -725,13 +768,13 @@ static void run_demo(bool headless)
     tap_text("Einstellungen");
     tap_text("English");
     wait_text("Language", 5000, false);
-    shot(); /* 51 settings in English */
+    shot(); /* 52 settings in English */
     back_home();
     wait_text("Notifications", 3000, false);
-    shot(); /* 52 home in English */
+    shot(); /* 53 home in English */
     tap_text("Store");
     tap_text("Polish (test)");
-    shot(); /* 53 a language pack in the store */
+    shot(); /* 54 a language pack in the store */
     tap_text("Install");
     tap_at("Install", 1, AT_TEXT, 50); /* confirm (after the heading "Install …?"): no permissions to ask */
     mc_tasks_wait_idle(1000);
@@ -748,10 +791,10 @@ static void run_demo(bool headless)
         fprintf(stderr, "demo: the language pack's font is missing\n");
         s_demo_failed = true;
     }
-    shot(); /* 54 settings in Polish from the pack */
+    shot(); /* 55 settings in Polish from the pack */
     back_home();
     wait_text("Powiadomienia", 3000, false);
-    shot(); /* 55 home in Polish */
+    shot(); /* 56 home in Polish */
     tap_text("Ustawienia");
     tap_text("Deutsch");
     wait_text("Sprache", 5000, false);
@@ -771,7 +814,7 @@ static void run_demo(bool headless)
     tap_text("Einstellungen");
     tap_text("Polski (QWERTY)");
     scroll_to("Polski (QWERTY)");
-    shot(); /* 56 settings: two keyboard layouts on */
+    shot(); /* 57 settings: two keyboard layouts on */
     back_home();
     tap_text("Notizen");
     tap_text("Neue Notiz");
@@ -779,18 +822,55 @@ static void run_demo(bool headless)
         kb_press(LV_SYMBOL_KEYBOARD); /* English is on too, from the language part */
     }
     kb_press("ąę");
-    shot(); /* 57 the Polish layout's own layer */
+    shot(); /* 58 the Polish layout's own layer */
     kb_press("ł");
     kb_press("abc");
     kb_press("a");
     kb_press(LV_SYMBOL_OK);
     wait_text("ła", 3000, false);
-    shot(); /* 58 a note with ł */
+    shot(); /* 59 a note with ł */
     back_home();
     tap_text("Einstellungen");
     tap_text("Polski (QWERTY)"); /* off again */
     back_home();
     printf("keyboard: Polish typed\n");
+
+    /* Device test: clock, battery, card and radio at once; the display,
+     * touch (three crosses), frontlight and buzzer asked step by step. */
+    tap_text("Gerätetest");
+    wait_text("Uhrzeit", 3000, false);
+    tap_text("Anzeige");
+    pump(300);
+    tap(240, 300); /* the test picture: tap to go on */
+    tap_text("Ja");
+    tap_text("Touch");
+    pump(300);
+    tap(60, 60);
+    tap(420, 60);
+    tap(60, 740);
+    tap_text("Frontlicht");
+    pump(3500); /* bright, then dim */
+    tap_text("Ja");
+    scroll_to("Summer");
+    tap_text("Summer");
+    for (int i = 0; i < 300 && !mc_alarm_ringing(); i++) {
+        pump(10);
+    }
+    pump(800); /* the shell shows the notice (top layer) with its next UI tick */
+    tap(240, 400); /* the ringing notice away */
+    tap_text("Ja");
+    wait_text("8 von 8 geprüft, 0 mit Fehler", 3000, true);
+    shot(); /* 60 device test: all checked */
+    /* Taps as a panel with a mirrored X axis would report them. */
+    scroll_to("Touch");
+    tap_text("Touch");
+    pump(300);
+    tap(420, 60);
+    tap(60, 60);
+    tap(420, 740);
+    wait_text("X gespiegelt", 3000, true);
+    back_home();
+    printf("device test: done\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }
@@ -838,7 +918,15 @@ static void run_interactive(void)
             case SDL_MOUSEMOTION:
                 mc_display_pointer(ev.motion.x, ev.motion.y, (ev.motion.state & SDL_BUTTON_LMASK) != 0);
                 break;
+            case SDL_KEYUP:
+                if (ev.key.keysym.sym == SDLK_k) {
+                    atomic_store(&s_key_down, 0);
+                }
+                break;
             case SDL_KEYDOWN:
+                if (ev.key.keysym.sym == SDLK_k && !ev.key.repeat) {
+                    atomic_store(&s_key_down, 1); /* the device's key: short = standby, 2 s = off */
+                }
                 if (ev.key.keysym.sym == SDLK_q || ev.key.keysym.sym == SDLK_ESCAPE) {
                     sim_wake();
                     return;
@@ -965,7 +1053,12 @@ int main(int argc, char **argv)
     }
     s_wake_lock = SDL_CreateMutex();
     s_wake_cond = SDL_CreateCond();
-    const mc_power_backend_t power = {.sleep = sim_sleep, .battery_mv = sim_battery_mv, .charging = sim_charging};
+    const mc_power_backend_t power = {
+        .sleep = sim_sleep,
+        .battery_mv = sim_battery_mv,
+        .charging = sim_charging,
+        .power_off = sim_power_off,
+        .key_down = sim_key_down};
     const mc_alarm_backend_t buzzer = {.ring = sim_ring};
     static mc_radio_backend_t radio;
     bool have_radio = sim_radio_backend(&radio);

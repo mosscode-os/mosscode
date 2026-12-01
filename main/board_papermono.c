@@ -154,6 +154,13 @@ static bool touch_init(void)
 
 /* ---- power ----------------------------------------------------------------- */
 
+/* Either key held (both low-active): short press = standby, long = off (mc_power). */
+static bool power_key_down(void *ctx)
+{
+    (void)ctx;
+    return gpio_get_level(MC_BOARD_KEY_A) == 0 || gpio_get_level(MC_BOARD_KEY_B) == 0;
+}
+
 /* Light sleep: RAM, PSRAM and the E-paper picture stay. Wakes on a touch
  * (FT6336 INT, low) or one of the two keys (low when pressed). */
 static bool power_sleep(void *ctx, uint32_t max_ms)
@@ -390,7 +397,11 @@ const mc_board_t *mc_board_papermono_init(void)
     }
     keys_init();
     s_power = (mc_power_backend_t){
-        .sleep = power_sleep, .battery_mv = power_battery_mv, .charging = power_charging, .power_off = power_off};
+        .sleep = power_sleep,
+        .battery_mv = power_battery_mv,
+        .charging = power_charging,
+        .power_off = power_off,
+        .key_down = power_key_down};
     s_board.power = &s_power;
     if (buzzer_init()) {
         s_buzzer = (mc_alarm_backend_t){.ring = buzzer_ring};

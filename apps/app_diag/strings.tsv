@@ -1,0 +1,43 @@
+# owner: os.mosscode.diag
+# table: diag_texts
+title	Gerätetest	Device test
+intro	Prüft die Hardware Schritt für Schritt. Zeilen ohne Haken antippen.	Checks the hardware step by step. Tap the rows without a tick.
+summary	{1} von {2} geprüft, {3} mit Fehler	{1} of {2} checked, {3} failed
+tap	Antippen zum Prüfen	Tap to check
+ok	in Ordnung	OK
+check.display	Anzeige	Display
+check.touch	Touch	Touch
+check.clock	Uhrzeit (RTC)	Clock (RTC)
+check.battery	Akku	Battery
+check.sd	SD-Karte	SD card
+check.radio	Funk (LoRa)	Radio (LoRa)
+check.light	Frontlicht	Frontlight
+check.buzzer	Summer	Buzzer
+yes	Ja	Yes
+no	Nein	No
+display.ask	Oben links ein schwarzes Quadrat, unten vier Streifen von Schwarz bis Weiß?	A black square at the top left, four bars from black to white at the bottom?
+display.hint	Bild ansehen, dann antippen.	Look at the picture, then tap it.
+display.wrong	Bild falsch: Ausrichtung (flip_x/flip_y) oder Graustufen prüfen	Picture wrong: check orientation (flip_x/flip_y) or grey levels
+touch.hint	Die Kreuze nacheinander genau antippen.	Tap the crosses one after another.
+touch.mirror_x	X gespiegelt	X mirrored
+touch.mirror_y	Y gespiegelt	Y mirrored
+touch.swapped	Achsen vertauscht	axes swapped
+touch.offset	Versatz {1} px	offset {1} px
+touch.fix	{1}: Touch-Konstanten in mc_board anpassen	{1}: adjust the touch constants in mc_board
+clock.unset	nicht gestellt	not set
+clock.time	{1}.{2}.{3} {4}	{3}-{2}-{1} {4}
+battery.unknown	Spannung unbekannt	voltage unknown
+battery.value	{1} V · {2} %	{1} V · {2} %
+battery.charging	{1} V · {2} % · lädt	{1} V · {2} % · charging
+sd.fail	Schreiben oder Lesen ging nicht: {1}	writing or reading failed: {1}
+radio.fail	Das LoRa-Modul antwortet nicht.	The LoRa module does not respond.
+radio.value	{1} MHz · empfangen {2}, gesendet {3}	{1} MHz · received {2}, sent {3}
+light.ask	Ging das Frontlicht an und wurde es dann dunkler?	Did the frontlight come on and then get dimmer?
+light.wrong	Licht falsch: LED-Treiber und PWM prüfen	Light wrong: check LED driver and PWM
+buzzer.hint	Gleich klingelt der Summer. Hinweis wegtippen.	The buzzer rings in a moment. Tap the notice away.
+buzzer.ask	War der Summer zu hören?	Did you hear the buzzer?
+buzzer.wrong	nicht zu hören: Summer und GPIO 42 prüfen	not heard: check buzzer and GPIO 42
+system	Mosscode {1} · Gate-ABI {2} · läuft seit {3} min	Mosscode {1} · gate ABI {2} · up {3} min
+log	Akku-Protokoll	Battery log
+log.hint	Schreibt jede Minute Laufzeit, Spannung und Laden nach akku.csv im Datenordner der App (läuft im Hintergrund weiter).	Writes uptime, voltage and charging to akku.csv in the app's data folder every minute (keeps running in the background).
+log.count	{1} Einträge in akku.csv	{1} entries in akku.csv

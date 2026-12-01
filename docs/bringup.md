@@ -8,7 +8,9 @@ Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (
 
 - [ ] MeshCore-Identität sichern, falls schon eine andere Firmware drauf war (`/backup/` auf SD).
 - [ ] Werksfirmware merken: <https://burner.m5stack.com/firmware/2089640807996628993/> (Factory Reset).
-- [ ] `idf.py -p PORT flash monitor`
+- [ ] `tools/device.sh run [PORT]`: baut, flasht und schneidet den seriellen Log mit (`build-device/logs/`). Nach einem Absturz: `tools/device.sh coredump`.
+
+Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Gerätetest** durch den Rest: Uhrzeit, Akku, SD-Karte und Funk prüft sie sofort; Anzeige (Ausrichtung, Graustufen), Touch (drei Kreuze, erkennt gespiegelte oder vertauschte Achsen), Frontlicht und Summer fragt sie ab. Das **Akku-Protokoll** darin schreibt jede Minute Laufzeit, Spannung und Laden nach `akku.csv` im Datenordner der App – für die Strommessung (Schritt 8).
 
 ## 1. Start und Speicher
 
@@ -59,6 +61,7 @@ Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (
 - [ ] Einstellungen → „Ausschalten“, zweimal tippen: „Ausgeschaltet“ erscheint, am Akku geht das Gerät aus; die Ein-Taste startet es wieder. Am USB bleibt es an, die Einstellungen sagen das.
 - [ ] Einstellungen → „Jetzt in den Ruhezustand“: Ruhebildschirm erscheint (Voll-Refresh), Frontlicht geht aus.
 - [ ] Antippen weckt das Gerät, ebenso beide Tasten; der Tipp löst nichts auf der Seite darunter aus.
+- [ ] Kurzer Druck auf eine Taste (wach): Ruhezustand. Taste 2 s halten: Gerät geht aus; mit dem Namensschild im Vordergrund bleibt das Schild sauber (Voll-Refresh) auf dem E-Paper stehen. Der Druck, der aufweckt, schaltet weder ab noch wieder in den Ruhezustand.
 - [ ] Stromaufnahme im Ruhezustand und im Betrieb messen (Ziel festlegen, Akku-Strategie entscheiden).
 - [ ] Nach 2 Minuten ohne Berührung geht das Gerät von selbst in den Ruhezustand.
 

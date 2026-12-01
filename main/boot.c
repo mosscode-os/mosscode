@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "app_clock.h"
+#include "app_diag.h"
 #include "app_hello.h"
 #include "app_meshcore.h"
 #include "app_notes.h"
@@ -506,6 +507,7 @@ static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_notes_manifest, .main = app_notes_main},
     {.manifest = &app_settings_manifest, .main = app_settings_main},
     {.manifest = &app_store_manifest, .main = app_store_main},
+    {.manifest = &app_diag_manifest, .main = app_diag_main},
 };
 
 /* ---- optional built-in apps -------------------------------------------------

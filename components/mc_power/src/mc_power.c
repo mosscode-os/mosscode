@@ -12,6 +12,7 @@ static const char *TAG = "mc_power";
 static const char *OWNER = "os.power";
 
 #define POLL_MS 200
+#define KEY_POLL_MS 50 /* with keys: a short press must not fall between two looks */
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
 static mc_power_backend_t s_backend;
@@ -160,12 +161,47 @@ static void notify(bool sleeping)
     }
 }
 
+/* Keys while awake: a short press asks for standby, a long one switches off.
+ * A key held when the device wakes (it woke it) counts only once released. */
+static bool s_key_held, s_key_ignore;
+static int64_t s_key_since;
+
+static void poll_key(const mc_power_backend_t *b, int64_t now)
+{
+    bool down = b->key_down && b->key_down(b->ctx);
+    if (down && !s_key_held) {
+        s_key_held = true;
+        s_key_since = now;
+        mc_power_activity();
+    } else if (!down && s_key_held) {
+        s_key_held = false;
+        if (!s_key_ignore && now - s_key_since < MC_POWER_KEY_OFF_MS) {
+            mc_lock(&s_lock);
+            s_sleep_req = true;
+            mc_unlock(&s_lock);
+        }
+        s_key_ignore = false;
+    } else if (down && !s_key_ignore && now - s_key_since >= MC_POWER_KEY_OFF_MS) {
+        s_key_ignore = true; /* once: the release does nothing more */
+        if (b->power_off) {
+            mc_power_off(); /* returns while USB keeps the device on */
+        }
+    }
+}
+
 static void power_task(void *arg)
 {
     (void)arg;
     for (;;) {
-        mc_tasks_sleep_ms(POLL_MS);
+        mc_lock(&s_lock);
+        bool keys = s_backend.key_down != NULL;
+        mc_unlock(&s_lock);
+        mc_tasks_sleep_ms(keys ? KEY_POLL_MS : POLL_MS);
         int64_t now = mc_clock_uptime_ms();
+        mc_lock(&s_lock);
+        mc_power_backend_t b = s_backend;
+        mc_unlock(&s_lock);
+        poll_key(&b, now);
         mc_lock(&s_lock);
         bool due = s_sleep_req ||
                    (s_idle_s && now - s_last_activity >= (int64_t)s_idle_s * 1000 && !mc_alarm_ringing());
@@ -173,7 +209,6 @@ static void power_task(void *arg)
         if (due) {
             s_sleeping = true;
         }
-        mc_power_backend_t b = s_backend;
         mc_unlock(&s_lock);
         if (!due) {
             continue;
@@ -199,6 +234,10 @@ static void power_task(void *arg)
         mc_lock(&s_lock);
         s_sleeping = false;
         mc_unlock(&s_lock);
+        if (b.key_down && b.key_down(b.ctx)) {
+            s_key_held = s_key_ignore = true; /* the key that woke it */
+            s_key_since = mc_clock_uptime_ms();
+        }
         mc_power_activity();
         MC_LOGI(TAG, "awake");
         notify(false);
