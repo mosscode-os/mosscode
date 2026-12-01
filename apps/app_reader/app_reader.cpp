@@ -27,6 +27,7 @@
 #include "render/PageRenderer.h"
 #include "render/TtfFont.h"
 #include "text/Hyphenator.h"
+#include "text/hyph_de_1996.h"
 #include "text/hyph_en_us.h"
 
 extern "C" {
@@ -325,6 +326,8 @@ class Reader {
     bool openBook(const char *name);
     void closeBook();
     void layoutParams();
+    uint32_t generation() const;
+    void dropCaches(uint32_t gen);
     bool openChapter(uint16_t spine);
     bool goTo(uint16_t spine, uint32_t charStart);
     void turn(int dir);
@@ -347,7 +350,7 @@ class Reader {
     uint8_t *readCache_ = nullptr;
     TtfFont faces_[4];
     FontChain fonts_;
-    Hyphenator hyphEn_;
+    Hyphenator hyphEn_, hyphDe_;
     GateSource source_;
     GateCache cache_;
     Book epub_;
@@ -422,6 +425,7 @@ bool Reader::allocate()
         }
     }
     hyphEn_.init(k_hyph_en_us, k_hyph_en_us_size);
+    hyphDe_.init(k_hyph_de_1996, k_hyph_de_1996_size);
     return true;
 }
 
@@ -576,9 +580,14 @@ void Reader::layoutParams()
     params_.lineSpacingPct = 115;
     const char *lang = isEpub_ && epub_.metadata().language[0] ? epub_.metadata().language : "de";
     params_.language = lang;
-    bool english = lang[0] == 'e' && lang[1] == 'n';
+    const Hyphenator *h = nullptr;
+    if (lang[0] == 'e' && lang[1] == 'n') {
+        h = &hyphEn_;
+    } else if (lang[0] == 'd' && lang[1] == 'e') {
+        h = &hyphDe_;
+    }
     /* justified only where words can be hyphenated, else the gaps get wide */
-    params_.hyphenator = english && hyphEn_.ready() ? &hyphEn_ : nullptr;
+    params_.hyphenator = h && h->ready() ? h : nullptr;
     params_.defaultAlign = params_.hyphenator ? TextAlign::Justify : TextAlign::Left;
     params_.stylesheet = hasCss_ ? &css_ : nullptr;
 }
@@ -659,10 +668,27 @@ bool Reader::openBook(const char *name)
     return true;
 }
 
+uint32_t Reader::generation() const
+{
+    return layoutGenerationHash(params_, FONT_FP ^ (hasCss_ ? css_.contentHash : 0));
+}
+
+/* Removes the page caches of generation @p gen of the open book (they are
+ * found by name: listing the folder would see only the first files). */
+void Reader::dropCaches(uint32_t gen)
+{
+    char name[48];
+    for (uint16_t i = 0; i < spineCount_; i++) {
+        if (pageCacheName(i, gen, name, sizeof(name))) {
+            cache_.remove(name);
+        }
+    }
+}
+
 /* Opens the page cache of a chapter, setting the chapter first if needed. */
 bool Reader::openChapter(uint16_t spine)
 {
-    const uint32_t gen = layoutGenerationHash(params_, FONT_FP ^ (hasCss_ ? css_.contentHash : 0));
+    const uint32_t gen = generation();
     char name[48];
     if (!pageCacheName(spine, gen, name, sizeof(name))) {
         return false;
@@ -939,9 +965,11 @@ mc_err_t Reader::run()
             if (screen_ == Screen::Menu && ev.id == sizeChoice_ && ev.value >= 0 && ev.value < 4 &&
                 ev.value != size_) {
                 uint32_t at = chapter_.charStart(page_);
+                const uint32_t old = generation();
                 size_ = (uint8_t)ev.value;
                 mc_gate_kv_set(s_app, "size", &size_, 1);
                 layoutParams();
+                dropCaches(old); /* the pages of the old size are not needed again soon */
                 if (goTo(spine_, at)) {
                     saveProgress();
                     showReading();

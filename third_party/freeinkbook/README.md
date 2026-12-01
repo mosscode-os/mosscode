@@ -11,8 +11,12 @@ memory only from caller-supplied arenas. Used by the built-in reader
 - License: MIT (`LICENSE`, `NOTICE`); bundled libraries keep theirs:
   expat (MIT, `third_party/expat/COPYING`), miniz (MIT), libunibreak (zlib),
   pngle (MIT), TJpgDec (permissive, see `tjpgd.c`), stb_truetype (MIT or
-  public domain), hyphenation patterns (see `third_party/hyphen-patterns/LICENSE`).
+  public domain), hyphenation patterns: English (see `third_party/hyphen-patterns/LICENSE`), German
+  2006 orthography from hyph-utf8 (MIT, `third_party/hyphen-patterns/LICENSE-de-1996`).
 - Taken: `include/`, `src/`, the libraries above. Left out: tests, fixtures,
   tools and the Arabic shaping tables' sources.
+- Added here: `tools/hyphc.py` (pattern compiler, from upstream `tools/`) and the
+  German patterns, compiled to `include/text/hyph_de_1996.h`
+  (`python3 tools/hyphc.py third_party/hyphen-patterns/hyph-de-1996.pat.txt include/text/hyph_de_1996.h`).
 - Local changes: none so far. Mark any with a comment `Mosscode:` and list
   them here.
