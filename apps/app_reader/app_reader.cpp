@@ -298,6 +298,30 @@ bool load_progress(uint32_t book, Progress *out)
     return mc_gate_kv_get(s_app, key, out, &len) == MC_OK && len == sizeof(*out);
 }
 
+/* Which page caches exist: per book its cache generation and chapter count,
+ * so a book's caches can be removed by name once the book is gone. */
+struct CacheEntry {
+    uint32_t book;
+    uint32_t gen;
+    uint16_t spines;
+    uint16_t reserved;
+};
+constexpr int MAX_CACHED = 32;
+
+int load_caches(CacheEntry *out)
+{
+    size_t len = sizeof(CacheEntry) * MAX_CACHED;
+    if (mc_gate_kv_get(s_app, "caches", out, &len) != MC_OK || len % sizeof(CacheEntry)) {
+        return 0;
+    }
+    return (int)(len / sizeof(CacheEntry));
+}
+
+void save_caches(const CacheEntry *e, int n)
+{
+    mc_gate_kv_set(s_app, "caches", e, sizeof(CacheEntry) * (size_t)n);
+}
+
 /* ---- the reader ------------------------------------------------------------ */
 
 class Reader {
@@ -328,6 +352,9 @@ class Reader {
     void layoutParams();
     uint32_t generation() const;
     void dropCaches(uint32_t gen);
+    void dropBookCaches(const CacheEntry &e);
+    void rememberCaches();
+    void purgeMissing(const uint32_t *present, int n);
     bool openChapter(uint16_t spine);
     bool goTo(uint16_t spine, uint32_t charStart);
     void turn(int dir);
@@ -466,7 +493,9 @@ void Reader::showLibrary(const char *msg)
     char name[MC_FS_FILE_NAME_MAX];
     uint32_t size = 0;
     mc_err_t err = MC_OK;
-    for (uint32_t i = 0; nBooks_ < MAX_BOOKS; i++) {
+    static uint32_t present[128]; /* keys of all books on the card */
+    int nPresent = 0;
+    for (uint32_t i = 0;; i++) {
         err = mc_gate_fs_list(s_app, MC_FS_AREA_BOOKS, i, name, sizeof(name), &size);
         if (err != MC_OK) {
             break;
@@ -474,10 +503,16 @@ void Reader::showLibrary(const char *msg)
         if (!ends_with(name, ".epub") && !ends_with(name, ".txt")) {
             continue;
         }
+        uint32_t key = fnv(name, strlen(name), fnv(&size, sizeof(size)));
+        if (nPresent < (int)(sizeof(present) / sizeof(present[0]))) {
+            present[nPresent++] = key;
+        }
+        if (nBooks_ == MAX_BOOKS) {
+            continue;
+        }
         snprintf(names_[nBooks_], sizeof(names_[0]), "%s", name);
         Progress p;
         char pct[8], second[32], row[MC_FS_FILE_NAME_MAX + 40];
-        uint32_t key = fnv(name, strlen(name), fnv(&size, sizeof(size)));
         if (load_progress(key, &p)) {
             snprintf(pct, sizeof(pct), "%u", (unsigned)p.percent);
             mc_text_fmt(second, sizeof(second), T(READ), pct);
@@ -498,6 +533,9 @@ void Reader::showLibrary(const char *msg)
     }
     if (nBooks_ == 0) {
         add(MC_UI_ROOT, MC_UI_TEXT, err == MC_ERR_NOT_SUPPORTED ? T(NOCARD) : T(NOBOOKS));
+    }
+    if (err == MC_ERR_NOT_FOUND && !open_) { /* the whole folder was listed */
+        purgeMissing(present, nPresent);
     }
     add(MC_UI_ROOT, MC_UI_TEXT, T(HINT));
 }
@@ -656,6 +694,7 @@ bool Reader::openBook(const char *name)
     open_ = true;
     mc_gate_kv_set(s_app, "last", file_, strlen(file_) + 1);
     layoutParams();
+    rememberCaches();
     Progress p{};
     if (!load_progress(bookKey_, &p) || p.spine >= spineCount_) {
         p = Progress{};
@@ -682,6 +721,60 @@ void Reader::dropCaches(uint32_t gen)
         if (pageCacheName(i, gen, name, sizeof(name))) {
             cache_.remove(name);
         }
+    }
+}
+
+void Reader::dropBookCaches(const CacheEntry &e)
+{
+    char name[48];
+    cache_.setBook(e.book);
+    for (uint16_t i = 0; i < e.spines; i++) {
+        if (pageCacheName(i, e.gen, name, sizeof(name))) {
+            cache_.remove(name);
+        }
+    }
+    cache_.setBook(bookKey_);
+}
+
+/* Notes the caches of the open book (newest last; the oldest book's caches go
+ * when the list is full). */
+void Reader::rememberCaches()
+{
+    CacheEntry e[MAX_CACHED];
+    int n = load_caches(e), k = 0;
+    for (int i = 0; i < n; i++) {
+        if (e[i].book != bookKey_) {
+            e[k++] = e[i];
+        }
+    }
+    if (k == MAX_CACHED) {
+        dropBookCaches(e[0]);
+        memmove(e, e + 1, sizeof(e[0]) * (MAX_CACHED - 1));
+        k--;
+    }
+    e[k++] = CacheEntry{bookKey_, generation(), spineCount_, 0};
+    save_caches(e, k);
+}
+
+/* Removes the caches of books no longer on the card (@p present: the keys of
+ * all books there). The reading positions stay, in case a book comes back. */
+void Reader::purgeMissing(const uint32_t *present, int n)
+{
+    CacheEntry e[MAX_CACHED];
+    int m = load_caches(e), k = 0;
+    for (int i = 0; i < m; i++) {
+        bool there = false;
+        for (int j = 0; j < n && !there; j++) {
+            there = present[j] == e[i].book;
+        }
+        if (there) {
+            e[k++] = e[i];
+        } else {
+            dropBookCaches(e[i]);
+        }
+    }
+    if (k != m) {
+        save_caches(e, k);
     }
 }
 
@@ -951,6 +1044,18 @@ mc_err_t Reader::run()
         case MC_UI_EV_QUIT:
             closeBook();
             return MC_OK;
+        case MC_UI_EV_FOREGROUND: {
+            /* the card may have changed meanwhile */
+            uint32_t size = 0;
+            if (open_ && mc_gate_fs_size(s_app, MC_FS_AREA_BOOKS, file_, &size) != MC_OK) {
+                open_ = false; /* gone: nothing to save */
+                closeBook();
+                showLibrary();
+            } else if (screen_ == Screen::Library) {
+                showLibrary();
+            }
+            break;
+        }
         case MC_UI_EV_TAP:
             if (screen_ == Screen::Reading) {
                 int x = (int)((uint32_t)ev.value >> 16), y = (int)((uint32_t)ev.value & 0xFFFF);
@@ -970,6 +1075,7 @@ mc_err_t Reader::run()
                 mc_gate_kv_set(s_app, "size", &size_, 1);
                 layoutParams();
                 dropCaches(old); /* the pages of the old size are not needed again soon */
+                rememberCaches();
                 if (goTo(spine_, at)) {
                     saveProgress();
                     showReading();

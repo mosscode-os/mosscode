@@ -349,6 +349,22 @@ static bool wait_text(const char *want, int max_ms, bool scroll)
     return o != NULL;
 }
 
+/* Page caches of the reader on the card. */
+static bool count_cache(void *ctx, const char *name, const mc_fs_stat_t *st)
+{
+    (void)st;
+    size_t n = strlen(name);
+    *(int *)ctx += n > 5 && strcmp(name + n - 5, ".fibp") == 0;
+    return true;
+}
+
+static int reader_caches(void)
+{
+    int n = 0;
+    mc_fs_list("/sd/data/os.mosscode.reader", count_cache, &n);
+    return n;
+}
+
 /* Black pixels on the panel below the status bar: is there text? */
 static int ink(void)
 {
@@ -589,6 +605,21 @@ static void run_demo(bool headless)
     settle();
     shot(); /* 16 second page */
     long_press();
+    /* A book taken off the card: its page caches go when the list shows. */
+    static char book[8192];
+    size_t book_len = 0;
+    int caches = reader_caches();
+    if (mc_fs_read_file("/sd/books/Vom Moos.txt", book, sizeof(book), &book_len) == MC_OK &&
+        mc_fs_remove("/sd/books/Vom Moos.txt") == MC_OK) {
+        tap_text("Leser"); /* the last book is gone: the list */
+        wait_text("Flechten und Moose", 3000, false);
+        back_home();
+        if (caches == 0 || reader_caches() >= caches) {
+            fprintf(stderr, "demo: page caches of a removed book stayed (%d -> %d)\n", caches, reader_caches());
+            s_demo_failed = true;
+        }
+        mc_fs_write_file("/sd/books/Vom Moos.txt", book, book_len);
+    }
 
     tap_text("MeshCore");
     tap_text("Einstellungen");
