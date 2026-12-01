@@ -3,6 +3,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(EXTRA_COMPONENT_DIRS ${CMAKE_CURRENT_LIST_DIR}/apps ${CMAKE_CURRENT_LIST_DIR}/third_party/lvgl
+    ${CMAKE_CURRENT_LIST_DIR}/third_party/freeinkbook
     ${CMAKE_CURRENT_LIST_DIR}/third_party/wamr/build-scripts/esp-idf)
 # WAMR thread manager: wasm_runtime_terminate() also stops apps in loops
 # without OS calls (read by the WAMR component, see host/CMakeLists.txt).

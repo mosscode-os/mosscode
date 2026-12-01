@@ -4,6 +4,7 @@
 
 #include "app_clock.h"
 #include "app_diag.h"
+#include "app_reader.h"
 #include "app_hello.h"
 #include "app_meshcore.h"
 #include "app_notes.h"
@@ -82,6 +83,25 @@ static mc_err_t display_set_mode(uint32_t mode)
     _Static_assert((int)MC_GATE_DISPLAY_FULL == (int)MC_DISPLAY_MODE_FULL, "display modes");
     _Static_assert((int)MC_GATE_DISPLAY_FRAME == (int)MC_DISPLAY_MODE_FRAME, "display modes");
     return mc_display_set_mode((mc_display_mode_t)mode);
+}
+
+static mc_err_t fs_writer_open(const char *app_id, const char *name, void **writer)
+{
+    return mc_fs_app_writer_open(app_id, name, (mc_fs_writer_t **)writer);
+}
+
+static mc_err_t fs_writer_append(void *writer, const void *data, size_t len)
+{
+    return mc_fs_writer_append((mc_fs_writer_t *)writer, data, len);
+}
+
+static mc_err_t fs_writer_close(void *writer, bool commit)
+{
+    if (commit) {
+        return mc_fs_writer_commit((mc_fs_writer_t *)writer);
+    }
+    mc_fs_writer_abort((mc_fs_writer_t *)writer);
+    return MC_OK;
 }
 
 static mc_err_t frontlight_get(bool *on, int *level)
@@ -533,6 +553,7 @@ static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_settings_manifest, .main = app_settings_main},
     {.manifest = &app_store_manifest, .main = app_store_main},
     {.manifest = &app_diag_manifest, .main = app_diag_main},
+    {.manifest = &app_reader_manifest, .main = app_reader_main},
 };
 
 /* ---- optional built-in apps -------------------------------------------------
@@ -980,6 +1001,9 @@ void mc_boot(const mc_board_t *board)
         .kbd_set_active = mc_kbd_set_active,
         .display_info = display_info,
         .display_set_mode = display_set_mode,
+        .fs_writer_open = fs_writer_open,
+        .fs_writer_append = fs_writer_append,
+        .fs_writer_close = fs_writer_close,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {

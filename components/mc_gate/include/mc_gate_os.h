@@ -106,6 +106,10 @@ typedef struct {
     /* Display (gate ABI 0.16). */
     mc_err_t (*display_info)(mc_gate_display_t *out);
     mc_err_t (*display_set_mode)(uint32_t mode);
+    /* Writing files in pieces (gate ABI 0.17): close commits or throws away. */
+    mc_err_t (*fs_writer_open)(const char *app_id, const char *name, void **writer);
+    mc_err_t (*fs_writer_append)(void *writer, const void *data, size_t len);
+    mc_err_t (*fs_writer_close)(void *writer, bool commit);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -122,6 +126,7 @@ typedef struct {
                             uint32_t stride, int32_t src_x, int32_t src_y);
     mc_err_t (*canvas_fill)(const char *app_id, int32_t x, int32_t y, int32_t w, int32_t h, uint8_t level);
     mc_err_t (*canvas_flush)(const char *app_id);
+    mc_err_t (*canvas_pages)(const char *app_id, bool on); /* gate ABI 0.17 */
 
     /* Called by mc_gate_app_close() before the context is released. */
     void (*app_closed)(const char *app_id);
@@ -228,6 +233,10 @@ typedef enum {
     MC_OP_KBD_SET_ACTIVE,
     MC_OP_DISPLAY_INFO,
     MC_OP_DISPLAY_SET_MODE,
+    MC_OP_FS_WRITER_OPEN,
+    MC_OP_FS_WRITER_APPEND,
+    MC_OP_FS_WRITER_CLOSE,
+    MC_OP_CANVAS_PAGES,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

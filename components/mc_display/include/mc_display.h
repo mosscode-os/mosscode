@@ -5,7 +5,8 @@
  * The planner picks the refresh for each flush:
  *   - FULL  on the first flush, when asked for, after MC_DISPLAY_PARTIAL_LIMIT
  *           partial refreshes, or when the changed area covers at least
- *           MC_DISPLAY_FULL_AREA_PCT of the screen
+ *           MC_DISPLAY_FULL_AREA_PCT of the screen (not in page mode: a
+ *           reader turns pages with partial refreshes)
  *   - GRAY  partial refresh if the changed area contains gray pixels and the
  *           panel can refresh gray partially (panel->partial_gray)
  *   - FAST  partial 1-bit refresh otherwise; on panels without gray partials
@@ -174,6 +175,11 @@ void mc_display_get_stats(mc_display_stats_t *out);
  *  makes the next refresh a full one. */
 mc_err_t mc_display_set_mode(mc_display_mode_t mode);
 mc_display_mode_t mc_display_get_mode(void);
+
+/** Page mode: large changes refresh partially too (turning pages of a book);
+ *  the partial limit and the refresh mode still apply. Set by the shell
+ *  while a canvas in page mode is shown. */
+void mc_display_set_page_mode(bool on);
 
 /** Nearest of the 4 panel levels for an 8-bit gray value (0 = black). */
 mc_gray_t mc_display_gray_from_l8(uint8_t v);

@@ -28,6 +28,7 @@ static mc_mutex_t s_state;
 static bool s_first;
 static mc_display_stats_t s_stats;
 static mc_display_mode_t s_mode;
+static bool s_page_mode;
 
 static const char *SETTINGS_OWNER = "os.display";
 
@@ -189,7 +190,7 @@ static mc_refresh_t plan_locked(bool force_full, const uint8_t *fb, bounds_t b)
         return MC_REFRESH_FULL;
     }
     long area = (long)(b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1);
-    if (area * 100 >= (long)MC_DISPLAY_W * MC_DISPLAY_H * MC_DISPLAY_FULL_AREA_PCT) {
+    if (!s_page_mode && area * 100 >= (long)MC_DISPLAY_W * MC_DISPLAY_H * MC_DISPLAY_FULL_AREA_PCT) {
         return MC_REFRESH_FULL;
     }
     return s_panel.partial_gray && has_gray(fb, b) ? MC_REFRESH_GRAY : MC_REFRESH_FAST;
@@ -393,6 +394,16 @@ mc_err_t mc_display_set_mode(mc_display_mode_t mode)
     }
     mc_mutex_unlock(&s_state);
     return err;
+}
+
+void mc_display_set_page_mode(bool on)
+{
+    if (!s_fb) {
+        return;
+    }
+    mc_mutex_lock(&s_state);
+    s_page_mode = on;
+    mc_mutex_unlock(&s_state);
 }
 
 mc_display_mode_t mc_display_get_mode(void)

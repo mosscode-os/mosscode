@@ -80,6 +80,19 @@ mc_err_t mc_fs_app_write(const char *app_id, const char *name, const void *data,
     return err == MC_OK ? mc_fs_write_file(path, data, len) : err;
 }
 
+mc_err_t mc_fs_app_writer_open(const char *app_id, const char *name, mc_fs_writer_t **out)
+{
+    char path[MC_FS_PATH_MAX];
+    mc_err_t err = app_path(app_id, MC_FS_APP_DATA, NULL, path);
+    if (err == MC_OK) {
+        err = mc_fs_mkdir(path);
+    }
+    if (err == MC_OK) {
+        err = app_path(app_id, MC_FS_APP_DATA, name, path);
+    }
+    return err == MC_OK ? mc_fs_writer_open(path, out) : err;
+}
+
 mc_err_t mc_fs_app_remove(const char *app_id, const char *name)
 {
     char path[MC_FS_PATH_MAX];

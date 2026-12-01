@@ -10,6 +10,7 @@ struct mc_app {
     const mc_app_manifest_t *manifest;
     mc_mem_quota_t quota;
     uint32_t denied;
+    void *writers[MC_GATE_FS_WRITERS]; /* open file writers (gate ABI 0.17), used only by the app's task */
 };
 
 static const char *TAG = "mc_gate";
@@ -114,6 +115,10 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_KBD_SET_ACTIVE] = {"kbd_set_active", MC_CAP_SYSTEM},
     [MC_OP_DISPLAY_INFO] = {"display_info", 0},
     [MC_OP_DISPLAY_SET_MODE] = {"display_set_mode", MC_CAP_SYSTEM},
+    [MC_OP_FS_WRITER_OPEN] = {"fs_writer_open", MC_CAP_SD},
+    [MC_OP_FS_WRITER_APPEND] = {"fs_writer_append", MC_CAP_SD},
+    [MC_OP_FS_WRITER_CLOSE] = {"fs_writer_close", MC_CAP_SD},
+    [MC_OP_CANVAS_PAGES] = {"canvas_pages", MC_CAP_CANVAS},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -177,6 +182,7 @@ mc_err_t mc_gate_app_open(const mc_app_manifest_t *m, mc_app_t **out)
     }
     app->manifest = m;
     app->denied = 0;
+    memset(app->writers, 0, sizeof(app->writers));
     mc_mem_quota_init(&app->quota, m->id, (size_t)m->internal_kib * 1024u, (size_t)m->psram_kib * 1024u);
     *out = app;
     return MC_OK;
@@ -189,6 +195,12 @@ void mc_gate_app_close(mc_app_t *app)
     }
     if (s_ops.app_closed) {
         s_ops.app_closed(app->manifest->id);
+    }
+    for (size_t i = 0; i < MC_GATE_FS_WRITERS; i++) {
+        if (app->writers[i] && s_ops.fs_writer_close) {
+            s_ops.fs_writer_close(app->writers[i], false); /* never finished: thrown away */
+        }
+        app->writers[i] = NULL;
     }
     size_t leaked = mc_mem_release_all(&app->quota);
     if (leaked) {
@@ -843,6 +855,59 @@ mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name)
     return s_ops.fs_remove ? s_ops.fs_remove(app->manifest->id, name) : MC_ERR_NOT_SUPPORTED;
 }
 
+mc_err_t mc_gate_fs_writer_open(mc_app_t *app, const char *name, uint32_t *handle)
+{
+    ENTER(app, MC_OP_FS_WRITER_OPEN);
+    if (!name || !handle) {
+        return MC_ERR_INVALID_ARG;
+    }
+    *handle = 0;
+    if (!s_ops.fs_writer_open || !s_ops.fs_writer_append || !s_ops.fs_writer_close) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    size_t slot = 0;
+    while (slot < MC_GATE_FS_WRITERS && app->writers[slot]) {
+        slot++;
+    }
+    if (slot == MC_GATE_FS_WRITERS) {
+        return MC_ERR_FULL;
+    }
+    mc_err_t err = s_ops.fs_writer_open(app->manifest->id, name, &app->writers[slot]);
+    if (err == MC_OK) {
+        *handle = (uint32_t)slot + 1;
+    } else {
+        app->writers[slot] = NULL;
+    }
+    return err;
+}
+
+/* The writer behind @p handle, or NULL. */
+static void *writer_of(mc_app_t *app, uint32_t handle)
+{
+    return handle >= 1 && handle <= MC_GATE_FS_WRITERS ? app->writers[handle - 1] : NULL;
+}
+
+mc_err_t mc_gate_fs_writer_append(mc_app_t *app, uint32_t handle, const void *data, size_t len)
+{
+    ENTER(app, MC_OP_FS_WRITER_APPEND);
+    void *w = writer_of(app, handle);
+    if (!w || (!data && len)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return len ? s_ops.fs_writer_append(w, data, len) : MC_OK;
+}
+
+mc_err_t mc_gate_fs_writer_close(mc_app_t *app, uint32_t handle, bool commit)
+{
+    ENTER(app, MC_OP_FS_WRITER_CLOSE);
+    void *w = writer_of(app, handle);
+    if (!w) {
+        return MC_ERR_INVALID_ARG;
+    }
+    app->writers[handle - 1] = NULL;
+    return s_ops.fs_writer_close(w, commit);
+}
+
 mc_err_t mc_gate_asset_read(mc_app_t *app, const char *name, uint32_t offset, void *buf, size_t size, size_t *got)
 {
     ENTER(app, MC_OP_ASSET_READ);
@@ -1161,6 +1226,12 @@ mc_err_t mc_gate_canvas_flush(mc_app_t *app)
 {
     ENTER(app, MC_OP_CANVAS_FLUSH);
     return s_ops.canvas_flush ? s_ops.canvas_flush(app->manifest->id) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_canvas_pages(mc_app_t *app, bool on)
+{
+    ENTER(app, MC_OP_CANVAS_PAGES);
+    return s_ops.canvas_pages ? s_ops.canvas_pages(app->manifest->id, on) : MC_ERR_NOT_SUPPORTED;
 }
 
 void *mc_gate_mem_alloc(mc_app_t *app, mc_gate_mem_t kind, size_t size)

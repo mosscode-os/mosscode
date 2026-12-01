@@ -349,6 +349,29 @@ static bool wait_text(const char *want, int max_ms, bool scroll)
     return o != NULL;
 }
 
+/* Black pixels on the panel below the status bar: is there text? */
+static int ink(void)
+{
+    int n = 0;
+    mc_display_ui_lock();
+    for (int y = 40; y < MC_DISPLAY_H; y += 2) {
+        for (int x = 0; x < MC_DISPLAY_W; x += 2) {
+            n += mc_display_get_pixel(x, y) == MC_GRAY_BLACK;
+        }
+    }
+    mc_display_ui_unlock();
+    return n;
+}
+
+static void expect_ink(const char *what, int min)
+{
+    int n = ink();
+    if (n < min) {
+        fprintf(stderr, "demo: %s: only %d black pixels\n", what, n);
+        s_demo_failed = true;
+    }
+}
+
 /* Checks that a text is on the screen now (not scrolled out of sight). */
 static void expect_visible(const char *want)
 {
@@ -377,6 +400,15 @@ static void scroll_to(const char *want)
 static void back_home(void)
 {
     tap_text(LV_SYMBOL_LEFT);
+}
+
+/* A long press: leaves a canvas (it covers the status bar) for the home screen. */
+static void long_press(void)
+{
+    mc_display_pointer(240, 300, true);
+    pump(1200);
+    mc_display_pointer(240, 300, false);
+    settle();
 }
 
 /* Centers of the keys of the OS keyboard (German layout, bottom 280 px). */
@@ -525,23 +557,38 @@ static void run_demo(bool headless)
     shot(); /* 11 counter */
     back_home();
 
-    tap_text("Store"); /* again: the reader */
-    tap_text("Leser");
-    shot(); /* 12 reader details */
-    tap_text("Installieren");
-    shot(); /* 13 reader rights */
-    confirm_install();
-    back_home();
+    /* The reader (built in, FreeInkBook): the test books on the card, an
+     * EPUB with its menu and contents, then the text file. */
     tap_text("Leser");
     settle();
-    shot(); /* 14 books */
+    shot(); /* 12 books */
+    tap_text("Flechten und Moose");
+    settle();
+    expect_ink("EPUB, first page", 3000);
+    shot(); /* 13 first page of the EPUB */
+    int before = ink();
+    tap(400, 400); /* right side: next page */
+    settle();
+    if (ink() == before) {
+        fprintf(stderr, "demo: the reader did not turn the page\n");
+        s_demo_failed = true;
+    }
+    tap(240, 40); /* the top edge: menu */
+    settle();
+    shot(); /* 14 menu with contents */
+    tap_text("3. Zeit haben");
+    settle();
+    expect_ink("EPUB, chapter 3", 1000);
+    tap(240, 40);
+    tap_text("Bücherliste");
     tap_text("Vom Moos");
     settle();
-    shot(); /* 15 first page */
+    expect_ink("text file, first page", 3000);
+    shot(); /* 15 first page of the text file */
     tap(400, 400); /* right side: next page */
     settle();
     shot(); /* 16 second page */
-    back_home();
+    long_press();
 
     tap_text("MeshCore");
     tap_text("Einstellungen");
@@ -756,10 +803,7 @@ static void run_demo(bool headless)
         SDL_Delay(10);
     }
     pump(400); /* the power task builds or removes the standby screen */
-    mc_display_pointer(240, 300, true); /* a long press leaves the badge */
-    pump(1200);
-    mc_display_pointer(240, 300, false);
-    settle();
+    long_press(); /* leaves the badge */
     printf("badge left: %s\n", mc_shell_foreground() ? "no" : "yes");
 
     /* Languages: English is built in; Polish comes from a language pack in
@@ -805,7 +849,6 @@ static void run_demo(bool headless)
     /* Keyboards: a keyboard pack from the store, switched on in the settings;
      * the keyboard key changes to it, its own layer brings ł. */
     tap_text("Store");
-    tap_text("Nächste Seite"); /* apps, a language, then the keyboards: seven entries */
     tap_text("Tastatur Polnisch");
     tap_text("Installieren");
     confirm_install();
@@ -919,7 +962,8 @@ static void run_demo(bool headless)
 static void run_tour(void)
 {
     static const char *const apps[] = {"os.mosscode.settings", "os.mosscode.clock", "os.mosscode.hello",
-                                       "os.mosscode.notes",    "os.mosscode.store", "os.mosscode.meshcore"};
+                                       "os.mosscode.notes",    "os.mosscode.store", "os.mosscode.meshcore",
+                                       "os.mosscode.reader"};
     settle();
     shot();
     for (size_t i = 0; i < sizeof(apps) / sizeof(apps[0]); i++) {

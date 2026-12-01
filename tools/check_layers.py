@@ -29,6 +29,7 @@ STD_HEADERS = {
     "assert.h", "ctype.h", "errno.h", "float.h", "inttypes.h", "limits.h", "math.h",
     "stdalign.h", "stdarg.h", "stdatomic.h", "stdbool.h", "stddef.h", "stdint.h",
     "stdio.h", "stdlib.h", "string.h", "time.h",
+    "new",  # C++: placement new only, no allocation
 }
 SOURCE_SUFFIXES = {".c", ".h", ".cpp", ".hpp", ".cc"}
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE)
@@ -53,6 +54,9 @@ class Config:
     app_layer: int
     app_headers: set
     owners: list = field(default_factory=list)
+    # Libraries apps may use: component name -> include directory. Pure
+    # libraries without access to the OS (e.g. a book engine), not services.
+    app_libs: dict = field(default_factory=dict)
 
     @staticmethod
     def load(path: Path) -> "Config":
@@ -84,6 +88,7 @@ class Config:
                 app_layer=int(rules["app_layer"]),
                 app_headers=set(rules.get("app_headers", "").split()),
                 owners=[(pat, comp.strip()) for pat, comp in cp["owners"].items()] if "owners" in cp else [],
+                app_libs=dict(x.split("=", 1) for x in rules.get("app_libs", "").split()),
             )
         except (KeyError, ValueError) as e:
             raise ConfigError(f"{path}: bad [rules]: {e}") from e
@@ -190,7 +195,7 @@ class Checker:
                     if not self.allowed(name, dep):
                         out.append(Violation("requires", f"requires:{name}->{dep}",
                                              f"{name} (L{self.layer(name)}) must not depend on {dep} (L{self.layer(dep)})"))
-                elif self.is_app(name):
+                elif self.is_app(name) and dep not in self.cfg.app_libs:
                     out.append(Violation("requires", f"requires:{name}->{dep}",
                                          f"app {name} must not depend on platform component {dep}"))
             for src in sorted(comp.path.rglob("*")):
@@ -208,7 +213,7 @@ class Checker:
                 owner = name  # private header next to the source
             key = f"include:{self.rel(src)}:{inc}"
             if self.is_app(name):
-                if owner == name or inc in STD_HEADERS:
+                if owner == name or inc in STD_HEADERS or self._app_lib_header(inc):
                     continue
                 if inc not in self.cfg.app_headers:
                     out.append(Violation("include", key, f"{self.rel(src)}: app includes {inc}; apps may only use "
@@ -218,6 +223,9 @@ class Checker:
                 out.append(Violation("include", key, f"{self.rel(src)}: {name} (L{self.layer(name)}) includes {inc} "
                                      f"from {owner} (L{self.layer(owner)})"))
         return out
+
+    def _app_lib_header(self, inc: str) -> bool:
+        return any((self.root / d / inc).is_file() for d in self.cfg.app_libs.values())
 
     def check_symbols(self, libs_dir: Path, nm: str) -> list:
         out = []

@@ -1,0 +1,20 @@
+# owner: os.mosscode.reader
+# table: reader_texts
+title	Leser	Reader
+books	Bücher	Books
+nobooks	Noch keine Bücher. Lege EPUB- oder Textdateien (.epub, .txt) in den Ordner „books“ auf der SD-Karte.	No books yet. Put EPUB or text files (.epub, .txt) in the "books" folder on the SD card.
+nocard	Keine SD-Karte. Die Bücher liegen im Ordner „books“ auf der Karte.	No SD card. The books go in the "books" folder on the card.
+hint	Rechts tippen blättert weiter, links zurück, oben öffnet das Menü. Lange drücken führt zum Startbildschirm.	Tap on the right to turn the page, on the left to go back, at the top for the menu. A long press leads to the home screen.
+new	neu	new
+read	{1} % gelesen	{1} % read
+continue	Weiterlesen	Continue reading
+library	Bücherliste	Book list
+size	Schriftgröße	Text size
+sizes	Klein|Mittel|Groß|Sehr groß	Small|Medium|Large|Very large
+contents	Inhalt	Contents
+setting	Setze das Kapitel …	Setting the chapter …
+opening	Öffne das Buch …	Opening the book …
+unreadable	„{1}“ lässt sich nicht öffnen ({2}).	"{1}" cannot be opened ({2}).
+drm	„{1}“ ist kopiergeschützt (DRM) und lässt sich nicht lesen.	"{1}" is copy-protected (DRM) and cannot be read.
+empty	Das Buch hat keinen Text.	The book has no text.
+footer	{1} / {2} · {3} %	{1} / {2} · {3} %

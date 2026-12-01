@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include "app_hello.h"
+#include "mc_fs.h"
 #include "mc_gate_os.h"
 #include "mc_settings.h"
 #include "mc_shell.h"
@@ -18,12 +19,41 @@ static mc_err_t fake_notify(const char *app_id, const char *text)
     return MC_OK;
 }
 
+static mc_err_t app_read(const char *app_id, mc_fs_area_t area, const char *name, uint32_t offset, void *buf,
+                         size_t size, size_t *got)
+{
+    return mc_fs_app_read(app_id, (int)area, name, offset, buf, size, got);
+}
+
+static mc_err_t writer_open(const char *app_id, const char *name, void **writer)
+{
+    return mc_fs_app_writer_open(app_id, name, (mc_fs_writer_t **)writer);
+}
+
+static mc_err_t writer_append(void *writer, const void *data, size_t len)
+{
+    return mc_fs_writer_append((mc_fs_writer_t *)writer, data, len);
+}
+
+static mc_err_t writer_close(void *writer, bool commit)
+{
+    if (commit) {
+        return mc_fs_writer_commit((mc_fs_writer_t *)writer);
+    }
+    mc_fs_writer_abort((mc_fs_writer_t *)writer);
+    return MC_OK;
+}
+
 /* time_now_ms is left NULL on purpose: the op is "not supported".
  * The UI ops of the shell are added in test_gate(). */
 static mc_gate_ops_t s_ops = {
     .kv_get = mc_settings_get,
     .kv_set = mc_settings_set,
     .notify_post = fake_notify,
+    .fs_read = app_read,
+    .fs_writer_open = writer_open,
+    .fs_writer_append = writer_append,
+    .fs_writer_close = writer_close,
 };
 
 static const mc_app_manifest_t s_quiet = {
@@ -168,6 +198,51 @@ void test_gate(void)
     CHECK_EQ(mc_gate_store_load(app, &sinfo), MC_ERR_NOT_SUPPORTED); /* no op in the test table */
     CHECK_EQ(mc_gate_store_install(app, "Bad Id"), MC_ERR_INVALID_ARG);
     mc_gate_app_close(app);
+}
+
+/* Runs after test_fs_app (the card is there): writing a file in pieces. */
+void test_gate_fs_writer(void)
+{
+    static const mc_app_manifest_t m = {.id = "test.writer", .name = "W", .caps = MC_CAP_SD, .psram_kib = 1};
+    mc_app_t *app = NULL;
+    uint32_t h1 = 0, h2 = 0, h3 = 0;
+    char buf[16];
+    size_t got = 0;
+    CHECK_EQ(mc_gate_app_open(&m, &app), MC_OK);
+    CHECK_EQ(mc_gate_fs_writer_open(app, "cache.bin", &h1), MC_OK);
+    CHECK_EQ(mc_gate_fs_writer_append(app, h1, "Moos", 4), MC_OK);
+    CHECK_EQ(mc_gate_fs_writer_append(app, h1, "polster", 7), MC_OK);
+    /* not there before the commit */
+    CHECK_EQ(mc_gate_fs_read(app, MC_FS_AREA_DATA, "cache.bin", 0, buf, sizeof(buf), &got), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_gate_fs_writer_close(app, h1, true), MC_OK);
+    CHECK_EQ(mc_gate_fs_read(app, MC_FS_AREA_DATA, "cache.bin", 0, buf, sizeof(buf), &got), MC_OK);
+    CHECK(got == 11 && memcmp(buf, "Moospolster", 11) == 0);
+    CHECK_EQ(mc_gate_fs_writer_close(app, h1, true), MC_ERR_INVALID_ARG); /* closed */
+    CHECK_EQ(mc_gate_fs_writer_append(app, 0, "x", 1), MC_ERR_INVALID_ARG);
+    /* thrown away: the old file stays */
+    CHECK_EQ(mc_gate_fs_writer_open(app, "cache.bin", &h1), MC_OK);
+    CHECK_EQ(mc_gate_fs_writer_append(app, h1, "Flechte", 7), MC_OK);
+    CHECK_EQ(mc_gate_fs_writer_close(app, h1, false), MC_OK);
+    CHECK_EQ(mc_gate_fs_read(app, MC_FS_AREA_DATA, "cache.bin", 0, buf, sizeof(buf), &got), MC_OK);
+    CHECK(got == 11 && memcmp(buf, "Moospolster", 11) == 0);
+    CHECK_EQ(mc_gate_fs_writer_open(app, "../x", &h3), MC_ERR_INVALID_ARG);
+    /* at most MC_GATE_FS_WRITERS; the app's end throws open ones away */
+    CHECK_EQ(mc_gate_fs_writer_open(app, "a.bin", &h1), MC_OK);
+    CHECK_EQ(mc_gate_fs_writer_open(app, "b.bin", &h2), MC_OK);
+    CHECK(h1 != h2);
+    CHECK_EQ(mc_gate_fs_writer_open(app, "c.bin", &h3), MC_ERR_FULL);
+    CHECK_EQ(mc_gate_fs_writer_append(app, h1, "1", 1), MC_OK);
+    mc_gate_app_close(app);
+    CHECK_EQ(mc_gate_app_open(&m, &app), MC_OK);
+    CHECK_EQ(mc_gate_fs_read(app, MC_FS_AREA_DATA, "a.bin", 0, buf, sizeof(buf), &got), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_gate_fs_writer_open(app, "a.bin", &h1), MC_OK); /* the slots are free again */
+    CHECK_EQ(mc_gate_fs_writer_close(app, h1, false), MC_OK);
+    mc_gate_app_close(app);
+    static const mc_app_manifest_t nosd = {.id = "test.nosd", .name = "N", .caps = 0, .psram_kib = 1};
+    CHECK_EQ(mc_gate_app_open(&nosd, &app), MC_OK);
+    CHECK_EQ(mc_gate_fs_writer_open(app, "x.bin", &h1), MC_ERR_DENIED);
+    mc_gate_app_close(app);
+    CHECK_EQ(mc_fs_remove_tree("/sd/data/test.writer"), MC_OK);
 }
 
 /* Runs after test_gate: the gate is sealed with s_ops. */

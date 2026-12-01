@@ -31,6 +31,7 @@ int main(void)
 #endif
     RUN(test_fs);
     RUN(test_fs_app);
+    RUN(test_gate_fs_writer);
     RUN(test_pkg);
     RUN(test_store);
     RUN(test_fs_cleanup);

@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 16 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 17 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -31,7 +31,8 @@ extern "C" {
                                0.14: languages: language code, texts of the app (strings.txt),
                                      built-in text tables, switching (C apps);
                                0.15: keyboard layouts (C apps);
-                               0.16: display info and refresh mode (C apps) */
+                               0.16: display info and refresh mode (C apps);
+                               0.17: writing files in pieces, canvas page mode (C apps) */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
@@ -150,6 +151,15 @@ mc_err_t mc_gate_fs_list(mc_app_t *app, mc_fs_area_t area, uint32_t index, char 
 /* Replaces a file in the app's own folder (all or nothing). */
 mc_err_t mc_gate_fs_write(mc_app_t *app, const char *name, const void *data, size_t len);
 mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name);
+
+/* Writing a file of the data folder in pieces (gate ABI 0.17, C apps), e.g. a
+ * cache: open, append, then close with @p commit (the new file replaces the
+ * old one at once) or without (it is thrown away). Writers still open when
+ * the app ends are thrown away. At most MC_GATE_FS_WRITERS at a time. Needs SD. */
+#define MC_GATE_FS_WRITERS 2
+mc_err_t mc_gate_fs_writer_open(mc_app_t *app, const char *name, uint32_t *handle);
+mc_err_t mc_gate_fs_writer_append(mc_app_t *app, uint32_t handle, const void *data, size_t len);
+mc_err_t mc_gate_fs_writer_close(mc_app_t *app, uint32_t handle, bool commit);
 
 /* ---- Files of the package (gate ABI 0.12) -----------------------------------
  * Read only, no capability: the files an app brings in its package (assets/
@@ -748,6 +758,10 @@ mc_err_t mc_gate_canvas_draw(mc_app_t *app, int32_t x, int32_t y, int32_t w, int
 mc_err_t mc_gate_canvas_fill(mc_app_t *app, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t level);
 /* Shows what was drawn since the last flush. */
 mc_err_t mc_gate_canvas_flush(mc_app_t *app);
+/* Page mode (gate ABI 0.17, C apps): while the canvas shows, large changes
+ * refresh partially too, like turning the page of a book; every few pages
+ * (and with the refresh mode "full only" always) the OS refreshes fully. */
+mc_err_t mc_gate_canvas_pages(mc_app_t *app, bool on);
 
 /* Memory within the quota from the manifest. NULL if the quota is used up. */
 void *mc_gate_mem_alloc(mc_app_t *app, mc_gate_mem_t kind, size_t size);

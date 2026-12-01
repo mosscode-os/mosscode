@@ -98,6 +98,8 @@ mc_err_t mc_fs_app_size(const char *app_id, int area, const char *name, uint32_t
 mc_err_t mc_fs_app_list(const char *app_id, int area, uint32_t index, char *name, size_t name_size, uint32_t *size);
 mc_err_t mc_fs_app_write(const char *app_id, const char *name, const void *data, size_t len);
 mc_err_t mc_fs_app_remove(const char *app_id, const char *name);
+/** Writing a file of the app's data folder in pieces (mc_fs_writer_*). */
+mc_err_t mc_fs_app_writer_open(const char *app_id, const char *name, mc_fs_writer_t **out);
 
 #ifdef __cplusplus
 }

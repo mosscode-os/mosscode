@@ -137,6 +137,14 @@ void test_display(void)
     mc_display_set_pixel(315, 700, MC_GRAY_BLACK);
     CHECK_EQ(flush(false), MC_REFRESH_FAST);
     CHECK_EQ(s_area.w, 1);
+
+    /* page mode: a large change (a new page of a book) refreshes partially */
+    mc_display_set_page_mode(true);
+    mc_display_fill_rect((mc_rect_t){0, 0, MC_DISPLAY_W, MC_DISPLAY_H * 3 / 4}, MC_GRAY_WHITE);
+    CHECK_EQ(flush(false), MC_REFRESH_FAST);
+    mc_display_set_page_mode(false);
+    mc_display_fill_rect((mc_rect_t){0, 0, MC_DISPLAY_W, MC_DISPLAY_H * 3 / 4}, MC_GRAY_BLACK);
+    CHECK_EQ(flush(false), MC_REFRESH_FULL);
 }
 
 /* Runs after test_display: LVGL renders into the framebuffer and the planner

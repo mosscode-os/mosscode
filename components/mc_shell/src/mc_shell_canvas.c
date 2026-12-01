@@ -27,6 +27,7 @@ struct mc_shell_canvas {
     lv_obj_t *obj;
     uint8_t *buf;  /* L8, rows of MC_DISPLAY_W */
     bool on;       /* shown instead of the page while the app is in front */
+    bool pages;    /* page mode: large changes refresh partially (gate ABI 0.17) */
     bool dirty;
     lv_area_t area; /* changed since the last flush */
 };
@@ -108,6 +109,7 @@ static void mark(mc_shell_canvas_t *c, int32_t x, int32_t y, int32_t w, int32_t 
 
 void mc_shell_canvas_show_locked(mc_shell_entry_t *fg)
 {
+    bool pages = false;
     for (size_t i = 0; i < MC_SHELL_MAX_APPS; i++) {
         mc_shell_entry_t *e = mc_shell_entry(i);
         if (!e || !e->canvas) {
@@ -119,9 +121,11 @@ void mc_shell_canvas_show_locked(mc_shell_entry_t *fg)
             lv_obj_move_foreground(e->canvas->obj);
             lv_obj_invalidate(e->canvas->obj);
             e->canvas->dirty = false;
+            pages = e->canvas->pages;
         }
         lv_obj_set_hidden(e->canvas->obj, !show);
     }
+    mc_display_set_page_mode(pages);
 }
 
 bool mc_shell_canvas_on_locked(const mc_shell_entry_t *e)
@@ -159,6 +163,24 @@ static mc_err_t canvas_show(const char *app_id, bool on)
         e->canvas->on = on;
         if (mc_shell_foreground_locked() == e) {
             mc_shell_canvas_show_locked(e);
+        }
+    }
+    mc_display_ui_unlock();
+    return err;
+}
+
+static mc_err_t canvas_pages(const char *app_id, bool on)
+{
+    mc_shell_entry_t *e = running_entry(app_id);
+    if (!e || !mc_display_ready() || !mc_shell_app_area()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_display_ui_lock();
+    mc_err_t err = ensure_canvas(e);
+    if (err == MC_OK) {
+        e->canvas->pages = on;
+        if (mc_shell_foreground_locked() == e) {
+            mc_display_set_page_mode(on && e->canvas->on);
         }
     }
     mc_display_ui_unlock();
@@ -231,4 +253,5 @@ void mc_shell_canvas_fill_ops(mc_gate_ops_t *ops)
     ops->canvas_draw = canvas_draw;
     ops->canvas_fill = canvas_fill;
     ops->canvas_flush = canvas_flush;
+    ops->canvas_pages = canvas_pages;
 }
