@@ -110,6 +110,8 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_TEXT] = {"text", 0},
     [MC_OP_LANG_INFO] = {"lang_info", 0},
     [MC_OP_LANG_SET] = {"lang_set", MC_CAP_SYSTEM},
+    [MC_OP_KBD_INFO] = {"kbd_info", 0},
+    [MC_OP_KBD_SET_ACTIVE] = {"kbd_set_active", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -937,6 +939,25 @@ mc_err_t mc_gate_lang_set(mc_app_t *app, const char *code)
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.lang_set ? s_ops.lang_set(code) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_kbd_info(mc_app_t *app, uint32_t index, mc_gate_kbd_t *out)
+{
+    ENTER(app, MC_OP_KBD_INFO);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    return s_ops.kbd_info ? s_ops.kbd_info(index, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_kbd_set_active(mc_app_t *app, const char *code, bool on)
+{
+    ENTER(app, MC_OP_KBD_SET_ACTIVE);
+    if (!code) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.kbd_set_active ? s_ops.kbd_set_active(code, on) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_store_load(mc_app_t *app, mc_store_info_t *out)

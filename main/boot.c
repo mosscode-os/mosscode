@@ -17,8 +17,11 @@
 #include "mc_fs.h"
 #include "mc_gate_os.h"
 #include "boot_texts.h"
+#include "mc_kbd.h"
 #include "mc_lang.h"
 #include "mc_log.h"
+#include "mc_sem.h"
+#include "mc_tasks.h"
 #include "mc_mem.h"
 #include "mc_mesh.h"
 #include "mc_notify.h"
@@ -724,21 +727,86 @@ static mc_err_t lang_info(uint32_t index, mc_gate_lang_t *out)
     return err;
 }
 
-/* Language listener: the fonts of a language pack extend the built-in ones
- * (characters beyond Latin-1); built-in languages need none. */
-static void lang_fonts(void *ctx)
+/* Fonts of a pack extend the built-in ones (characters beyond Latin-1). */
+static void load_fonts(mc_font_src_t src, mc_err_t (*load)(const char *, size_t, void **, size_t *),
+                       void (*release)(void *))
 {
-    (void)ctx;
     for (int slot = 0; slot < MC_FONT_SLOTS; slot++) {
         void *data = NULL;
         size_t len = 0;
-        mc_err_t err = mc_lang_file_load(mc_display_font_file(slot), 1024u * 1024u, &data, &len);
+        mc_err_t err = load(mc_display_font_file(slot), 1024u * 1024u, &data, &len);
         if (err != MC_OK && err != MC_ERR_NOT_FOUND) {
             MC_LOGW(TAG, "%s: %s", mc_display_font_file(slot), mc_err_name(err));
         }
-        mc_display_font_extend(slot, data, len); /* NULL: back to the built-in font */
-        mc_lang_file_free(data);
+        mc_display_font_extend(src, slot, data, len); /* NULL: no extension */
+        release(data);
     }
+}
+
+/* Language listener: its pack's fonts. */
+static void lang_fonts(void *ctx)
+{
+    (void)ctx;
+    load_fonts(MC_FONT_SRC_LANG, mc_lang_file_load, mc_lang_file_free);
+}
+
+/* Keyboard fonts: the current layout's pack's fonts (letters on its keys and
+ * what is typed with them). The keyboard key switches layouts on the UI
+ * thread, which holds the UI lock that loading fonts takes: a task loads
+ * them; switches in quick succession load once. */
+static mc_sem_t s_kbd_font_sem;
+
+static void kbd_font_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        mc_sem_take(&s_kbd_font_sem, MC_SEM_FOREVER);
+        load_fonts(MC_FONT_SRC_KEYBOARD, mc_kbd_file_load, mc_kbd_file_free);
+    }
+}
+
+static void kbd_fonts(void *ctx)
+{
+    (void)ctx;
+    mc_sem_give(&s_kbd_font_sem);
+}
+
+/* Language listener: a language switched to by the user brings its keyboard
+ * layout if that is installed. Not when the stored language merely comes
+ * back at boot (the layout chosen then stays). */
+static char s_kbd_lang[MC_LANG_CODE_MAX];
+
+static void lang_keyboard(void *ctx)
+{
+    (void)ctx;
+    char code[MC_LANG_CODE_MAX];
+    mc_lang_code(code);
+    if (strcmp(code, s_kbd_lang) == 0) {
+        return;
+    }
+    snprintf(s_kbd_lang, sizeof(s_kbd_lang), "%s", code);
+    mc_lang_info_t li;
+    for (size_t i = 0; mc_lang_info(i, &li) == MC_OK; i++) {
+        if (strcmp(li.code, code) == 0 && li.keyboard[0]) {
+            mc_err_t err = mc_kbd_select(li.keyboard);
+            if (err != MC_OK && err != MC_ERR_NOT_FOUND) {
+                MC_LOGW(TAG, "layout %s: %s", li.keyboard, mc_err_name(err));
+            }
+        }
+    }
+}
+
+static mc_err_t kbd_info(uint32_t index, mc_gate_kbd_t *out)
+{
+    mc_kbd_info_t ki;
+    mc_err_t err = mc_kbd_info(index, &ki);
+    if (err == MC_OK) {
+        snprintf(out->code, sizeof(out->code), "%s", ki.code);
+        snprintf(out->name, sizeof(out->name), "%s", ki.name);
+        out->active = ki.active;
+        out->current = ki.current;
+    }
+    return err;
 }
 
 void mc_boot(const mc_board_t *board)
@@ -751,6 +819,9 @@ void mc_boot(const mc_board_t *board)
         MC_LOGE(TAG, "settings unavailable: %s", mc_err_name(err));
     }
     mc_lang_init(); /* a pack language follows once the packages are scanned */
+    mc_kbd_init();
+    mc_lang_stored(s_kbd_lang); /* the stored language coming back keeps the stored layout */
+    mc_lang_add_listener(lang_keyboard, NULL);
     mc_crash_boot();
     removed_load();
 
@@ -764,6 +835,13 @@ void mc_boot(const mc_board_t *board)
         }
         if (err == MC_OK) {
             mc_lang_add_listener(lang_fonts, NULL); /* before the packages: a pack language loads with them */
+            mc_sem_init(&s_kbd_font_sem);
+            mc_task_params_t fp = {.owner = "os", .name = "fonts", .fn = kbd_font_task, .stack_bytes = 4096,
+                                   .priority = 3};
+            if (mc_tasks_start(&fp) == MC_OK) {
+                mc_kbd_add_listener(kbd_fonts, NULL);
+                mc_sem_give(&s_kbd_font_sem); /* the stored layout's pack, once it is added */
+            }
         }
     } else {
         MC_LOGI(TAG, "no display panel yet");
@@ -871,6 +949,8 @@ void mc_boot(const mc_board_t *board)
         .text = mc_lang_text,
         .lang_info = lang_info,
         .lang_set = mc_lang_set,
+        .kbd_info = kbd_info,
+        .kbd_set_active = mc_kbd_set_active,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {

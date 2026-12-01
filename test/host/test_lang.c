@@ -213,7 +213,7 @@ void test_lang_font(void)
     mc_display_ui_lock();
     CHECK(!lv_font_get_glyph_dsc(&mc_font_20, &g, 0x142, 0)); /* "ł" */
     mc_display_ui_unlock();
-    CHECK_EQ(mc_display_font_extend(MC_FONT_TEXT_20, font, n), MC_OK);
+    CHECK_EQ(mc_display_font_extend(MC_FONT_SRC_LANG, MC_FONT_TEXT_20, font, n), MC_OK);
     memset(font, 0, sizeof(font)); /* copied */
     mc_display_ui_lock();
     CHECK(lv_font_get_glyph_dsc(&mc_font_20, &g, 0x142, 0));
@@ -222,14 +222,32 @@ void test_lang_font(void)
     CHECK(g.resolved_font == &mc_font_20); /* built-in glyphs first */
     CHECK(!lv_font_get_glyph_dsc(&mc_font_28, &g, 0x142, 0)); /* other sizes untouched */
     mc_display_ui_unlock();
-    CHECK_EQ(mc_display_font_extend(MC_FONT_TEXT_20, "junk", 4), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_display_font_extend(MC_FONT_SRC_LANG, MC_FONT_TEXT_20, "junk", 4), MC_ERR_INVALID_ARG);
     mc_display_ui_lock();
     CHECK(lv_font_get_glyph_dsc(&mc_font_20, &g, 0x142, 0)); /* the last one stays */
     mc_display_ui_unlock();
-    CHECK_EQ(mc_display_font_extend(MC_FONT_TEXT_20, NULL, 0), MC_OK);
+    /* a keyboard pack's font comes after the language pack's */
+    FILE *f2 = fopen(MC_TEST_LANG_DIR "/font-20-pl.bin", "rb");
+    n = f2 ? fread(font, 1, sizeof(font), f2) : 0;
+    if (f2) {
+        fclose(f2);
+    }
+    CHECK_EQ(mc_display_font_extend(MC_FONT_SRC_KEYBOARD, MC_FONT_TEXT_20, font, n), MC_OK);
+    mc_display_ui_lock();
+    const lv_font_t *lang = mc_font_20.fallback;
+    CHECK(lang && lang->fallback && !lang->fallback->fallback);
+    mc_display_ui_unlock();
+    CHECK_EQ(mc_display_font_extend(MC_FONT_SRC_LANG, MC_FONT_TEXT_20, NULL, 0), MC_OK);
+    mc_display_ui_lock();
+    CHECK(mc_font_20.fallback && !mc_font_20.fallback->fallback); /* the keyboard's alone */
+    CHECK(lv_font_get_glyph_dsc(&mc_font_20, &g, 0x142, 0));
+    mc_display_ui_unlock();
+    CHECK_EQ(mc_display_font_extend(MC_FONT_SRC_KEYBOARD, MC_FONT_TEXT_20, NULL, 0), MC_OK);
     mc_display_ui_lock();
     CHECK(!lv_font_get_glyph_dsc(&mc_font_20, &g, 0x142, 0));
+    CHECK(mc_font_20.fallback == NULL);
     mc_display_ui_unlock();
-    CHECK_EQ(mc_display_font_extend(MC_FONT_SLOTS, NULL, 0), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_display_font_extend(MC_FONT_SRC_LANG, MC_FONT_SLOTS, NULL, 0), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_display_font_extend(MC_FONT_SRCS, MC_FONT_TEXT_20, NULL, 0), MC_ERR_INVALID_ARG);
     CHECK_STR(mc_display_font_file(MC_FONT_MONO_48), "font-mono-48.bin");
 }

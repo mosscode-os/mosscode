@@ -37,6 +37,7 @@ static const char *const s_keys[T_COUNT_] = {
     "list.empty_mine",
     "list.empty",
     "languages",
+    "keyboards",
     "page.prev",
     "page.next",
     "catalog.one",
@@ -68,6 +69,7 @@ static const char *const s_keys[T_COUNT_] = {
     "installing",
     "installed",
     "installed.lang",
+    "installed.keyboard",
     "removed",
 };
 
@@ -107,6 +109,7 @@ static const char *const s_de[T_COUNT_] = {
     "Keine Apps zum Entfernen.",
     "Der Katalog ist leer.",
     "Sprachen",
+    "Tastaturen",
     "← Vorige Seite",
     "Nächste Seite →",
     "Katalog „{1}“ vom {2} · {3} App",
@@ -138,6 +141,7 @@ static const char *const s_de[T_COUNT_] = {
     "Wird installiert …",
     "Installiert. Die App ist jetzt auf dem Startbildschirm.",
     "Installiert. Die Sprache lässt sich in den Einstellungen wählen.",
+    "Installiert. Das Layout lässt sich in den Einstellungen einschalten.",
     "Entfernt.",
 };
 
@@ -177,6 +181,7 @@ static const char *const s_en[T_COUNT_] = {
     "No apps to remove.",
     "The catalog is empty.",
     "Languages",
+    "Keyboards",
     "← Previous page",
     "Next page →",
     "Catalog “{1}” of {2} · {3} app",
@@ -208,6 +213,7 @@ static const char *const s_en[T_COUNT_] = {
     "Installing …",
     "Installed. The app is now on the home screen.",
     "Installed. You can choose the language in Settings.",
+    "Installed. You can switch the layout on in Settings.",
     "Removed.",
 };
 

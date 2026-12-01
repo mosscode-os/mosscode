@@ -2,6 +2,8 @@
 #include <time.h>
 
 #include "mc_display.h"
+#include "lvgl.h"
+#include "mc_kbd.h"
 #include "mc_lang.h"
 #include "mc_shell_internal.h"
 #include "test_texts.h"
@@ -463,4 +465,98 @@ void test_shell_lang(void)
     mc_shell_leave_locked();
     mc_display_ui_unlock();
     CHECK_EQ(mc_shell_unregister("test.lang"), MC_OK);
+}
+
+/* ---- OS keyboard from layouts ------------------------------------------- */
+
+static mc_err_t kb_size(void *ctx, const char *code, const char *file, uint32_t *size);
+static mc_err_t kb_read(void *ctx, const char *code, const char *file, void *buf, size_t size);
+static const char KB_PL[] = "extra=ąę\n[lower]\nq w e r t y u i o p\na s d f g h j k l\n"
+                            "{shift} z x c v b n m {bksp}\n{sym} {extra} , {space} . {enter}\n"
+                            "[upper]\nQ W E R T Y U I O P\nA S D F G H J K L\n"
+                            "{shift} Z X C V B N M {bksp}\n{sym} {extra} , {space} . {enter}\n"
+                            "[extra]\ną ć ę ł ń ó ś ź ż\n{abc} {space} {bksp}\n";
+
+static mc_err_t kb_size(void *ctx, const char *code, const char *file, uint32_t *size)
+{
+    (void)ctx;
+    (void)code;
+    if (strcmp(file, "layout.txt") != 0) {
+        return MC_ERR_NOT_FOUND;
+    }
+    *size = sizeof(KB_PL) - 1;
+    return MC_OK;
+}
+
+static mc_err_t kb_read(void *ctx, const char *code, const char *file, void *buf, size_t size)
+{
+    (void)ctx;
+    (void)code;
+    (void)file;
+    memcpy(buf, KB_PL, size);
+    return MC_OK;
+}
+
+/* Presses the first key with this label; false if there is none. UI lock held. */
+static bool press(lv_obj_t *kb, const char *label)
+{
+    for (uint32_t i = 0;; i++) {
+        const char *t = lv_buttonmatrix_get_button_text(kb, i);
+        if (!t) {
+            return false;
+        }
+        if (strcmp(t, label) == 0) {
+            lv_buttonmatrix_set_selected_button(kb, i);
+            lv_obj_send_event(kb, LV_EVENT_VALUE_CHANGED, NULL);
+            return true;
+        }
+    }
+}
+
+void test_shell_keyboard(void)
+{
+    mc_display_ui_lock();
+    lv_obj_t *ta = lv_textarea_create(lv_screen_active());
+    mc_shell_keyboard_show_locked(ta);
+    lv_obj_t *kb = mc_shell_keyboard_obj_locked();
+    CHECK(kb != NULL);
+    /* German QWERTZ: one-shot shift, symbols, no globe with one layout */
+    CHECK(press(kb, "h") && press(kb, "ABC") && press(kb, "A") && press(kb, "l"));
+    CHECK(press(kb, "1#") && press(kb, "1") && press(kb, "abc"));
+    CHECK(press(kb, "ß"));
+    CHECK_STR(lv_textarea_get_text(ta), "hAl1ß");
+    CHECK(!press(kb, LV_SYMBOL_KEYBOARD));
+    CHECK(press(kb, LV_SYMBOL_BACKSPACE));
+    CHECK_STR(lv_textarea_get_text(ta), "hAl1");
+    mc_display_ui_unlock();
+
+    /* a second layout: the globe key appears and switches to it */
+    CHECK_EQ(mc_kbd_set_active("en-qwerty", true), MC_OK);
+    mc_display_ui_lock();
+    mc_shell_keyboard_show_locked(ta); /* the UI timer would rebuild it too */
+    CHECK(press(kb, LV_SYMBOL_KEYBOARD));
+    CHECK_STR(lv_buttonmatrix_get_button_text(kb, 5), "y");
+    CHECK(!press(kb, "ß"));
+    CHECK(press(kb, "y"));
+    mc_display_ui_unlock();
+    char code[MC_KBD_CODE_MAX];
+    mc_kbd_current(code);
+    CHECK_STR(code, "en-qwerty");
+
+    /* a pack with a layer of special letters */
+    mc_kbd_source_t src = {.size = kb_size, .read = kb_read, .stamp = 7};
+    CHECK_EQ(mc_kbd_pack_add("pl-test", "Polski (Test)", &src), MC_OK);
+    CHECK_EQ(mc_kbd_select("pl-test"), MC_OK);
+    mc_display_ui_lock();
+    mc_shell_keyboard_show_locked(ta);
+    CHECK(press(kb, "ąę") && press(kb, "ł") && press(kb, "abc") && press(kb, "a"));
+    CHECK_STR(lv_textarea_get_text(ta), "hAl1ył" "a");
+    mc_shell_keyboard_hide_locked();
+    lv_obj_delete(ta);
+    mc_display_ui_unlock();
+
+    CHECK_EQ(mc_kbd_select("de-qwertz"), MC_OK);
+    CHECK_EQ(mc_kbd_set_active("en-qwerty", false), MC_OK);
+    CHECK_EQ(mc_kbd_set_active("pl-test", false), MC_OK);
+    CHECK_EQ(mc_kbd_pack_remove("pl-test"), MC_OK);
 }

@@ -1,0 +1,13 @@
+{
+  "id": "org.mosscode.kbd-pl",
+  "type": "keyboard",
+  "layout": "pl",
+  "layout_name": "Polski (QWERTY)",
+  "name": "Tastatur Polnisch",
+  "version": "1.0.0",
+  "os_min": "0.15",
+  "category": "Tastaturen",
+  "description": "Polnisches QWERTY-Layout (Programmierer) mit einer Ebene für ą, ć, ę, ł, ń, ó, ś, ź, ż.",
+  "i18n": {"en": {"name": "Polish keyboard", "description": "Polish QWERTY layout (programmer's) with a layer for ą, ć, ę, ł, ń, ó, ś, ź, ż."},
+           "pl": {"name": "Klawiatura polska", "description": "Układ QWERTY (programisty) z warstwą dla ą, ć, ę, ł, ń, ó, ś, ź, ż."}}
+}

@@ -3,8 +3,9 @@
 
     tools/lang/make_pack.py DIR [--range RANGE] [--fonts-only] [--spore PATH] [-o OUT]
 
-DIR holds app.json ("type": "lang", "lang", "lang_name") and
-assets/strings.txt (sections per owner: [os.shell], [org.mosscode.counter], ...).
+DIR holds app.json ("type": "lang" or "keyboard") and assets/strings.txt
+(language packs: sections per owner, [os.shell], [org.mosscode.counter], ...)
+or assets/layout.txt (keyboard packs).
 The script finds the characters the built-in fonts lack (their range is
 RANGE in tools/fonts/gen_fonts.sh), adds the ones of --range (e.g. the whole
 alphabet, for messages and names: "0x104-0x107,0x118,0x119"), converts them
@@ -58,6 +59,20 @@ def text_chars(strings):
     return cps
 
 
+def layout_chars(layout):
+    """Characters on the keys of a layout.txt (and the extra= label)."""
+    cps = set()
+    for line in layout.splitlines():
+        if not line or line.startswith("#") or line.startswith("["):
+            continue
+        if line.startswith("extra="):
+            line = line[6:]
+        for key in line.split():
+            if not (key.startswith("{") and key.endswith("}")):
+                cps.update(ord(c) for c in key if ord(c) >= 0x20)
+    return cps
+
+
 def as_range(cps):
     out, run = [], []
     for c in sorted(cps):
@@ -81,9 +96,13 @@ def main():
     ap.add_argument("--fonts-only", action="store_true", help="only write assets/font-*.bin")
     args = ap.parse_args()
 
-    strings = (args.dir / "assets" / "strings.txt").read_text(encoding="utf-8")
-    missing = (text_chars(strings) | parse_range(args.range)) - builtin_range()
     assets = args.dir / "assets"
+    chars = parse_range(args.range)
+    if (assets / "strings.txt").exists():
+        chars |= text_chars((assets / "strings.txt").read_text(encoding="utf-8"))
+    if (assets / "layout.txt").exists():
+        chars |= layout_chars((assets / "layout.txt").read_text(encoding="utf-8"))
+    missing = chars - builtin_range()
     for name, _, _ in SLOTS:
         (assets / name).unlink(missing_ok=True)
     if missing:

@@ -37,16 +37,26 @@ static lv_font_t *const s_font_base[MC_FONT_SLOTS] = {&mc_font_16, &mc_font_20, 
                                                       &mc_font_mono_48};
 static const char *const s_font_files[MC_FONT_SLOTS] = {"font-16.bin", "font-20.bin", "font-28.bin",
                                                         "font-mono-20.bin", "font-mono-48.bin"};
-static lv_font_t *s_font_ext[MC_FONT_SLOTS];
+static lv_font_t *s_font_ext[MC_FONT_SRCS][MC_FONT_SLOTS];
 
 const char *mc_display_font_file(mc_font_slot_t slot)
 {
     return (unsigned)slot < MC_FONT_SLOTS ? s_font_files[slot] : NULL;
 }
 
-mc_err_t mc_display_font_extend(mc_font_slot_t slot, const void *data, size_t len)
+/* Built-in font -> language pack -> keyboard pack. UI lock held. */
+static void font_chain(mc_font_slot_t slot)
 {
-    if ((unsigned)slot >= MC_FONT_SLOTS || (data && (len == 0 || len > UINT32_MAX))) {
+    lv_font_t *lang = s_font_ext[MC_FONT_SRC_LANG][slot], *kbd = s_font_ext[MC_FONT_SRC_KEYBOARD][slot];
+    if (lang) {
+        lang->fallback = kbd;
+    }
+    s_font_base[slot]->fallback = lang ? lang : kbd;
+}
+
+mc_err_t mc_display_font_extend(mc_font_src_t src, mc_font_slot_t slot, const void *data, size_t len)
+{
+    if ((unsigned)src >= MC_FONT_SRCS || (unsigned)slot >= MC_FONT_SLOTS || (data && (len == 0 || len > UINT32_MAX))) {
         return MC_ERR_INVALID_ARG;
     }
     if (!s_lvgl_ready) {
@@ -54,7 +64,7 @@ mc_err_t mc_display_font_extend(mc_font_slot_t slot, const void *data, size_t le
     }
     mc_err_t err = MC_OK;
     mc_display_ui_lock();
-    if (!data && !s_font_ext[slot]) {
+    if (!data && !s_font_ext[src][slot]) {
         mc_display_ui_unlock();
         return MC_OK; /* nothing to remove: no redraw */
     }
@@ -69,9 +79,9 @@ mc_err_t mc_display_font_extend(mc_font_slot_t slot, const void *data, size_t le
         }
     }
     if (err == MC_OK) {
-        lv_font_t *old = s_font_ext[slot];
-        s_font_base[slot]->fallback = font;
-        s_font_ext[slot] = font;
+        lv_font_t *old = s_font_ext[src][slot];
+        s_font_ext[src][slot] = font;
+        font_chain(slot);
         lv_binfont_destroy(old);
         lv_obj_invalidate(lv_screen_active()); /* characters may look different now */
     }

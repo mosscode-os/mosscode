@@ -171,6 +171,19 @@ static void test_manifest(void)
         "{\"id\":\"de.a\",\"type\":\"lang\",\"lang\":\"pl\",\"lang_name\":\"Polski\",\"name\":\"T\","
         "\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"caps\":[\"SD\"]}",
         "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,\"lang\":\"pl\"}",
+        /* keyboard packs */
+        "{\"id\":\"de.a\",\"type\":\"keyboard\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.15\","
+        "\"layout_name\":\"X\"}",
+        "{\"id\":\"de.a\",\"type\":\"keyboard\",\"layout\":\"FR\",\"layout_name\":\"X\",\"name\":\"T\","
+        "\"version\":\"1.0.0\",\"os_min\":\"0.15\"}",
+        "{\"id\":\"de.a\",\"type\":\"keyboard\",\"layout\":\"fr-azerty\",\"name\":\"T\",\"version\":\"1.0.0\","
+        "\"os_min\":\"0.15\"}",
+        "{\"id\":\"de.a\",\"type\":\"keyboard\",\"layout\":\"fr-azerty\",\"layout_name\":\"X\",\"name\":\"T\","
+        "\"version\":\"1.0.0\",\"os_min\":\"0.15\",\"caps\":[\"SD\"]}",
+        "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,\"layout\":\"fr\"}",
+        "{\"id\":\"de.a\",\"name\":\"T\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"psram_kib\":64,\"keyboard\":\"fr\"}",
+        "{\"id\":\"de.a\",\"type\":\"lang\",\"lang\":\"pl\",\"lang_name\":\"Polski\",\"name\":\"T\","
+        "\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"keyboard\":\"PL!\"}",
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         CHECK_EQ(mc_spore_manifest_parse(bad[i], strlen(bad[i]), NULL, &m), MC_ERR_INVALID_ARG);
@@ -201,6 +214,19 @@ static void test_manifest(void)
     CHECK_STR(m.lang_name, "Polski");
     CHECK_EQ(m.psram_kib, 0);
     CHECK(mc_spore_lang_valid("pt-br") && !mc_spore_lang_valid("PT") && !mc_spore_lang_valid("toolong1"));
+    static const char LANG_KBD[] = "{\"id\":\"org.mosscode.lang-pl\",\"type\":\"lang\",\"lang\":\"pl\","
+                                   "\"lang_name\":\"Polski\",\"name\":\"Polski\",\"version\":\"1.1.0\",\"os_min\":\"0.14\","
+                                   "\"keyboard\":\"pl\"}";
+    CHECK_EQ(mc_spore_manifest_parse(LANG_KBD, strlen(LANG_KBD), NULL, &m), MC_OK);
+    CHECK_STR(m.layout, "pl"); /* suggested layout */
+    static const char KBD[] = "{\"id\":\"org.mosscode.kbd-fr\",\"type\":\"keyboard\",\"layout\":\"fr-azerty\","
+                              "\"layout_name\":\"Français (AZERTY)\",\"name\":\"AZERTY\",\"version\":\"1.0.0\","
+                              "\"os_min\":\"0.15\"}";
+    CHECK_EQ(mc_spore_manifest_parse(KBD, strlen(KBD), NULL, &m), MC_OK);
+    CHECK_EQ(m.type, MC_SPORE_TYPE_KEYBOARD);
+    CHECK_STR(m.layout, "fr-azerty");
+    CHECK_STR(m.layout_name, "Français (AZERTY)");
+    CHECK_EQ(m.cap_count, 0);
 
     CHECK(mc_spore_version_valid("0.10.2"));
     CHECK(!mc_spore_version_valid("1.2.3-beta"));
@@ -231,7 +257,7 @@ static void test_catalog(void)
     sha[64] = 0;
     memset(sig, 'b', 128);
     sig[128] = 0;
-    char json[2048];
+    char json[4096];
     snprintf(json, sizeof(json),
              "{\"catalog\":\"test\",\"timestamp\":1764300000,\"apps\":["
              "{\"id\":\"de.a\",\"name\":\"A\",\"version\":\"1.0.0\",\"os_min\":\"0.1\",\"caps\":[\"NET\"],"
@@ -242,16 +268,20 @@ static void test_catalog(void)
              "\"url\":\"a2\",\"sha256\":\"%s\",\"sig\":\"%s\"},"
              "{\"id\":\"de.pl\",\"type\":\"lang\",\"lang\":\"pl\",\"name\":\"Polnisch\",\"version\":\"1.0.0\","
              "\"os_min\":\"0.14\",\"size_kib\":1,\"url\":\"pl\",\"sha256\":\"%s\",\"sig\":\"%s\","
-             "\"i18n\":{\"en\":{\"name\":\"Polish\"}}}]}",
-             sha, sig, sha, sig, sha, sig, sha, sig);
+             "\"i18n\":{\"en\":{\"name\":\"Polish\"}}},"
+             "{\"id\":\"de.kbd\",\"type\":\"keyboard\",\"layout\":\"fr-azerty\",\"name\":\"AZERTY\","
+             "\"version\":\"1.0.0\",\"os_min\":\"0.15\",\"size_kib\":1,\"url\":\"k\",\"sha256\":\"%s\",\"sig\":\"%s\"}]}",
+             sha, sig, sha, sig, sha, sig, sha, sig, sha, sig);
     mc_spore_catalog_t cat;
     mc_spore_catalog_entry_t entries[4];
     static mc_json_tok_t toks[256];
     CHECK_EQ(mc_spore_catalog_parse(json, strlen(json), NULL, &cat, entries, 4, toks, sizeof(toks)), MC_OK);
     CHECK_STR(cat.name, "test");
     CHECK_EQ(cat.timestamp, 1764300000);
-    CHECK_EQ(cat.total, 4);
-    CHECK_EQ(cat.count, 2); /* bad version and duplicate id skipped */
+    CHECK_EQ(cat.total, 5);
+    CHECK_EQ(cat.count, 3); /* bad version and duplicate id skipped */
+    CHECK_EQ(entries[2].type, MC_SPORE_TYPE_KEYBOARD);
+    CHECK_STR(entries[2].layout, "fr-azerty");
     CHECK_EQ(entries[1].type, MC_SPORE_TYPE_LANG);
     CHECK_STR(entries[1].lang, "pl");
     CHECK_STR(entries[1].name, "Polnisch");

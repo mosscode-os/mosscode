@@ -1,0 +1,17 @@
+# Mosscode keyboard layout: Polish (programmer's QWERTY); the Polish letters on their own layer.
+# Keys separated by spaces; {shift} {bksp} {sym} {abc} {extra} {space} {enter} {gap} are special.
+extra=ąę
+[lower]
+q w e r t y u i o p
+a s d f g h j k l
+{shift} z x c v b n m {bksp}
+{sym} {extra} , {space} . {enter}
+[upper]
+Q W E R T Y U I O P
+A S D F G H J K L
+{shift} Z X C V B N M {bksp}
+{sym} {extra} , {space} . {enter}
+[extra]
+ą ć ę ł ń ó ś ź ż
+Ą Ć Ę Ł Ń Ó Ś Ź Ż
+{abc} {space} {bksp}

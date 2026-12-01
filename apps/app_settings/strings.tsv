@@ -4,6 +4,9 @@ title	Einstellungen	Settings
 decimal	,	.
 lang	Sprache	Language
 lang.hint	Weitere Sprachen gibt es im Store.	More languages are in the store.
+kbd	Tastatur	Keyboard
+kbd.hint	Antippen schaltet ein Layout an oder aus; mit mehreren wechselt die Taste  zwischen ihnen. Weitere gibt es im Store.	Tap to switch a layout on or off; with several, the  key changes between them. More are in the store.
+kbd.last	Ein Layout bleibt immer an.	One layout always stays on.
 light	Frontlicht	Frontlight
 brightness	Helligkeit: {1} %	Brightness: {1} %
 refresh	Bildschirm auffrischen\nGegen Schlieren; sonst nach 10 Teilaktualisierungen	Refresh the screen\nAgainst ghosting; otherwise after 10 partial updates

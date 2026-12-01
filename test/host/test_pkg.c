@@ -6,6 +6,7 @@
 #include "mc_pkg.h"
 #include "mc_settings.h"
 #include "mc_spore.h"
+#include "mc_kbd.h"
 #include "mc_lang.h"
 #include "mc_test.h"
 #include "test_pkg_util.h"
@@ -165,7 +166,7 @@ static void check_langs(const uint8_t sk[64])
 
     /* a language pack: not an app, handed to mc_lang */
     const char *pl_json = "{\"id\":\"de.test.lang-pl\",\"type\":\"lang\",\"lang\":\"pl\",\"lang_name\":\"Polski\","
-                          "\"name\":\"Polski\",\"version\":\"1.0.0\",\"os_min\":\"0.14\"}";
+                          "\"name\":\"Polski\",\"version\":\"1.0.0\",\"os_min\":\"0.14\",\"keyboard\":\"pl\"}";
     const char *pl_strings = "[de.test.texts]\ntitle=Licznik\n[os.test]\ngreeting=Cześć\n";
     mc_spore_file_t pl_files[] = {{"app.json", pl_json, strlen(pl_json)},
                                   {"assets/strings.txt", pl_strings, strlen(pl_strings)},
@@ -181,7 +182,29 @@ static void check_langs(const uint8_t sk[64])
     CHECK_EQ(mc_fs_mkdir("/sd/apps/de.test.lang-cs"), MC_OK);
     CHECK_EQ(test_pkg_write_signed("/sd/apps/de.test.lang-cs", pkg, len, sk), MC_OK);
 
+    /* a keyboard pack: handed to mc_kbd */
+    const char *kb_json = "{\"id\":\"de.test.kbd-pl\",\"type\":\"keyboard\",\"layout\":\"pl\","
+                          "\"layout_name\":\"Polski\",\"name\":\"Polnisch\",\"version\":\"1.0.0\",\"os_min\":\"0.15\"}";
+    const char *kb_layout = "extra=ąę\n[lower]\nq w e {extra} {bksp} {enter}\n[extra]\ną ę ł {abc}\n";
+    mc_spore_file_t kb_files[] = {{"app.json", kb_json, strlen(kb_json)},
+                                  {"assets/layout.txt", kb_layout, strlen(kb_layout)}};
+    CHECK_EQ(mc_spore_build(kb_files, 2, pkg, sizeof(pkg), &len), MC_OK);
+    CHECK_EQ(mc_fs_mkdir("/sd/apps/de.test.kbd-pl"), MC_OK);
+    CHECK_EQ(test_pkg_write_signed("/sd/apps/de.test.kbd-pl", pkg, len, sk), MC_OK);
+
     CHECK_EQ(mc_pkg_scan(), MC_OK);
+    CHECK(!registered("de.test.kbd-pl"));
+    CHECK_EQ(mc_kbd_count(), 3);
+    mc_kbd_info_t ki;
+    CHECK_EQ(mc_kbd_info(2, &ki), MC_OK);
+    CHECK_STR(ki.code, "pl");
+    CHECK_STR(ki.name, "Polski");
+    mc_lang_info_t li;
+    CHECK_EQ(mc_lang_info(2, &li), MC_OK);
+    CHECK_STR(li.keyboard, "pl"); /* the language pack suggests it */
+    CHECK_EQ(mc_kbd_select("pl"), MC_OK);
+    CHECK_STR(mc_kbd_layout()->extra_label, "ąę"); /* read through the package */
+    CHECK_STR(mc_kbd_layout()->layer[MC_KBD_EXTRA].row[0].keys[2].text, "ł");
     CHECK(registered("de.test.texts"));
     CHECK(!registered("de.test.lang-pl"));
     mc_pkg_info_t info;
@@ -223,12 +246,19 @@ static void check_langs(const uint8_t sk[64])
     CHECK_EQ(mc_pkg_find("de.test.texts", &info), MC_OK);
     CHECK_STR(info.name, "Counter"); /* no Polish name: English */
 
-    /* the pack goes: English until it is back */
+    /* the packs go: English and German QWERTZ until they are back */
+    CHECK_EQ(mc_fs_remove_tree("/sd/apps/de.test.kbd-pl"), MC_OK);
     CHECK_EQ(mc_fs_remove_tree("/sd/apps/de.test.lang-pl"), MC_OK);
     CHECK_EQ(mc_pkg_scan(), MC_OK);
     mc_lang_code(code);
     CHECK_STR(code, "en");
     CHECK_EQ(mc_lang_count(), 2);
+    CHECK_EQ(mc_kbd_count(), 2);
+    char kcode[MC_KBD_CODE_MAX];
+    mc_kbd_current(kcode);
+    CHECK_STR(kcode, "de-qwertz");
+    CHECK_EQ(mc_kbd_select("de-qwertz"), MC_OK);
+    CHECK_EQ(mc_kbd_active_count(), 1);
 
     CHECK_EQ(mc_lang_set("de"), MC_OK);
     CHECK_EQ(mc_fs_remove_tree("/sd/apps/de.test.texts"), MC_OK);

@@ -39,6 +39,7 @@ enum {
     T_LIST_EMPTY_MINE,
     T_LIST_EMPTY,
     T_LANGUAGES,
+    T_KEYBOARDS,
     T_PAGE_PREV,
     T_PAGE_NEXT,
     T_CATALOG_ONE,
@@ -70,6 +71,7 @@ enum {
     T_INSTALLING,
     T_INSTALLED,
     T_INSTALLED_LANG,
+    T_INSTALLED_KEYBOARD,
     T_REMOVED,
     T_COUNT_
 };

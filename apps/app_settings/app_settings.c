@@ -48,6 +48,7 @@ static const int8_t POWER[] = {22, 17, 14, 10};
 #define POWER_N (sizeof(POWER) / sizeof(POWER[0]))
 
 #define LANGS_MAX 10
+#define KBDS_MAX 10
 
 typedef struct {
     mc_app_t *app;
@@ -56,6 +57,9 @@ typedef struct {
     mc_ui_id_t radio_text, radio_stats, preset_items[PRESET_N], radio_input, radio_hint, power;
     mc_ui_id_t lang_items[LANGS_MAX];
     mc_gate_lang_t langs[LANGS_MAX];
+    mc_ui_id_t kbd_items[KBDS_MAX], kbd_hint;
+    mc_gate_kbd_t kbds[KBDS_MAX];
+    uint32_t kbd_count;
     uint32_t lang_count;
     bool on;
     int brightness;
@@ -81,6 +85,15 @@ static void show_level(page_t *p)
 }
 
 /* The active language gets a check mark. */
+/* Active layouts get a check mark; the list is read again (a switch elsewhere). */
+static void show_kbd(page_t *p)
+{
+    for (uint32_t i = 0; i < p->kbd_count; i++) {
+        mc_gate_kbd_info(p->app, i, &p->kbds[i]);
+        mc_gate_ui_set_icon(p->app, p->kbd_items[i], p->kbds[i].active ? MC_ICON_CHECK : NULL);
+    }
+}
+
 static void show_lang(page_t *p)
 {
     char code[MC_GATE_LANG_CODE_MAX] = "";
@@ -259,6 +272,19 @@ static mc_err_t build(page_t *p)
     }
     ADD(MC_UI_TEXT, T(LANG_HINT), NULL);
 
+    CARD(); /* keyboard */
+    ADD(MC_UI_TEXT, T(KBD), NULL);
+    ADD(MC_UI_LIST, NULL, &list);
+    p->kbd_count = 0;
+    while (p->kbd_count < KBDS_MAX && mc_gate_kbd_info(a, p->kbd_count, &p->kbds[p->kbd_count]) == MC_OK) {
+        if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, p->kbds[p->kbd_count].name,
+                                  &p->kbd_items[p->kbd_count])) != MC_OK) {
+            return err;
+        }
+        p->kbd_count++;
+    }
+    ADD(MC_UI_TEXT, T(KBD_HINT), &p->kbd_hint);
+
     CARD(); /* display */
     ADD(MC_UI_SWITCH, T(LIGHT), &p->light_on);
     mc_gate_ui_set_icon(a, p->light_on, MC_ICON_LIGHT);
@@ -341,6 +367,7 @@ mc_err_t app_settings_main(mc_app_t *app)
     mc_gate_ui_set_value(app, p.devmode, dev);
     show_level(&p);
     show_lang(&p);
+    show_kbd(&p);
     show_info(&p);
     bool off_asked = false;
 
@@ -358,6 +385,7 @@ mc_err_t app_settings_main(mc_app_t *app)
         case MC_UI_EV_QUIT:
             return MC_OK;
         case MC_UI_EV_FOREGROUND:
+            show_kbd(&p); /* a language switch may have chosen another layout */
             show_info(&p);
             break;
         case MC_UI_EV_CHANGE:
@@ -405,6 +433,13 @@ mc_err_t app_settings_main(mc_app_t *app)
                 off_asked = false;
                 mc_err_t e = mc_gate_power_off(app); /* returns only if it stays on */
                 mc_gate_ui_set_text(app, p.off, e == MC_ERR_INVALID_STATE ? T(OFF_USB) : T(OFF_UNSUPPORTED));
+            }
+            for (uint32_t i = 0; i < p.kbd_count; i++) {
+                if (ev.id == p.kbd_items[i]) {
+                    mc_err_t e = mc_gate_kbd_set_active(app, p.kbds[i].code, !p.kbds[i].active);
+                    mc_gate_ui_set_text(app, p.kbd_hint, e == MC_ERR_INVALID_STATE ? T(KBD_LAST) : T(KBD_HINT));
+                    show_kbd(&p);
+                }
             }
             for (uint32_t i = 0; i < p.lang_count; i++) {
                 if (ev.id == p.lang_items[i]) {

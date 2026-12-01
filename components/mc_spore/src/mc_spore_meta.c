@@ -169,10 +169,25 @@ bool mc_spore_lang_valid(const char *code)
     return true;
 }
 
-/* "type": "app" (default) or "lang". */
+/* Keyboard layout code: [a-z0-9-], 2..15, not starting or ending with '-' (as mc_kbd). */
+static bool layout_valid(const char *c)
+{
+    size_t n = strnlen(c, MC_SPORE_LAYOUT_MAX);
+    if (n < 2 || n >= MC_SPORE_LAYOUT_MAX || c[0] == '-' || c[n - 1] == '-') {
+        return false;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (!((c[i] >= 'a' && c[i] <= 'z') || (c[i] >= '0' && c[i] <= '9') || c[i] == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* "type": "app" (default), "lang" or "keyboard". */
 static mc_err_t get_type(const mc_json_t *doc, int obj, mc_spore_type_t *out)
 {
-    char type[8];
+    char type[12];
     mc_err_t err = opt_string(doc, obj, "type", type, sizeof(type), "app");
     if (err != MC_OK) {
         return err;
@@ -181,6 +196,8 @@ static mc_err_t get_type(const mc_json_t *doc, int obj, mc_spore_type_t *out)
         *out = MC_SPORE_TYPE_APP;
     } else if (strcmp(type, "lang") == 0) {
         *out = MC_SPORE_TYPE_LANG;
+    } else if (strcmp(type, "keyboard") == 0) {
+        *out = MC_SPORE_TYPE_KEYBOARD;
     } else {
         return MC_ERR_INVALID_ARG;
     }
@@ -265,7 +282,7 @@ mc_err_t mc_spore_manifest_parse(const char *json, size_t len, const char *lang,
     if (get_type(&doc, 0, &m->type) != MC_OK) {
         return fail(m->id, "type");
     }
-    bool is_lang = m->type == MC_SPORE_TYPE_LANG;
+    bool is_lang = m->type == MC_SPORE_TYPE_LANG, is_kbd = m->type == MC_SPORE_TYPE_KEYBOARD;
     if (is_lang && (mc_json_get_string(&doc, 0, "lang", m->lang, sizeof(m->lang)) != MC_OK ||
                     !mc_spore_lang_valid(m->lang) || strcmp(m->lang, "de") == 0 || strcmp(m->lang, "en") == 0)) {
         return fail(m->id, "lang");
@@ -277,6 +294,26 @@ mc_err_t mc_spore_manifest_parse(const char *json, size_t len, const char *lang,
     if (!is_lang && (mc_json_get(&doc, 0, "lang") >= 0 || mc_json_get(&doc, 0, "lang_name") >= 0)) {
         return fail(m->id, "lang");
     }
+    /* keyboard packs name their layout; language packs may suggest one */
+    if (is_kbd && (mc_json_get_string(&doc, 0, "layout", m->layout, sizeof(m->layout)) != MC_OK ||
+                   !layout_valid(m->layout))) {
+        return fail(m->id, "layout");
+    }
+    if (is_kbd && (mc_json_get_string(&doc, 0, "layout_name", m->layout_name, sizeof(m->layout_name)) != MC_OK ||
+                   !m->layout_name[0] || !display_text_ok(m->layout_name))) {
+        return fail(m->id, "layout_name");
+    }
+    if (!is_kbd && (mc_json_get(&doc, 0, "layout") >= 0 || mc_json_get(&doc, 0, "layout_name") >= 0)) {
+        return fail(m->id, "layout");
+    }
+    if (is_lang && mc_json_get(&doc, 0, "keyboard") >= 0 &&
+        (mc_json_get_string(&doc, 0, "keyboard", m->layout, sizeof(m->layout)) != MC_OK || !layout_valid(m->layout))) {
+        return fail(m->id, "keyboard");
+    }
+    if (!is_lang && mc_json_get(&doc, 0, "keyboard") >= 0) {
+        return fail(m->id, "keyboard");
+    }
+    is_lang |= is_kbd; /* from here on: no module, no capabilities */
     if (mc_json_get_string(&doc, 0, "name", m->name, sizeof(m->name)) != MC_OK || !m->name[0] ||
         !display_text_ok(m->name)) {
         return fail(m->id, "name");
@@ -374,6 +411,9 @@ static mc_err_t parse_entry(const mc_json_t *doc, int obj, const char *lang, mc_
     if (get_type(doc, obj, &e->type) != MC_OK ||
         (e->type == MC_SPORE_TYPE_LANG &&
          (mc_json_get_string(doc, obj, "lang", e->lang, sizeof(e->lang)) != MC_OK || !mc_spore_lang_valid(e->lang) ||
+          e->cap_count)) ||
+        (e->type == MC_SPORE_TYPE_KEYBOARD &&
+         (mc_json_get_string(doc, obj, "layout", e->layout, sizeof(e->layout)) != MC_OK || !layout_valid(e->layout) ||
           e->cap_count)) ||
         get_i18n(doc, obj, lang, e->name, sizeof(e->name), e->description, sizeof(e->description)) != MC_OK) {
         return MC_ERR_INVALID_ARG;

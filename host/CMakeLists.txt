@@ -52,7 +52,7 @@ add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_compile_options(vmlib PRIVATE -w -fno-sanitize=all)
 target_link_libraries(vmlib PUBLIC m Threads::Threads)
 
-foreach(c mc_base mc_crypto mc_spore mc_meshcore mc_fonts mc_mem mc_tasks mc_settings mc_lang mc_fs mc_alarm mc_power mc_radio mc_mesh mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
+foreach(c mc_base mc_crypto mc_spore mc_meshcore mc_fonts mc_mem mc_tasks mc_settings mc_lang mc_kbd mc_fs mc_alarm mc_power mc_radio mc_mesh mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
 foreach(a app_hello app_settings app_clock app_notes app_store app_meshcore)
@@ -61,7 +61,7 @@ endforeach()
 
 # Everything the boot sequence links (apps first, base last).
 set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store app_meshcore mc_pkg mc_wasm mc_shell mc_gate mc_notify
-    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_mesh mc_radio mc_fs mc_lang mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
+    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_mesh mc_radio mc_fs mc_lang mc_kbd mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c ${MC_ROOT}/main/boot_texts.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
@@ -70,7 +70,7 @@ target_link_libraries(mc_host_boot PRIVATE ${MC_OS_LIBS})
 
 # spore: package tool (same format code as the OS).
 add_executable(spore ${MC_ROOT}/tools/spore/spore.c)
-target_link_libraries(spore PRIVATE mc_spore mc_gate mc_lang mc_crypto mc_base)
+target_link_libraries(spore PRIVATE mc_spore mc_gate mc_lang mc_kbd mc_crypto mc_base)
 
 enable_testing()
 add_executable(mc_tests
@@ -80,6 +80,7 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_mem.c
   ${MC_ROOT}/test/host/test_settings.c
   ${MC_ROOT}/test/host/test_lang.c
+  ${MC_ROOT}/test/host/test_kbd.c
   ${MC_ROOT}/test/lang/test_texts.c
   ${MC_ROOT}/test/host/test_tasks.c
   ${MC_ROOT}/test/host/test_display.c
@@ -135,6 +136,7 @@ if(MC_BUILD_SIM)
             ${MC_ROOT}/test/store/counter/assets/strings.txt ${MC_ROOT}/test/store/reader/assets/strings.txt
             ${MC_ROOT}/test/store/radiolog/assets/strings.txt ${MC_ROOT}/test/store/lang-pl/app.json
             ${MC_ROOT}/test/store/lang-pl/assets/strings.txt ${MC_ROOT}/test/store/lang-pl/assets/font-20.bin
+            ${MC_ROOT}/test/store/kbd-pl/app.json ${MC_ROOT}/test/store/kbd-pl/assets/layout.txt
             "${MC_ROOT}/test/books/Vom Moos.txt")
   add_custom_target(demo_store ALL DEPENDS ${MC_DEMO_SD}/store/index.json)
   add_test(NAME sim_demo COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:mc_sim> -DECHO=$<TARGET_FILE:mc_mesh_echo> -DSD=${MC_DEMO_SD}

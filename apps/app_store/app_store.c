@@ -167,12 +167,18 @@ static void show_rights(store_t *s, mc_ui_id_t card, mc_caps_t caps)
     }
 }
 
-/* Apps first, then the language packs under their own heading. */
+/* Section of an entry: 0 apps, 1 language packs, 2 keyboard layouts. */
+static int section_of(const mc_store_entry_t *e)
+{
+    return e->is_keyboard ? 2 : e->is_lang ? 1 : 0;
+}
+
+/* Apps first, then language packs and keyboard layouts under their own headings. */
 static void build_list(store_t *s, bool mine)
 {
     uint32_t first = s->page * PAGE_SIZE, pos = 0;
     bool more = false;
-    for (int pass = 0; pass < 2 && !more; pass++) {
+    for (int pass = 0; pass < 3 && !more; pass++) {
         mc_ui_id_t list = 0;
         for (uint32_t i = 0;; i++) {
             mc_store_entry_t e;
@@ -180,7 +186,7 @@ static void build_list(store_t *s, bool mine)
             if (err != MC_OK) {
                 break;
             }
-            if (e.is_lang != (pass == 1) || pos++ < first) {
+            if (section_of(&e) != pass || pos++ < first) {
                 continue;
             }
             if (s->n_items >= PAGE_SIZE) {
@@ -188,8 +194,8 @@ static void build_list(store_t *s, bool mine)
                 break;
             }
             if (!list) {
-                if (pass == 1) {
-                    add(s, MC_UI_ROOT, MC_UI_HEADING, T(LANGUAGES));
+                if (pass) {
+                    add(s, MC_UI_ROOT, MC_UI_HEADING, pass == 1 ? T(LANGUAGES) : T(KEYBOARDS));
                 }
                 list = add(s, MC_UI_ROOT, MC_UI_LIST, NULL);
             }
@@ -277,7 +283,7 @@ static void show_detail(store_t *s)
     if (e->description[0]) {
         add(s, card, MC_UI_TEXT, e->description);
     }
-    if (!e->is_lang) { /* a language pack has no permissions */
+    if (!e->is_lang && !e->is_keyboard) { /* language and keyboard packs have no permissions */
         card = add(s, MC_UI_ROOT, MC_UI_CARD, NULL);
         add(s, card, MC_UI_HEADING, T(RIGHTS));
         show_rights(s, card, e->caps);
@@ -306,8 +312,9 @@ static void show_confirm_install(store_t *s)
     char t[96];
     mc_text_fmt(t, sizeof(t), e->state == MC_STORE_UPDATE ? T(CONFIRM_UPDATE) : T(CONFIRM_INSTALL), e->name);
     add(s, MC_UI_ROOT, MC_UI_HEADING, t);
-    mc_ui_id_t card = e->is_lang ? 0 : add(s, MC_UI_ROOT, MC_UI_CARD, NULL); /* no permissions to show */
-    if (e->is_lang) {
+    bool pack = e->is_lang || e->is_keyboard;
+    mc_ui_id_t card = pack ? 0 : add(s, MC_UI_ROOT, MC_UI_CARD, NULL); /* no permissions to show */
+    if (pack) {
         /* nothing to confirm but the install itself */
     } else if (e->state == MC_STORE_UPDATE) {
         add(s, card, MC_UI_TEXT, e->new_caps ? T(CONFIRM_NEW_RIGHTS) : T(CONFIRM_NO_NEW_RIGHTS));
@@ -401,7 +408,10 @@ static void on_click(store_t *s, mc_ui_id_t id)
         mc_gate_ui_set_text(s->app, s->confirm, T(INSTALLING));
         mc_err_t err = mc_gate_store_install(s->app, s->cur.id);
         snprintf(s->status, sizeof(s->status), "%s",
-                 err == MC_OK ? (s->cur.is_lang ? T(INSTALLED_LANG) : T(INSTALLED)) : error_text(err));
+                 err == MC_OK ? (s->cur.is_lang       ? T(INSTALLED_LANG)
+                                 : s->cur.is_keyboard ? T(INSTALLED_KEYBOARD)
+                                                      : T(INSTALLED))
+                              : error_text(err));
         refresh_cur(s);
         show_detail(s);
     } else if (id == s->confirm && s->screen == SCR_CONFIRM_REMOVE) {

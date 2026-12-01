@@ -87,12 +87,20 @@ typedef enum {
 /** File name of a slot in a language pack: "font-16.bin" ... "font-mono-48.bin". */
 const char *mc_display_font_file(mc_font_slot_t slot);
 
+/** Who extends the fonts: the active language pack, the current keyboard pack. */
+typedef enum {
+    MC_FONT_SRC_LANG = 0,
+    MC_FONT_SRC_KEYBOARD,
+    MC_FONT_SRCS,
+} mc_font_src_t;
+
 /**
  * Hangs a font in LVGL's binary format (lv_font_conv --format bin) on text
  * font @p slot as fallback: characters missing in the built-in font come
- * from it. @p data is copied. NULL removes the extension. Takes the UI lock.
+ * from it (language pack first, then keyboard pack). @p data is copied. NULL
+ * removes the extension of @p src. Takes the UI lock.
  */
-mc_err_t mc_display_font_extend(mc_font_slot_t slot, const void *data, size_t len);
+mc_err_t mc_display_font_extend(mc_font_src_t src, mc_font_slot_t slot, const void *data, size_t len);
 
 /** Allocates the framebuffer (white), plugs in the panel and starts LVGL. Only once. */
 mc_err_t mc_display_init(const mc_display_panel_t *panel);

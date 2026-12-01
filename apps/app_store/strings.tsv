@@ -35,6 +35,7 @@ item.version	{1}\nVersion {2} · {3}	{1}\nVersion {2} · {3}
 list.empty_mine	Keine Apps zum Entfernen.	No apps to remove.
 list.empty	Der Katalog ist leer.	The catalog is empty.
 languages	Sprachen	Languages
+keyboards	Tastaturen	Keyboards
 page.prev	← Vorige Seite	← Previous page
 page.next	Nächste Seite →	Next page →
 catalog.one	Katalog „{1}“ vom {2} · {3} App	Catalog “{1}” of {2} · {3} app
@@ -66,4 +67,5 @@ keep_data	Daten behalten	Keep data
 installing	Wird installiert …	Installing …
 installed	Installiert. Die App ist jetzt auf dem Startbildschirm.	Installed. The app is now on the home screen.
 installed.lang	Installiert. Die Sprache lässt sich in den Einstellungen wählen.	Installed. You can choose the language in Settings.
+installed.keyboard	Installiert. Das Layout lässt sich in den Einstellungen einschalten.	Installed. You can switch the layout on in Settings.
 removed	Entfernt.	Removed.

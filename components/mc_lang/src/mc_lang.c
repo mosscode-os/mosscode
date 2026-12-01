@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <string.h>
 
 #include "mc_lang.h"
@@ -36,11 +37,12 @@ typedef struct {
     char code[MC_LANG_CODE_MAX];
     char name[MC_LANG_NAME_MAX];
     mc_lang_source_t src;
+    char keyboard[MC_LANG_KEYBOARD_MAX];
     uint32_t gen; /* changes with every add or replace */
     pack_data_t *data;
 } pack_t;
 
-static const mc_lang_info_t BUILTIN[] = {{"de", "Deutsch", true}, {"en", "English", true}};
+static const mc_lang_info_t BUILTIN[] = {{"de", "Deutsch", true, "de-qwertz"}, {"en", "English", true, "en-qwerty"}};
 #define BUILTIN_N (sizeof(BUILTIN) / sizeof(BUILTIN[0]))
 
 static mc_mutex_t s_mutex;
@@ -131,6 +133,17 @@ mc_err_t mc_lang_init(void)
     strcpy(s_active, builtin(s_stored) ? s_stored : MC_LANG_FALLBACK);
     s_ready = true;
     return MC_OK;
+}
+
+void mc_lang_stored(char out[MC_LANG_CODE_MAX])
+{
+    if (!s_ready) {
+        strcpy(out, "de");
+        return;
+    }
+    mc_mutex_lock(&s_mutex);
+    strcpy(out, s_stored);
+    mc_mutex_unlock(&s_mutex);
 }
 
 void mc_lang_code(char out[MC_LANG_CODE_MAX])
@@ -433,6 +446,7 @@ mc_err_t mc_lang_info(size_t index, mc_lang_info_t *out)
             memset(out, 0, sizeof(*out));
             strcpy(out->code, s_packs[i].code);
             strcpy(out->name, s_packs[i].name);
+            strcpy(out->keyboard, s_packs[i].keyboard);
             err = MC_OK;
             break;
         }
@@ -444,7 +458,8 @@ mc_err_t mc_lang_info(size_t index, mc_lang_info_t *out)
 mc_err_t mc_lang_pack_add(const char *code, const char *name, const mc_lang_source_t *src)
 {
     if (!mc_lang_code_valid(code) || builtin(code) || !name || !name[0] || strlen(name) >= MC_LANG_NAME_MAX ||
-        !mc_utf8_text_valid(name, strlen(name)) || strchr(name, '\n') || !src || !src->size || !src->read) {
+        !mc_utf8_text_valid(name, strlen(name)) || strchr(name, '\n') || !src || !src->size || !src->read ||
+        (src->keyboard && strlen(src->keyboard) >= MC_LANG_KEYBOARD_MAX)) {
         return MC_ERR_INVALID_ARG;
     }
     if (!s_ready) {
@@ -453,8 +468,11 @@ mc_err_t mc_lang_pack_add(const char *code, const char *name, const mc_lang_sour
     mc_err_t err = MC_ERR_FULL;
     mc_mutex_lock(&s_mutex);
     pack_t *p = find_pack(code);
+    if (p) {
+        snprintf(p->keyboard, sizeof(p->keyboard), "%s", src->keyboard ? src->keyboard : "");
+    }
     if (p && strcmp(p->name, name) == 0 && p->src.size == src->size && p->src.read == src->read &&
-        p->src.ctx == src->ctx && p->src.stamp == src->stamp) {
+        p->src.ctx == src->ctx && p->src.stamp == src->stamp) { /* the suggestion was refreshed above */
         mc_mutex_unlock(&s_mutex);
         return MC_OK; /* the same pack again (a rescan) */
     }
@@ -477,6 +495,8 @@ mc_err_t mc_lang_pack_add(const char *code, const char *name, const mc_lang_sour
     if (p) {
         strcpy(p->name, name);
         p->src = *src;
+        p->src.keyboard = NULL; /* copied below, the caller's string may go */
+        snprintf(p->keyboard, sizeof(p->keyboard), "%s", src->keyboard ? src->keyboard : "");
         p->gen = ++s_gen;
         err = MC_OK;
     }

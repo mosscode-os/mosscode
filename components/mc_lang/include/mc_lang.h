@@ -21,10 +21,13 @@ extern "C" {
 #define MC_LANG_TEXT_MAX (128u * 1024u) /* strings.txt of a pack */
 #define MC_LANG_FALLBACK "en"           /* when the active pack goes away */
 
+#define MC_LANG_KEYBOARD_MAX 16 /* code of a keyboard layout, see mc_kbd.h */
+
 typedef struct {
     char code[MC_LANG_CODE_MAX];
     char name[MC_LANG_NAME_MAX];
     bool builtin;
+    char keyboard[MC_LANG_KEYBOARD_MAX]; /* layout the language suggests, "" = none */
 } mc_lang_info_t;
 
 /** Reads the files of language pack @p code ("strings.txt", "font-20.bin", ...). */
@@ -33,6 +36,7 @@ typedef struct {
     mc_err_t (*read)(void *ctx, const char *code, const char *file, void *buf, size_t size);
     void *ctx;
     uint32_t stamp; /* changes with the content; adding the same stamp again keeps the loaded texts */
+    const char *keyboard; /* optional: keyboard layout the pack suggests (copied) */
 } mc_lang_source_t;
 
 /** Loads the stored language. A pack language becomes active once its pack is added. */
@@ -43,6 +47,9 @@ bool mc_lang_code_valid(const char *code);
 
 /** Active language code. */
 void mc_lang_code(char out[MC_LANG_CODE_MAX]);
+
+/** Stored language code (the active one, or a pack language whose pack is not there yet). */
+void mc_lang_stored(char out[MC_LANG_CODE_MAX]);
 
 /** Text @p id of @p table in the active language: pack, then English, then German. Never NULL. */
 const char *mc_lang_text(const mc_text_table_t *table, unsigned id);

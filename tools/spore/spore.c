@@ -4,7 +4,7 @@
  *
  *   spore keygen KEY                 new key pair: KEY (secret seed, hex) and KEY.pub
  *   spore pack DIR [-o OUT]          DIR/app.json + module (+ files in DIR/assets) -> <id>-<version>.spore
- *                                    (a language pack: app.json + assets, no module)
+ *                                    (a language or keyboard pack: app.json + assets, no module)
  *   spore sign KEY FILE              FILE.sig: Ed25519 over SHA-256(FILE), hex
  *   spore verify PUB FILE [SIG]      checks FILE.sig (exit 0 = valid)
  *   spore index --name N --key KEY --url-base URL --out DIR [--timestamp T] PKG...
@@ -28,6 +28,7 @@
 #include "mc_caps.h"
 #include "mc_crypto.h"
 #include "mc_json.h"
+#include "mc_kbd.h"
 #include "mc_lang_text.h"
 #include "mc_spore.h"
 
@@ -242,9 +243,10 @@ static int cmd_pack(const char *dir, const char *out)
     if (mc_spore_manifest_parse((const char *)json, jlen, NULL, &m) != MC_OK || check_manifest(&m)) {
         return die("%s: invalid manifest", path);
     }
-    bool lang_pack = m.type == MC_SPORE_TYPE_LANG;
+    bool lang_pack = m.type == MC_SPORE_TYPE_LANG, kbd_pack = m.type == MC_SPORE_TYPE_KEYBOARD;
+    bool has_layout = false;
     uint8_t *wasm = NULL;
-    if (!lang_pack) {
+    if (!lang_pack && !kbd_pack) {
         snprintf(path, sizeof(path), "%s/%s", dir, m.entry);
         wasm = read_all(path, &wlen);
         if (!wasm || wlen < 8 || memcmp(wasm, "\0asm", 4) != 0) {
@@ -289,6 +291,14 @@ static int cmd_pack(const char *dir, const char *out)
                 return 1;
             }
         }
+        if (strcmp(e->d_name, "layout.txt") == 0) {
+            static mc_kbd_layout_t layout;
+            char why[96];
+            has_layout = true;
+            if (mc_kbd_parse((const char *)a, alen, &layout, why, sizeof(why)) != MC_OK) {
+                return die("layout.txt: %s", why);
+            }
+        }
         files[n] = (mc_spore_file_t){names[n], a, alen};
         n++;
         total += alen;
@@ -298,6 +308,9 @@ static int cmd_pack(const char *dir, const char *out)
     }
     if (lang_pack && !has_strings) {
         return die("%s: a language pack needs assets/strings.txt", dir);
+    }
+    if (kbd_pack && !has_layout) {
+        return die("%s: a keyboard pack needs assets/layout.txt", dir);
     }
     size_t cap = total + 4096;
     uint8_t *pkg = malloc(cap);
@@ -418,6 +431,9 @@ static int read_pkg_manifest(const uint8_t *pkg, size_t len, mc_spore_manifest_t
     if (m->type == MC_SPORE_TYPE_LANG) {
         return !mc_spore_find(&dir, "assets/strings.txt");
     }
+    if (m->type == MC_SPORE_TYPE_KEYBOARD) {
+        return !mc_spore_find(&dir, "assets/layout.txt");
+    }
     const mc_spore_entry_t *w = mc_spore_find(&dir, m->entry);
     return !w || w->size < 8;
 }
@@ -504,6 +520,8 @@ static int cmd_index(int argc, char **argv)
         json_str(f, m.id);
         if (m.type == MC_SPORE_TYPE_LANG) {
             fprintf(f, ", \"type\": \"lang\", \"lang\": \"%s\"", m.lang);
+        } else if (m.type == MC_SPORE_TYPE_KEYBOARD) {
+            fprintf(f, ", \"type\": \"keyboard\", \"layout\": \"%s\"", m.layout);
         }
         fprintf(f, ", \"name\": ");
         json_str(f, m.name);
@@ -552,7 +570,10 @@ static int cmd_info(const char *file)
         printf(" %s", m.caps[c]);
     }
     if (m.type == MC_SPORE_TYPE_LANG) {
-        printf("\ntype:     language pack %s (%s)", m.lang, m.lang_name);
+        printf("\ntype:     language pack %s (%s)%s%s", m.lang, m.lang_name, m.layout[0] ? ", keyboard " : "",
+               m.layout);
+    } else if (m.type == MC_SPORE_TYPE_KEYBOARD) {
+        printf("\ntype:     keyboard layout %s (%s)", m.layout, m.layout_name);
     }
     printf("\nsize:     %zu bytes\nsha256:   %s\n", len, hex);
     return 0;

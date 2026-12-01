@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 14 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 15 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -29,10 +29,13 @@ extern "C" {
                                0.12: canvas (own full-screen picture, taps), files of the package;
                                0.13: switching the device off (C apps);
                                0.14: languages: language code, texts of the app (strings.txt),
-                                     built-in text tables, switching (C apps) */
+                                     built-in text tables, switching (C apps);
+                               0.15: keyboard layouts (C apps) */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
+#define MC_GATE_KBD_CODE_MAX 16  /* keyboard layout code incl. NUL */
+#define MC_GATE_KBD_NAME_MAX 32
 
 /* Launcher icons (symbols of the built-in font). */
 #define MC_ICON_SETTINGS  "\xEF\x80\x93"
@@ -181,6 +184,19 @@ typedef struct {
 mc_err_t mc_gate_lang_info(mc_app_t *app, uint32_t index, mc_gate_lang_t *out);
 /* Switches and stores the language (C apps). Needs SYSTEM. */
 mc_err_t mc_gate_lang_set(mc_app_t *app, const char *code);
+
+/* ---- Keyboard layouts (gate ABI 0.15, C apps) ------------------------------ */
+typedef struct {
+    char code[MC_GATE_KBD_CODE_MAX];
+    char name[MC_GATE_KBD_NAME_MAX];
+    bool active;  /* on the OS keyboard (the globe key cycles through them) */
+    bool current; /* shown now */
+} mc_gate_kbd_t;
+
+/* Installed layouts, built-in first. Free. */
+mc_err_t mc_gate_kbd_info(mc_app_t *app, uint32_t index, mc_gate_kbd_t *out);
+/* Switches a layout on or off; the last active one stays (MC_ERR_INVALID_STATE). Needs SYSTEM. */
+mc_err_t mc_gate_kbd_set_active(mc_app_t *app, const char *code, bool on);
 
 /* ---- Alarms and timer ------------------------------------------------------
  * Need NOTIFY. A due alarm or timer rings even in standby (it wakes the
@@ -568,6 +584,8 @@ typedef struct {
     bool verified;        /* installed: signed by a trusted catalog key */
     bool is_lang;         /* a language pack (gate ABI 0.14), not an app */
     char lang[MC_GATE_LANG_CODE_MAX]; /* its language */
+    bool is_keyboard;     /* a keyboard layout (gate ABI 0.15), not an app */
+    char layout[MC_GATE_KBD_CODE_MAX]; /* its layout */
 } mc_store_entry_t;
 
 typedef struct {

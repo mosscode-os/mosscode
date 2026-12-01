@@ -14,6 +14,8 @@ int main(void)
     RUN(test_settings);
     RUN(test_text_fmt);
     RUN(test_lang);
+    RUN(test_kbd_parse);
+    RUN(test_kbd);
     RUN(test_clock);
     RUN(test_frontlight);
     RUN(test_crash);
@@ -38,6 +40,7 @@ int main(void)
     RUN(test_shell_canvas);
     RUN(test_shell_stop_timeout);
     RUN(test_shell_lang);
+    RUN(test_shell_keyboard);
 #ifdef MC_TEST_WASM
     RUN(test_wasm_lifecycle);
 #endif

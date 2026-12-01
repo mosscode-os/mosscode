@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 #include "mc_log.h"
 #include "mc_mem.h"
 #include "mc_mutex.h"
+#include "mc_kbd.h"
 #include "mc_lang.h"
 #include "mc_lang_text.h"
 #include "mc_pkg_internal.h"
@@ -175,7 +177,7 @@ mc_err_t pkg_check_spore(pkg_t *p, const char *spore, bool verified)
     if (err == MC_OK) {
         err = read_manifest(spore, dir, &p->sm);
     }
-    bool is_lang = err == MC_OK && p->sm.type == MC_SPORE_TYPE_LANG;
+    bool is_lang = err == MC_OK && p->sm.type != MC_SPORE_TYPE_APP; /* language or keyboard pack */
     const mc_spore_entry_t *mod = err == MC_OK && !is_lang ? mc_spore_find(dir, p->sm.entry) : NULL;
     if (err == MC_OK && !is_lang && (!mod || mod->size < 8)) {
         MC_LOGE(TAG, "%s: module %s missing", p->sm.id, p->sm.entry);
@@ -263,8 +265,8 @@ mc_err_t pkg_check_dir(const char *id, pkg_t *p)
             return MC_ERR_NOT_FOUND;
         }
         err = read_manifest(path, NULL, &p->sm);
-        if (err == MC_OK && p->sm.type == MC_SPORE_TYPE_LANG) {
-            MC_LOGE(TAG, "%s: language packs load only as a package", id);
+        if (err == MC_OK && p->sm.type != MC_SPORE_TYPE_APP) {
+            MC_LOGE(TAG, "%s: language and keyboard packs load only as a package", id);
             err = MC_ERR_INVALID_ARG;
         }
         if (err == MC_OK && !pkg_path(p->path, id, p->sm.entry)) {
@@ -452,9 +454,11 @@ mc_err_t pkg_activate_locked(pkg_t *p)
         MC_LOGW(TAG, "%s %s needs OS ABI %s, not started", p->sm.id, p->sm.version, p->sm.os_min);
         return MC_OK;
     }
-    if (p->sm.type == MC_SPORE_TYPE_LANG) {
-        MC_LOGI(TAG, "%s %s: language %s", p->sm.id, p->sm.version, p->sm.lang);
-        return MC_OK; /* mc_lang learns of it in pkg_sync_langs_locked() */
+    if (p->sm.type != MC_SPORE_TYPE_APP) {
+        MC_LOGI(TAG, "%s %s: %s %s", p->sm.id, p->sm.version,
+                p->sm.type == MC_SPORE_TYPE_LANG ? "language" : "keyboard",
+                p->sm.type == MC_SPORE_TYPE_LANG ? p->sm.lang : p->sm.layout);
+        return MC_OK; /* mc_lang/mc_kbd learn of it in pkg_sync_langs_locked() */
     }
     mc_err_t err = g_pkg.hooks.add ? g_pkg.hooks.add(&p->m, p->module_size, load_module) : MC_OK;
     if (err != MC_OK) {
@@ -487,47 +491,104 @@ mc_err_t pkg_deactivate_locked(pkg_t *p)
 
 /* ---- language packs and texts of apps ------------------------------------ */
 
-/* The ready language pack for @p code (the first in id order). */
-static pkg_t *lang_pack_locked(const char *code)
+/* The ready language or keyboard pack for @p code (the first in id order). */
+static pkg_t *kind_pack_locked(mc_spore_type_t type, const char *code)
 {
     for (size_t i = 0; g_pkg.pkgs && i < MC_PKG_MAX; i++) {
         pkg_t *p = &g_pkg.pkgs[i];
-        if (p->used && p->sm.type == MC_SPORE_TYPE_LANG && p->state == MC_PKG_READY &&
-            strcmp(p->sm.lang, code) == 0) {
+        if (p->used && p->sm.type == type && p->state == MC_PKG_READY &&
+            strcmp(type == MC_SPORE_TYPE_LANG ? p->sm.lang : p->sm.layout, code) == 0) {
             return p;
         }
     }
     return NULL;
 }
 
-static mc_err_t lang_locate(const char *code, const char *file, char path[MC_FS_PATH_MAX], uint32_t *off,
+static pkg_t *lang_pack_locked(const char *code)
+{
+    return kind_pack_locked(MC_SPORE_TYPE_LANG, code);
+}
+
+/* Where the files of the language and keyboard packs lie. mc_lang and mc_kbd
+ * read them while others hold the UI lock (the keyboard builds its keys on
+ * the UI thread), and g_pkg.mutex is taken before the UI lock elsewhere: so
+ * reading must not need g_pkg.mutex. A copy under its own lock, refreshed by
+ * pkg_sync_langs_locked(); lock order g_pkg.mutex -> s_files_mutex. */
+typedef struct {
+    uint8_t type; /* mc_spore_type_t, 0 = unused */
+    char code[MC_KBD_CODE_MAX];
+    char path[MC_FS_PATH_MAX];
+    uint8_t asset_count;
+    pkg_asset_t assets[PKG_ASSETS_MAX];
+} pack_files_t;
+
+static mc_mutex_t s_files_mutex;
+static pack_files_t s_files[MC_LANG_PACKS_MAX + MC_KBD_PACKS_MAX];
+
+/* ctx of a pack source: its package type. */
+static mc_err_t lang_locate(void *ctx, const char *code, const char *file, char path[MC_FS_PATH_MAX], uint32_t *off,
                             uint32_t *size)
 {
-    char id[MC_APP_ID_MAX] = "";
-    mc_mutex_lock(&g_pkg.mutex);
-    pkg_t *p = lang_pack_locked(code);
-    if (p) {
-        snprintf(id, sizeof(id), "%s", p->sm.id);
+    mc_err_t err = MC_ERR_NOT_FOUND;
+    uint8_t type = (uint8_t)(uintptr_t)ctx;
+    mc_mutex_lock(&s_files_mutex);
+    for (size_t i = 0; i < sizeof(s_files) / sizeof(s_files[0]) && err == MC_ERR_NOT_FOUND; i++) {
+        const pack_files_t *f = &s_files[i];
+        if (f->type != type || strcmp(f->code, code) != 0) {
+            continue;
+        }
+        for (size_t a = 0; a < f->asset_count; a++) {
+            if (strcmp(f->assets[a].name, file) == 0) {
+                snprintf(path, MC_FS_PATH_MAX, "%s", f->path);
+                *off = f->assets[a].offset;
+                *size = f->assets[a].size;
+                err = MC_OK;
+            }
+        }
+        break;
     }
-    mc_mutex_unlock(&g_pkg.mutex);
-    return id[0] ? asset_locate(id, file, path, off, size) : MC_ERR_NOT_FOUND;
+    mc_mutex_unlock(&s_files_mutex);
+    return err;
+}
+
+/* Refreshes s_files from the table. Caller holds g_pkg.mutex. */
+static void files_refresh_locked(void)
+{
+    size_t n = 0;
+    mc_mutex_lock(&s_files_mutex);
+    memset(s_files, 0, sizeof(s_files));
+    for (size_t i = 0; g_pkg.pkgs && i < MC_PKG_MAX && n < sizeof(s_files) / sizeof(s_files[0]); i++) {
+        const pkg_t *p = &g_pkg.pkgs[i];
+        if (!p->used || p->sm.type == MC_SPORE_TYPE_APP) {
+            continue;
+        }
+        const char *code = p->sm.type == MC_SPORE_TYPE_LANG ? p->sm.lang : p->sm.layout;
+        if (kind_pack_locked(p->sm.type, code) != p) {
+            continue; /* not ready, or a second pack for the same code */
+        }
+        pack_files_t *f = &s_files[n++];
+        f->type = (uint8_t)p->sm.type;
+        snprintf(f->code, sizeof(f->code), "%s", code);
+        snprintf(f->path, sizeof(f->path), "%s", p->path);
+        f->asset_count = p->asset_count;
+        memcpy(f->assets, p->assets, sizeof(f->assets));
+    }
+    mc_mutex_unlock(&s_files_mutex);
 }
 
 static mc_err_t lang_size(void *ctx, const char *code, const char *file, uint32_t *size)
 {
-    (void)ctx;
     char path[MC_FS_PATH_MAX];
     uint32_t off;
-    return lang_locate(code, file, path, &off, size);
+    return lang_locate(ctx, code, file, path, &off, size);
 }
 
 static mc_err_t lang_read(void *ctx, const char *code, const char *file, void *buf, size_t size)
 {
-    (void)ctx;
     char path[MC_FS_PATH_MAX];
     uint32_t off, len;
     size_t got = 0;
-    mc_err_t err = lang_locate(code, file, path, &off, &len);
+    mc_err_t err = lang_locate(ctx, code, file, path, &off, &len);
     if (err == MC_OK && size > len) {
         err = MC_ERR_INVALID_ARG;
     }
@@ -539,6 +600,7 @@ static mc_err_t lang_read(void *ctx, const char *code, const char *file, void *b
 
 void pkg_sync_langs_locked(void)
 {
+    files_refresh_locked();
     /* Packs mc_lang knows that are gone now. */
     char gone[MC_LANG_PACKS_MAX][MC_LANG_CODE_MAX];
     size_t n_gone = 0;
@@ -558,10 +620,43 @@ void pkg_sync_langs_locked(void)
         }
         /* The same version and size again keeps the loaded texts. */
         uint32_t stamp = mc_crc32(p->pkg_size, p->sm.version, strlen(p->sm.version));
-        mc_lang_source_t src = {.size = lang_size, .read = lang_read, .stamp = stamp};
+        mc_lang_source_t src = {.size = lang_size,
+                                .read = lang_read,
+                                .ctx = (void *)(uintptr_t)MC_SPORE_TYPE_LANG,
+                                .stamp = stamp,
+                                .keyboard = p->sm.layout};
         mc_err_t err = mc_lang_pack_add(p->sm.lang, p->sm.lang_name, &src);
         if (err != MC_OK) {
             MC_LOGE(TAG, "%s: language %s not added: %s", p->sm.id, p->sm.lang, mc_err_name(err));
+        }
+    }
+
+    /* The same for keyboard packs and mc_kbd. */
+    char kgone[MC_KBD_PACKS_MAX][MC_KBD_CODE_MAX];
+    size_t n_kgone = 0;
+    mc_kbd_info_t kinfo;
+    for (size_t i = 0; mc_kbd_info(i, &kinfo) == MC_OK; i++) {
+        if (!kinfo.builtin && !kind_pack_locked(MC_SPORE_TYPE_KEYBOARD, kinfo.code) && n_kgone < MC_KBD_PACKS_MAX) {
+            snprintf(kgone[n_kgone++], MC_KBD_CODE_MAX, "%s", kinfo.code);
+        }
+    }
+    for (size_t i = 0; i < n_kgone; i++) {
+        mc_kbd_pack_remove(kgone[i]);
+    }
+    for (size_t i = 0; g_pkg.pkgs && i < MC_PKG_MAX; i++) {
+        pkg_t *p = &g_pkg.pkgs[i];
+        if (!p->used || p->sm.type != MC_SPORE_TYPE_KEYBOARD ||
+            kind_pack_locked(MC_SPORE_TYPE_KEYBOARD, p->sm.layout) != p) {
+            continue;
+        }
+        uint32_t stamp = mc_crc32(p->pkg_size, p->sm.version, strlen(p->sm.version));
+        mc_kbd_source_t src = {.size = lang_size,
+                               .read = lang_read,
+                               .ctx = (void *)(uintptr_t)MC_SPORE_TYPE_KEYBOARD,
+                               .stamp = stamp};
+        mc_err_t err = mc_kbd_pack_add(p->sm.layout, p->sm.layout_name, &src);
+        if (err != MC_OK) {
+            MC_LOGE(TAG, "%s: keyboard %s not added: %s", p->sm.id, p->sm.layout, mc_err_name(err));
         }
     }
 }
@@ -716,6 +811,7 @@ mc_err_t mc_pkg_scan(void)
     pkg_sync_langs_locked();
     mc_mutex_unlock(&g_pkg.mutex);
     mc_lang_restore(); /* outside the lock: it reads packs and calls listeners */
+    mc_kbd_restore();
     if (!tmp) {
         err = MC_ERR_NO_MEM;
     }
@@ -894,6 +990,7 @@ mc_err_t mc_pkg_init(const mc_pkg_config_t *cfg)
     size_t len = 1;
     g_pkg.dev_mode = mc_settings_get(OWNER, "devmode", &v, &len) == MC_OK && len == 1 && v;
     mc_mutex_init(&g_pkg.mutex);
+    mc_mutex_init(&s_files_mutex);
     g_pkg.ready = true;
     mc_lang_add_listener(pkg_lang_changed, NULL); /* before the shell's: names are ready when it rebuilds */
     return MC_OK;

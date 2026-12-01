@@ -28,10 +28,12 @@ extern "C" {
 #define MC_SPORE_MANIFEST_MAX 4096 /* bytes of app.json */
 #define MC_SPORE_LANG_MAX 8        /* language code incl. NUL ("de", "pt-br") */
 #define MC_SPORE_LANG_NAME_MAX 32  /* name of a language in itself, "Polski" */
+#define MC_SPORE_LAYOUT_MAX 16     /* keyboard layout code incl. NUL ("fr-azerty") */
 
 typedef enum {
     MC_SPORE_TYPE_APP = 0, /* a WebAssembly app */
     MC_SPORE_TYPE_LANG,    /* a language pack: assets only, no module, no capabilities */
+    MC_SPORE_TYPE_KEYBOARD, /* a keyboard layout: assets only (layout.txt), no module, no capabilities */
 } mc_spore_type_t;
 
 /* ---- ZIP container ------------------------------------------------------- */
@@ -80,6 +82,8 @@ typedef struct {
     char os_min[MC_SPORE_VERSION_MAX]; /* "MAJOR.MINOR" of the gate ABI */
     char lang[MC_SPORE_LANG_MAX];      /* language packs: code and name */
     char lang_name[MC_SPORE_LANG_NAME_MAX];
+    char layout[MC_SPORE_LAYOUT_MAX];  /* keyboard packs: their layout; language packs: the one they suggest */
+    char layout_name[MC_SPORE_LANG_NAME_MAX]; /* keyboard packs */
     char entry[MC_SPORE_NAME_MAX];     /* default "app.wasm" */
     char caps[MC_SPORE_MAX_CAPS][MC_SPORE_CAP_MAX];
     size_t cap_count;
@@ -121,6 +125,7 @@ typedef struct {
     char id[MC_APP_ID_MAX];
     mc_spore_type_t type;
     char lang[MC_SPORE_LANG_MAX]; /* language packs */
+    char layout[MC_SPORE_LAYOUT_MAX]; /* keyboard packs */
     char name[MC_SPORE_APP_NAME_MAX];
     char version[MC_SPORE_VERSION_MAX];
     char os_min[MC_SPORE_VERSION_MAX];

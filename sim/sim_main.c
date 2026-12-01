@@ -384,6 +384,49 @@ static void type(const char *text)
     }
 }
 
+/* Presses a key of the OS keyboard by its label (the keys are no LVGL
+ * objects to tap): selects it and sends the event a tap would send. */
+static void kb_press(const char *label)
+{
+    bool found = false;
+    mc_display_ui_lock();
+    lv_obj_t *kb = find_class(lv_screen_active(), &lv_keyboard_class);
+    for (uint32_t i = 0; kb && !found; i++) {
+        const char *t = lv_buttonmatrix_get_button_text(kb, i);
+        if (!t) {
+            break;
+        }
+        if (strcmp(t, label) == 0) {
+            lv_buttonmatrix_set_selected_button(kb, i);
+            lv_obj_send_event(kb, LV_EVENT_VALUE_CHANGED, NULL);
+            found = true;
+        }
+    }
+    mc_display_ui_unlock();
+    if (!found) {
+        fprintf(stderr, "demo: key \"%s\" not found\n", label);
+        s_demo_failed = true;
+    }
+    settle();
+}
+
+/* True if the OS keyboard shows a key with this label. */
+static bool kb_has(const char *label)
+{
+    bool found = false;
+    mc_display_ui_lock();
+    lv_obj_t *kb = find_class(lv_screen_active(), &lv_keyboard_class);
+    for (uint32_t i = 0; kb && !found; i++) {
+        const char *t = lv_buttonmatrix_get_button_text(kb, i);
+        if (!t) {
+            break;
+        }
+        found = strcmp(t, label) == 0;
+    }
+    mc_display_ui_unlock();
+    return found;
+}
+
 /* Confirms an install: "Erlauben und installieren" for apps with rights. */
 static void confirm_install(void)
 {
@@ -715,6 +758,39 @@ static void run_demo(bool headless)
     back_home();
     wait_text("Mitteilungen", 3000, false);
     printf("language: back to German\n");
+
+    /* Keyboards: a keyboard pack from the store, switched on in the settings;
+     * the keyboard key changes to it, its own layer brings ł. */
+    tap_text("Store");
+    tap_text("Nächste Seite"); /* apps, a language, then the keyboards: seven entries */
+    tap_text("Tastatur Polnisch");
+    tap_text("Installieren");
+    confirm_install();
+    wait_text("Installiert", 5000, false);
+    back_home();
+    tap_text("Einstellungen");
+    tap_text("Polski (QWERTY)");
+    scroll_to("Polski (QWERTY)");
+    shot(); /* 56 settings: two keyboard layouts on */
+    back_home();
+    tap_text("Notizen");
+    tap_text("Neue Notiz");
+    for (int i = 0; i < 3 && !kb_has("ąę"); i++) {
+        kb_press(LV_SYMBOL_KEYBOARD); /* English is on too, from the language part */
+    }
+    kb_press("ąę");
+    shot(); /* 57 the Polish layout's own layer */
+    kb_press("ł");
+    kb_press("abc");
+    kb_press("a");
+    kb_press(LV_SYMBOL_OK);
+    wait_text("ła", 3000, false);
+    shot(); /* 58 a note with ł */
+    back_home();
+    tap_text("Einstellungen");
+    tap_text("Polski (QWERTY)"); /* off again */
+    back_home();
+    printf("keyboard: Polish typed\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }

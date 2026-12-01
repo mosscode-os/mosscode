@@ -66,6 +66,9 @@ void mc_shell_leave_locked(void);
 /* Launcher action (tap on an app), caller holds the UI lock. */
 mc_err_t mc_shell_open_locked(mc_shell_entry_t *e);
 
+/* The OS keyboard object (an lv_keyboard) or NULL; for tests. UI lock held. */
+void *mc_shell_keyboard_obj_locked(void);
+
 /* OS keyboard for a text area (an lv_obj_t *); caller holds the UI lock. */
 void mc_shell_keyboard_show_locked(void *textarea);
 void mc_shell_keyboard_hide_locked(void);

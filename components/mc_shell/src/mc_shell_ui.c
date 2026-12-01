@@ -18,6 +18,7 @@
 #include "mc_log.h"
 #include "mc_notify.h"
 #include "mc_power.h"
+#include "mc_kbd.h"
 #include "mc_lang.h"
 #include "mc_shell_internal.h"
 #include "shell_texts.h"
@@ -126,31 +127,187 @@ static lv_obj_t *app_icon(lv_obj_t *parent, const mc_app_manifest_t *m, bool big
     return label(parent, big ? &mc_font_28 : &mc_font_20, first);
 }
 
-/* ---- OS keyboard (German QWERTZ) ----------------------------------------- */
+/* ---- OS keyboard (layouts from mc_kbd) ------------------------------------ *
+ * An lv_keyboard for its look and textarea binding, with maps built from the
+ * current layout and an own event handler (layers, one-shot shift, globe). */
 
-#define W(n) ((lv_buttonmatrix_ctrl_t)(n))
+#define KB_BUTTONS (MC_KBD_ROWS * (MC_KBD_ROW_KEYS + 4) + 1)
 
-static const char *const KB_LOWER[] = {
-    "q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "ü", "\n",
-    "a", "s", "d", "f", "g", "h", "j", "k", "l", "ö", "ä", "\n",
-    "ABC", "y", "x", "c", "v", "b", "n", "m", "ß", LV_SYMBOL_BACKSPACE, "\n",
-    "1#", ",", " ", ".", LV_SYMBOL_OK, ""};
-static const char *const KB_UPPER[] = {
-    "Q", "W", "E", "R", "T", "Z", "U", "I", "O", "P", "Ü", "\n",
-    "A", "S", "D", "F", "G", "H", "J", "K", "L", "Ö", "Ä", "\n",
-    "abc", "Y", "X", "C", "V", "B", "N", "M", "ß", LV_SYMBOL_BACKSPACE, "\n",
-    "1#", ",", " ", ".", LV_SYMBOL_OK, ""};
-/* Rows of letters are 11 units wide; row 3 and 4 use 22 units, so a letter
- * key has the same width everywhere. */
-static const lv_buttonmatrix_ctrl_t KB_CTRL[] = {
-    W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1),
-    W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1), W(1),
-    W(3), W(2), W(2), W(2), W(2), W(2), W(2), W(2), W(2), W(3),
-    W(3), W(2), W(12), W(2), W(3)};
+enum { KB_PAD = 0xFF }; /* kind of an invisible padding button */
+
+static int s_kb_layer;      /* mc_kbd_layer_id_t shown */
+static bool s_kb_one_shot;  /* upper case for one character */
+static atomic_bool s_kb_dirty; /* layout changed: rebuild */
+static const char *s_kb_map[KB_BUTTONS + MC_KBD_ROWS];
+static lv_buttonmatrix_ctrl_t s_kb_ctrl[KB_BUTTONS];
+static struct {
+    uint8_t kind;
+    const char *text;
+} s_kb_keys[KB_BUTTONS];
 
 static void set_page_height(int h)
 {
     lv_obj_set_height(s_app_area, h);
+}
+
+static const char *kb_label(const mc_kbd_layout_t *l, const mc_kbd_key_t *k)
+{
+    switch (k->kind) {
+    case MC_KBD_KEY_SHIFT:
+        return s_kb_layer == MC_KBD_UPPER ? "abc" : "ABC";
+    case MC_KBD_KEY_BKSP:
+        return LV_SYMBOL_BACKSPACE;
+    case MC_KBD_KEY_SYM:
+        return "1#";
+    case MC_KBD_KEY_ABC:
+        return "abc";
+    case MC_KBD_KEY_EXTRA:
+        return l->extra_label;
+    case MC_KBD_KEY_ENTER:
+        return LV_SYMBOL_OK;
+    case MC_KBD_KEY_CHAR:
+        return k->text;
+    default:
+        return " ";
+    }
+}
+
+/* Builds the button map of the shown layer; a globe key next to the first
+ * key of the row with the space bar when more than one layout is active. */
+static void kb_build(void)
+{
+    const mc_kbd_layout_t *l = mc_kbd_layout();
+    if (!l->has[s_kb_layer]) {
+        s_kb_layer = MC_KBD_LOWER;
+    }
+    const mc_kbd_layer_t *layer = &l->layer[s_kb_layer];
+    bool globe = mc_kbd_active_count() > 1;
+    size_t m = 0, b = 0;
+    for (int r = 0; r < layer->rows; r++) {
+        const mc_kbd_row_t *row = &layer->row[r];
+        uint8_t units[MC_KBD_ROW_KEYS + 3];
+        uint8_t kinds[MC_KBD_ROW_KEYS + 3];
+        const char *labels[MC_KBD_ROW_KEYS + 3];
+        size_t n = 0;
+        bool has_space = false;
+        for (int k = 0; k < row->count; k++) {
+            has_space |= row->keys[k].kind == MC_KBD_KEY_SPACE;
+        }
+        if (row->pad_left) {
+            units[n] = row->pad_left, kinds[n] = KB_PAD, labels[n++] = " ";
+        }
+        for (int k = 0; k < row->count; k++) {
+            const mc_kbd_key_t *key = &row->keys[k];
+            units[n] = key->units, kinds[n] = key->kind, labels[n++] = kb_label(l, key);
+            if (globe && has_space && k == 0) {
+                units[n] = 3, kinds[n] = MC_KBD_KEY_GLOBE, labels[n++] = LV_SYMBOL_KEYBOARD;
+            }
+        }
+        if (globe && has_space) { /* the globe takes its room from the space bar */
+            for (size_t k = 0; k < n; k++) {
+                if (kinds[k] == MC_KBD_KEY_SPACE) {
+                    units[k] = units[k] > 4 ? units[k] - 3 : 1;
+                    break;
+                }
+            }
+        }
+        if (row->pad_right) {
+            units[n] = row->pad_right, kinds[n] = KB_PAD, labels[n++] = " ";
+        }
+        /* LVGL takes widths up to 15 per button; widths count only within a row. */
+        unsigned widest = 0;
+        for (size_t k = 0; k < n; k++) {
+            widest = units[k] > widest ? units[k] : widest;
+        }
+        for (size_t k = 0; k < n; k++) {
+            unsigned w = widest > 15 ? (units[k] + 1) / 2 : units[k];
+            bool hidden = kinds[k] == KB_PAD || kinds[k] == MC_KBD_KEY_GAP;
+            s_kb_ctrl[b] = (lv_buttonmatrix_ctrl_t)((w ? w : 1) | (hidden ? LV_BUTTONMATRIX_CTRL_HIDDEN : 0));
+            s_kb_keys[b].kind = kinds[k];
+            s_kb_keys[b].text = labels[k];
+            b++;
+            s_kb_map[m++] = labels[k];
+        }
+        if (r + 1 < layer->rows) {
+            s_kb_map[m++] = "\n";
+        }
+    }
+    s_kb_map[m] = "";
+    lv_buttonmatrix_set_map(s_kb, s_kb_map);
+    lv_buttonmatrix_set_ctrl_map(s_kb, s_kb_ctrl);
+}
+
+static void kb_layer(int layer)
+{
+    s_kb_layer = layer;
+    kb_build();
+}
+
+static void kb_event(lv_event_t *ev)
+{
+    uint32_t id = lv_buttonmatrix_get_selected_button(s_kb);
+    if (id == LV_BUTTONMATRIX_BUTTON_NONE || id >= KB_BUTTONS) {
+        return;
+    }
+    lv_obj_t *ta = lv_keyboard_get_textarea(s_kb);
+    (void)ev;
+    switch (s_kb_keys[id].kind) {
+    case MC_KBD_KEY_CHAR:
+        if (ta) {
+            lv_textarea_add_text(ta, s_kb_keys[id].text);
+        }
+        if (s_kb_layer == MC_KBD_UPPER && s_kb_one_shot) {
+            kb_layer(MC_KBD_LOWER);
+        }
+        break;
+    case MC_KBD_KEY_SPACE:
+        if (ta) {
+            lv_textarea_add_char(ta, ' ');
+        }
+        break;
+    case MC_KBD_KEY_BKSP:
+        if (ta) {
+            lv_textarea_delete_char(ta);
+        }
+        break;
+    case MC_KBD_KEY_ENTER:
+        if (lv_obj_send_event(s_kb, LV_EVENT_READY, NULL) == LV_RESULT_OK && ta) {
+            lv_obj_send_event(ta, LV_EVENT_READY, NULL);
+        }
+        break;
+    case MC_KBD_KEY_SHIFT:
+        s_kb_one_shot = s_kb_layer != MC_KBD_UPPER;
+        kb_layer(s_kb_layer == MC_KBD_UPPER ? MC_KBD_LOWER : MC_KBD_UPPER);
+        break;
+    case MC_KBD_KEY_SYM:
+        kb_layer(MC_KBD_SYMBOLS);
+        break;
+    case MC_KBD_KEY_ABC:
+        kb_layer(MC_KBD_LOWER);
+        break;
+    case MC_KBD_KEY_EXTRA:
+        kb_layer(MC_KBD_EXTRA);
+        break;
+    case MC_KBD_KEY_GLOBE:
+        mc_kbd_next(); /* its listener only sets a flag */
+        atomic_store(&s_kb_dirty, false);
+        kb_layer(MC_KBD_LOWER);
+        break;
+    default:
+        break;
+    }
+}
+
+/* Keyboard listener (any task): the UI timer rebuilds. */
+static void on_kbd(void *ctx)
+{
+    (void)ctx;
+    atomic_store(&s_kb_dirty, true);
+}
+
+void *mc_shell_keyboard_obj_locked(void)
+{
+    return s_kb;
 }
 
 void mc_shell_keyboard_show_locked(void *textarea)
@@ -163,10 +320,11 @@ void mc_shell_keyboard_show_locked(void *textarea)
         lv_obj_set_size(s_kb, MC_DISPLAY_W, KB_H);
         lv_obj_align(s_kb, LV_ALIGN_BOTTOM_MID, 0, 0);
         lv_keyboard_set_popovers(s_kb, false); /* no extra refreshes per key */
-        lv_keyboard_set_map(s_kb, LV_KEYBOARD_MODE_TEXT_LOWER, KB_LOWER, KB_CTRL);
-        lv_keyboard_set_map(s_kb, LV_KEYBOARD_MODE_TEXT_UPPER, KB_UPPER, KB_CTRL);
+        lv_obj_remove_event_cb(s_kb, lv_keyboard_def_event_cb);
+        lv_obj_add_event_cb(s_kb, kb_event, LV_EVENT_VALUE_CHANGED, NULL);
     }
-    lv_keyboard_set_mode(s_kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    s_kb_one_shot = false;
+    kb_layer(MC_KBD_LOWER);
     lv_keyboard_set_textarea(s_kb, textarea);
     lv_obj_set_hidden(s_kb, false);
     lv_obj_move_foreground(s_kb);
@@ -582,7 +740,8 @@ bool mc_shell_ui_pending(void)
     mc_lock(&s_ring_lock);
     bool ring = s_ring_changed;
     mc_unlock(&s_ring_lock);
-    return ring || atomic_load(&s_notify_dirty) || atomic_load(&s_apps_dirty) || atomic_load(&s_lang_dirty);
+    return ring || atomic_load(&s_notify_dirty) || atomic_load(&s_apps_dirty) || atomic_load(&s_lang_dirty) ||
+           atomic_load(&s_kb_dirty);
 }
 
 /* Fixed texts of the home screen (also after a language change). */
@@ -615,6 +774,9 @@ static void ui_timer(lv_timer_t *t)
     (void)t;
     if (atomic_exchange(&s_lang_dirty, false)) {
         lang_changed_locked();
+    }
+    if (atomic_exchange(&s_kb_dirty, false) && s_kb) {
+        kb_layer(MC_KBD_LOWER); /* another layout, or the globe key comes or goes */
     }
     mc_shell_relaunch_locked();
     update_clock();
@@ -984,6 +1146,7 @@ mc_err_t mc_shell_ui_start(void)
     mc_power_set_off_listener(on_off, NULL);
     mc_alarm_set_listener(on_alarm, NULL);
     mc_lang_add_listener(on_lang, NULL);
+    mc_kbd_add_listener(on_kbd, NULL);
     atomic_store(&s_notify_dirty, true); /* catch posts made before the listener was set */
     return MC_OK;
 }
