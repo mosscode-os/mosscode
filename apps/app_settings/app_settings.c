@@ -52,7 +52,7 @@ static const int8_t POWER[] = {22, 17, 14, 10};
 
 typedef struct {
     mc_app_t *app;
-    mc_ui_id_t light_on, level_text, level, refresh, devmode, version, uptime, apps, notes;
+    mc_ui_id_t light_on, level_text, level, refresh, refresh_mode, devmode, version, uptime, apps, notes;
     mc_ui_id_t idle, sleep, off, battery;
     mc_ui_id_t radio_text, radio_stats, preset_items[PRESET_N], radio_input, radio_hint, power;
     mc_ui_id_t lang_items[LANGS_MAX];
@@ -295,6 +295,15 @@ static mc_err_t build(page_t *p)
         return err;
     }
     mc_gate_ui_set_icon(a, p->refresh, MC_ICON_REFRESH);
+    mc_gate_display_t di;
+    if (mc_gate_display_info(a, &di) == MC_OK) { /* only with a panel */
+        ADD(MC_UI_TEXT, T(REFRESH_MODE), NULL);
+        char modes[96];
+        snprintf(modes, sizeof(modes), "%s|%s|%s", T(MODE_WINDOW), T(MODE_FRAME), T(MODE_FULL));
+        ADD(MC_UI_CHOICE, modes, &p->refresh_mode);
+        mc_gate_ui_set_value(a, p->refresh_mode, (int32_t)di.mode);
+        ADD(MC_UI_TEXT, T(REFRESH_MODE_HINT), NULL);
+    }
 
     CARD(); /* energy */
     ADD(MC_UI_TEXT, T(IDLE), NULL);
@@ -403,6 +412,10 @@ mc_err_t app_settings_main(mc_app_t *app)
                     mc_gate_power_set_idle(app, IDLE[ev.value].s);
                 }
                 show_power(&p);
+                break;
+            }
+            if (ev.id == p.refresh_mode && p.refresh_mode) {
+                mc_gate_display_set_mode(app, (uint32_t)ev.value);
                 break;
             }
             if (ev.id == p.power) {

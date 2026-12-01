@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 15 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 16 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -30,7 +30,8 @@ extern "C" {
                                0.13: switching the device off (C apps);
                                0.14: languages: language code, texts of the app (strings.txt),
                                      built-in text tables, switching (C apps);
-                               0.15: keyboard layouts (C apps) */
+                               0.15: keyboard layouts (C apps);
+                               0.16: display info and refresh mode (C apps) */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
@@ -612,6 +613,27 @@ mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text);
 /* Full E-paper refresh (with flashing) to clear ghosting. Needs EPD_REFRESH;
  * normal refreshes are chosen by the OS. */
 mc_err_t mc_gate_display_full_refresh(mc_app_t *app);
+
+/* Refresh mode of the E-paper (gate ABI 0.16, C apps): partial refreshes of
+ * the changed rectangle (default), of the whole frame, or full refreshes
+ * only, for panels where partial refreshes go wrong. Stored by the OS. */
+typedef enum {
+    MC_GATE_DISPLAY_WINDOW = 0,
+    MC_GATE_DISPLAY_FRAME = 1,
+    MC_GATE_DISPLAY_FULL = 2,
+} mc_gate_display_mode_t;
+
+typedef struct {
+    uint32_t mode;               /* mc_gate_display_mode_t */
+    uint32_t partial_limit;      /* a full refresh follows after this many partial ones */
+    uint32_t partial_since_full; /* partial refreshes since the last full one */
+    uint32_t refreshes;          /* all refreshes since boot (counts up when one is done) */
+} mc_gate_display_t;
+
+/* Display state (gate ABI 0.16, C apps). Free. */
+mc_err_t mc_gate_display_info(mc_app_t *app, mc_gate_display_t *out);
+/* Sets the refresh mode (gate ABI 0.16, C apps). Needs SYSTEM. */
+mc_err_t mc_gate_display_set_mode(mc_app_t *app, uint32_t mode);
 
 /* ---- User interface ----------------------------------------------------
  * An app describes its page as a tree of widgets; the OS draws it and decides

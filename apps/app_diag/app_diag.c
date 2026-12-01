@@ -1,6 +1,7 @@
 /* Device test: checks the hardware step by step for the bring-up of a new
  * device. Clock, battery, microSD and radio are checked at once; display,
- * touch, frontlight and buzzer ask the person in front of it. A battery log
+ * ghosting of partial refreshes, touch, frontlight and buzzer ask the person
+ * in front of it. A battery log
  * writes a line a minute to akku.csv (for measuring how long it lasts). */
 #include <stdio.h>
 #include <string.h>
@@ -15,7 +16,8 @@ const mc_app_manifest_t app_diag_manifest = {
     .id = "os.mosscode.diag",
     .name = "Gerätetest",
     .version = "0.1.0",
-    .caps = MC_CAP_SYSTEM | MC_CAP_FRONTLIGHT | MC_CAP_NOTIFY | MC_CAP_SD | MC_CAP_CANVAS | MC_CAP_BACKGROUND,
+    .caps = MC_CAP_SYSTEM | MC_CAP_FRONTLIGHT | MC_CAP_NOTIFY | MC_CAP_SD | MC_CAP_CANVAS | MC_CAP_BACKGROUND |
+            MC_CAP_EPD_REFRESH,
     .psram_kib = 16,
     .stack_kib = 8,
     .icon = MC_ICON_INFO,
@@ -23,12 +25,13 @@ const mc_app_manifest_t app_diag_manifest = {
     .name_text = T_TITLE,
 };
 
-enum { C_DISPLAY, C_TOUCH, C_CLOCK, C_BATTERY, C_SD, C_RADIO, C_LIGHT, C_BUZZER, C_COUNT };
+enum { C_DISPLAY, C_GHOST, C_TOUCH, C_CLOCK, C_BATTERY, C_SD, C_RADIO, C_LIGHT, C_BUZZER, C_COUNT };
 enum { OPEN = 0, PASS, FAIL };
 enum { LOG_LINES = 240, LOG_LINE = 40, LOG_EVERY_MS = 60000 };
 
-static const unsigned NAMES[C_COUNT] = {T_CHECK_DISPLAY, T_CHECK_TOUCH, T_CHECK_CLOCK, T_CHECK_BATTERY,
-                                        T_CHECK_SD,      T_CHECK_RADIO, T_CHECK_LIGHT, T_CHECK_BUZZER};
+static const unsigned NAMES[C_COUNT] = {T_CHECK_DISPLAY, T_CHECK_GHOST, T_CHECK_TOUCH, T_CHECK_CLOCK,
+                                        T_CHECK_BATTERY, T_CHECK_SD,    T_CHECK_RADIO, T_CHECK_LIGHT,
+                                        T_CHECK_BUZZER};
 
 typedef struct {
     mc_ui_id_t summary, rows[C_COUNT], system, log, log_info;
@@ -172,6 +175,40 @@ static int ask(const char *question)
     return answer;
 }
 
+/* A note with one button under the page; false if the app has to end. */
+static bool confirm(const char *text, const char *button)
+{
+    mc_ui_id_t card, go;
+    if (mc_gate_ui_add(s_app, MC_UI_ROOT, MC_UI_CARD, NULL, &card) != MC_OK ||
+        mc_gate_ui_add(s_app, card, MC_UI_TEXT, text, NULL) != MC_OK ||
+        mc_gate_ui_add(s_app, card, MC_UI_BUTTON, button, &go) != MC_OK) {
+        return true;
+    }
+    bool done = false, go_on = true;
+    mc_ui_event_t ev;
+    while (!done && (go_on = next(&ev, MC_UI_WAIT_FOREVER))) {
+        done = ev.kind == MC_UI_EV_CLICK && ev.id == go;
+    }
+    mc_gate_ui_remove(s_app, card);
+    return go_on;
+}
+
+/* Waits until the panel has finished a refresh after @p before (the count of
+ * mc_gate_display_t), at most 10 s; false if the app has to end. */
+static bool wait_refresh(uint32_t before, mc_gate_display_t *di)
+{
+    for (int waited = 0; waited < 10000; waited += 50) {
+        if (mc_gate_display_info(s_app, di) != MC_OK || di->refreshes != before) {
+            return true;
+        }
+        mc_ui_event_t ev;
+        if (!next(&ev, 50)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* Waits for a tap on the canvas; false if the app has to end. */
 static bool wait_tap(int *x, int *y)
 {
@@ -208,6 +245,82 @@ static bool test_display(diag_t *d)
     int a = go_on ? ask(T(DISPLAY_ASK)) : -1;
     if (a >= 0) {
         set_result(d, C_DISPLAY, a == 1, a == 1 ? NULL : T(DISPLAY_WRONG));
+    }
+    return a >= 0;
+}
+
+/* Ghosting: right after a full refresh, a checkerboard is inverted with
+ * partial refreshes until the next one would be full anyway, then the field
+ * turns white. Shadows of the board in it mean the partial waveform leaves
+ * too much behind: lower MC_DISPLAY_PARTIAL_LIMIT or use another refresh mode. */
+enum { GHOST_X = 40, GHOST_Y = 200, GHOST_SIZE = 400, GHOST_CELL = 50 };
+
+static void checkerboard(bool inverted)
+{
+    for (int r = 0; r < GHOST_SIZE / GHOST_CELL; r++) {
+        for (int c = 0; c < GHOST_SIZE / GHOST_CELL; c++) {
+            bool black = ((r + c) % 2 == 0) != inverted;
+            mc_gate_canvas_fill(s_app, GHOST_X + c * GHOST_CELL, GHOST_Y + r * GHOST_CELL, GHOST_CELL, GHOST_CELL,
+                                black ? MC_GATE_CANVAS_BLACK : MC_GATE_CANVAS_WHITE);
+        }
+    }
+}
+
+static bool test_ghost(diag_t *d)
+{
+    mc_gate_display_t di;
+    if (mc_gate_display_info(s_app, &di) != MC_OK) {
+        set_result(d, C_GHOST, false, T(GHOST_NONE));
+        return true;
+    }
+    if (di.mode == MC_GATE_DISPLAY_FULL) {
+        set_result(d, C_GHOST, true, T(GHOST_FULL_ONLY));
+        return true;
+    }
+    char n[12], t[128];
+    num(n, sizeof(n), (long)di.partial_limit);
+    mc_text_fmt(t, sizeof(t), T(GHOST_INTRO), n);
+    if (!confirm(t, T(START))) {
+        return false;
+    }
+    /* clean start: the canvas, then a full refresh */
+    mc_gate_canvas_show(s_app, true);
+    mc_gate_canvas_fill(s_app, 0, 0, MC_GATE_CANVAS_W, MC_GATE_CANVAS_H, MC_GATE_CANVAS_WHITE);
+    mc_gate_canvas_flush(s_app);
+    bool go_on = wait_refresh(di.refreshes, &di);
+    uint32_t before = di.refreshes;
+    if (go_on && mc_gate_display_full_refresh(s_app) == MC_OK) {
+        go_on = wait_refresh(before, &di);
+    }
+    /* the last partial before the planner forces a full one shows the white field */
+    for (uint32_t i = 0; go_on && di.partial_since_full + 1 < di.partial_limit; i++) {
+        before = di.refreshes;
+        checkerboard(i % 2);
+        mc_gate_canvas_flush(s_app);
+        go_on = wait_refresh(before, &di);
+    }
+    if (go_on) {
+        before = di.refreshes;
+        mc_gate_canvas_fill(s_app, GHOST_X, GHOST_Y, GHOST_SIZE, GHOST_SIZE, MC_GATE_CANVAS_WHITE);
+        mc_gate_canvas_fill(s_app, GHOST_X - 8, GHOST_Y - 8, GHOST_SIZE + 16, 4, MC_GATE_CANVAS_BLACK);
+        mc_gate_canvas_fill(s_app, GHOST_X - 8, GHOST_Y + GHOST_SIZE + 4, GHOST_SIZE + 16, 4, MC_GATE_CANVAS_BLACK);
+        mc_gate_canvas_fill(s_app, GHOST_X - 8, GHOST_Y - 8, 4, GHOST_SIZE + 16, MC_GATE_CANVAS_BLACK);
+        mc_gate_canvas_fill(s_app, GHOST_X + GHOST_SIZE + 4, GHOST_Y - 8, 4, GHOST_SIZE + 16, MC_GATE_CANVAS_BLACK);
+        mc_gate_canvas_flush(s_app);
+        go_on = wait_refresh(before, &di);
+    }
+    uint32_t partials = di.partial_since_full;
+    int x, y;
+    go_on = go_on && wait_tap(&x, &y);
+    mc_gate_canvas_show(s_app, false);
+    int a = go_on ? ask(T(GHOST_ASK)) : -1;
+    if (a >= 0) {
+        num(n, sizeof(n), (long)partials);
+        mc_text_fmt(t, sizeof(t), a == 1 ? T(GHOST_CLEAN) : T(GHOST_WRONG), n);
+        set_result(d, C_GHOST, a == 1, t);
+    }
+    if (a == 0) {
+        mc_gate_display_full_refresh(s_app); /* clear what stays behind */
     }
     return a >= 0;
 }
@@ -400,6 +513,8 @@ mc_err_t app_diag_main(mc_app_t *app)
         case MC_UI_EV_CLICK:
             if (ev.id == d.rows[C_DISPLAY]) {
                 go_on = test_display(&d);
+            } else if (ev.id == d.rows[C_GHOST]) {
+                go_on = test_ghost(&d);
             } else if (ev.id == d.rows[C_TOUCH]) {
                 go_on = test_touch(&d);
             } else if (ev.id == d.rows[C_LIGHT]) {

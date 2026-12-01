@@ -10,6 +10,11 @@ kbd.last	Ein Layout bleibt immer an.	One layout always stays on.
 light	Frontlicht	Frontlight
 brightness	Helligkeit: {1} %	Brightness: {1} %
 refresh	Bildschirm auffrischen\nGegen Schlieren; sonst nach 10 Teilaktualisierungen	Refresh the screen\nAgainst ghosting; otherwise after 10 partial updates
+refresh.mode	Aktualisieren	Updates
+mode.window	Ausschnitt	Area
+mode.frame	Ganz	Whole
+mode.full	Nur voll	Full only
+refresh.mode.hint	Normal wird nur der geänderte Ausschnitt neu gezeichnet. Bei Fehlern oder Schlieren „Ganz“ oder „Nur voll“ wählen; „Nur voll“ blinkt bei jeder Änderung.	Normally only the changed area is redrawn. If it shows errors or ghosting, choose “Whole” or “Full only”; “Full only” flashes on every change.
 idle	Ruhezustand nach	Standby after
 idle.never	nie	never
 sleep	Jetzt in den Ruhezustand	Standby now

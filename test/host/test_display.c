@@ -2,6 +2,7 @@
 #include <time.h>
 
 #include "mc_display.h"
+#include "mc_settings.h"
 #include "mc_tasks.h"
 #include "mc_test.h"
 
@@ -108,6 +109,34 @@ void test_display(void)
     s_fail_with = MC_OK;
     CHECK_EQ(flush(false), MC_REFRESH_FAST);
     CHECK_EQ(s_area.x, 300);
+
+    /* refresh modes: a new mode starts with a full refresh */
+    CHECK_EQ(mc_display_get_mode(), MC_DISPLAY_MODE_WINDOW);
+    CHECK_EQ(mc_display_set_mode(MC_DISPLAY_MODE_COUNT), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_display_set_mode(MC_DISPLAY_MODE_FRAME), MC_OK);
+    CHECK_EQ(mc_display_get_mode(), MC_DISPLAY_MODE_FRAME);
+    mc_display_set_pixel(310, 700, MC_GRAY_BLACK);
+    CHECK_EQ(flush(false), MC_REFRESH_FULL);
+    mc_display_set_pixel(311, 700, MC_GRAY_BLACK); /* partial, but of the whole frame */
+    CHECK_EQ(flush(false), MC_REFRESH_FAST);
+    CHECK_EQ(s_area.x, 0);
+    CHECK_EQ(s_area.w, MC_DISPLAY_W);
+    CHECK_EQ(s_area.h, MC_DISPLAY_H);
+    CHECK_EQ(mc_display_set_mode(MC_DISPLAY_MODE_FULL), MC_OK);
+    for (int i = 0; i < 2; i++) {
+        mc_display_set_pixel(312 + i, 700, MC_GRAY_BLACK);
+        CHECK_EQ(flush(false), MC_REFRESH_FULL);
+    }
+    uint8_t stored = 0;
+    size_t len = sizeof(stored);
+    CHECK_EQ(mc_settings_get("os.display", "mode", &stored, &len), MC_OK);
+    CHECK_EQ(stored, MC_DISPLAY_MODE_FULL);
+    CHECK_EQ(mc_display_set_mode(MC_DISPLAY_MODE_WINDOW), MC_OK);
+    mc_display_set_pixel(314, 700, MC_GRAY_BLACK);
+    CHECK_EQ(flush(false), MC_REFRESH_FULL);
+    mc_display_set_pixel(315, 700, MC_GRAY_BLACK);
+    CHECK_EQ(flush(false), MC_REFRESH_FAST);
+    CHECK_EQ(s_area.w, 1);
 }
 
 /* Runs after test_display: LVGL renders into the framebuffer and the planner

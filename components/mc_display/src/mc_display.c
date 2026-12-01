@@ -5,6 +5,7 @@
 #include "mc_mem.h"
 #include "mc_mutex.h"
 #include "mc_sem.h"
+#include "mc_settings.h"
 #include "mc_tasks.h"
 #include "mc_display_lvgl.h"
 
@@ -26,6 +27,9 @@ static int s_x0, s_y0, s_x1, s_y1;
 static mc_mutex_t s_state;
 static bool s_first;
 static mc_display_stats_t s_stats;
+static mc_display_mode_t s_mode;
+
+static const char *SETTINGS_OWNER = "os.display";
 
 /* Refresh task (when started): flushes copy the framebuffer into s_snap and
  * queue a request; the task refreshes from its own copy s_work. Requests
@@ -91,6 +95,16 @@ mc_err_t mc_display_init(const mc_display_panel_t *panel)
     memset(s_fb, 0xFF, MC_DISPLAY_FB_BYTES); /* white */
     memset(&s_stats, 0, sizeof(s_stats));
     s_first = true;
+    uint8_t mode = MC_DISPLAY_MODE_WINDOW;
+    size_t len = sizeof(mode);
+    if (mc_settings_get(SETTINGS_OWNER, "mode", &mode, &len) != MC_OK || len != sizeof(mode) ||
+        mode >= MC_DISPLAY_MODE_COUNT) {
+        mode = MC_DISPLAY_MODE_WINDOW;
+    }
+    s_mode = (mc_display_mode_t)mode;
+    if (s_mode != MC_DISPLAY_MODE_WINDOW) {
+        MC_LOGW(TAG, "refresh mode %d from the settings", (int)s_mode);
+    }
     mark_dirty(0, 0, MC_DISPLAY_W - 1, MC_DISPLAY_H - 1);
     mc_err_t err = mc_display_lvgl_init(&s_quota);
     if (err != MC_OK) {
@@ -170,7 +184,8 @@ static bool has_gray(const uint8_t *fb, bounds_t b)
 /* Caller holds s_state. */
 static mc_refresh_t plan_locked(bool force_full, const uint8_t *fb, bounds_t b)
 {
-    if (force_full || s_first || s_stats.partial_since_full >= MC_DISPLAY_PARTIAL_LIMIT) {
+    if (force_full || s_first || s_mode == MC_DISPLAY_MODE_FULL ||
+        s_stats.partial_since_full >= MC_DISPLAY_PARTIAL_LIMIT) {
         return MC_REFRESH_FULL;
     }
     long area = (long)(b.x1 - b.x0 + 1) * (b.y1 - b.y0 + 1);
@@ -185,9 +200,10 @@ static mc_err_t refresh(bool force_full, const uint8_t *fb, bounds_t b, mc_refre
 {
     mc_mutex_lock(&s_state);
     mc_refresh_t mode = plan_locked(force_full, fb, b);
+    bool frame = s_mode == MC_DISPLAY_MODE_FRAME;
     mc_mutex_unlock(&s_state);
     mc_rect_t area = {0, 0, MC_DISPLAY_W, MC_DISPLAY_H};
-    if (mode != MC_REFRESH_FULL) {
+    if (mode != MC_REFRESH_FULL && !frame) {
         area = (mc_rect_t){b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1};
     }
 
@@ -355,6 +371,39 @@ void mc_display_get_stats(mc_display_stats_t *out)
     } else if (out) {
         memset(out, 0, sizeof(*out));
     }
+}
+
+mc_err_t mc_display_set_mode(mc_display_mode_t mode)
+{
+    if ((unsigned)mode >= MC_DISPLAY_MODE_COUNT) {
+        return MC_ERR_INVALID_ARG;
+    }
+    if (!s_fb) {
+        return MC_ERR_INVALID_STATE;
+    }
+    uint8_t v = (uint8_t)mode;
+    mc_err_t err = mc_settings_set(SETTINGS_OWNER, "mode", &v, sizeof(v));
+    if (err != MC_OK) {
+        MC_LOGW(TAG, "refresh mode not stored: %s", mc_err_name(err)); /* applies until the next boot */
+    }
+    mc_mutex_lock(&s_state);
+    if (s_mode != mode) {
+        s_mode = mode;
+        s_first = true; /* start clean in the new mode */
+    }
+    mc_mutex_unlock(&s_state);
+    return err;
+}
+
+mc_display_mode_t mc_display_get_mode(void)
+{
+    if (!s_fb) {
+        return MC_DISPLAY_MODE_WINDOW;
+    }
+    mc_mutex_lock(&s_state);
+    mc_display_mode_t mode = s_mode;
+    mc_mutex_unlock(&s_state);
+    return mode;
 }
 
 const char *mc_refresh_name(mc_refresh_t mode)

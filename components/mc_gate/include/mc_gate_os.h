@@ -103,6 +103,9 @@ typedef struct {
     /* Keyboard layouts (gate ABI 0.15). */
     mc_err_t (*kbd_info)(uint32_t index, mc_gate_kbd_t *out);
     mc_err_t (*kbd_set_active)(const char *code, bool on);
+    /* Display (gate ABI 0.16). */
+    mc_err_t (*display_info)(mc_gate_display_t *out);
+    mc_err_t (*display_set_mode)(uint32_t mode);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -223,6 +226,8 @@ typedef enum {
     MC_OP_LANG_SET,
     MC_OP_KBD_INFO,
     MC_OP_KBD_SET_ACTIVE,
+    MC_OP_DISPLAY_INFO,
+    MC_OP_DISPLAY_SET_MODE,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

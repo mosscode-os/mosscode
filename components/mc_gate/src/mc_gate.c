@@ -112,6 +112,8 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_LANG_SET] = {"lang_set", MC_CAP_SYSTEM},
     [MC_OP_KBD_INFO] = {"kbd_info", 0},
     [MC_OP_KBD_SET_ACTIVE] = {"kbd_set_active", MC_CAP_SYSTEM},
+    [MC_OP_DISPLAY_INFO] = {"display_info", 0},
+    [MC_OP_DISPLAY_SET_MODE] = {"display_set_mode", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -958,6 +960,25 @@ mc_err_t mc_gate_kbd_set_active(mc_app_t *app, const char *code, bool on)
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.kbd_set_active ? s_ops.kbd_set_active(code, on) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_display_info(mc_app_t *app, mc_gate_display_t *out)
+{
+    ENTER(app, MC_OP_DISPLAY_INFO);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    return s_ops.display_info ? s_ops.display_info(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_display_set_mode(mc_app_t *app, uint32_t mode)
+{
+    ENTER(app, MC_OP_DISPLAY_SET_MODE);
+    if (mode > MC_GATE_DISPLAY_FULL) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.display_set_mode ? s_ops.display_set_mode(mode) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_store_load(mc_app_t *app, mc_store_info_t *out)

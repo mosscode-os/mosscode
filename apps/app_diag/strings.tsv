@@ -6,6 +6,7 @@ summary	{1} von {2} geprüft, {3} mit Fehler	{1} of {2} checked, {3} failed
 tap	Antippen zum Prüfen	Tap to check
 ok	in Ordnung	OK
 check.display	Anzeige	Display
+check.ghost	Schlieren (Teil-Refresh)	Ghosting (partial refresh)
 check.touch	Touch	Touch
 check.clock	Uhrzeit (RTC)	Clock (RTC)
 check.battery	Akku	Battery
@@ -15,9 +16,16 @@ check.light	Frontlicht	Frontlight
 check.buzzer	Summer	Buzzer
 yes	Ja	Yes
 no	Nein	No
+start	Start	Start
 display.ask	Oben links ein schwarzes Quadrat, unten vier Streifen von Schwarz bis Weiß?	A black square at the top left, four bars from black to white at the bottom?
 display.hint	Bild ansehen, dann antippen.	Look at the picture, then tap it.
 display.wrong	Bild falsch: Ausrichtung (flip_x/flip_y) oder Graustufen prüfen	Picture wrong: check orientation (flip_x/flip_y) or grey levels
+ghost.intro	Gleich wechselt ein Schachbrett bis zu {1}-mal ohne Blinken, dann wird das Feld weiß. Danach das Feld ansehen und antippen.	A checkerboard will switch up to {1} times without flashing, then the field turns white. Look at the field, then tap it.
+ghost.ask	Ist das Feld im Rahmen sauber weiß, ohne Schatten des Schachbretts?	Is the field inside the frame clean white, without shadows of the checkerboard?
+ghost.clean	sauber nach {1} Teil-Refreshs	clean after {1} partial refreshes
+ghost.wrong	Schlieren nach {1} Teil-Refreshs: MC_DISPLAY_PARTIAL_LIMIT senken oder in den Einstellungen „Ganz“/„Nur voll“ wählen	Ghosting after {1} partial refreshes: lower MC_DISPLAY_PARTIAL_LIMIT or choose “Whole”/“Full only” in the settings
+ghost.full_only	nicht nötig: „Nur voll“ ist eingestellt	not needed: “Full only” is set
+ghost.none	keine Anzeige	no display
 touch.hint	Die Kreuze nacheinander genau antippen.	Tap the crosses one after another.
 touch.mirror_x	X gespiegelt	X mirrored
 touch.mirror_y	Y gespiegelt	Y mirrored

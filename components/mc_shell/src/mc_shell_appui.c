@@ -19,7 +19,7 @@
 #include "mc_mem.h"
 #include "mc_shell_internal.h"
 
-#define MAX_WIDGETS 48
+#define MAX_WIDGETS 64
 #define QR_SIZE 240  /* px; a contact link (about 130 bytes) gets 4 px per module */
 #define TEXT_MAX 512 /* longest text of a row or bubble that is split into its lines */
 

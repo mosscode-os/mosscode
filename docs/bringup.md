@@ -8,9 +8,10 @@ Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (
 
 - [ ] MeshCore-Identität sichern, falls schon eine andere Firmware drauf war (`/backup/` auf SD).
 - [ ] Werksfirmware merken: <https://burner.m5stack.com/firmware/2089640807996628993/> (Factory Reset).
+- [ ] **Vor dem ersten Flashen** den ganzen Flash sichern: `tools/device.sh backup [PORT]` schreibt 16 MB nach `build-device/backup/<Zeit>.bin` (Werksfirmware samt ihren Einstellungen; nicht ins Repo, `build-*/` ist ignoriert). Zurück mit `tools/device.sh restore DATEI [PORT]`. Weg zurück im Notfall: Abschnitt „Wenn etwas schiefgeht“ unten.
 - [ ] `tools/device.sh run [PORT]`: baut, flasht und schneidet den seriellen Log mit (`build-device/logs/`). Nach einem Absturz: `tools/device.sh coredump`.
 
-Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Gerätetest** durch den Rest: Uhrzeit, Akku, SD-Karte und Funk prüft sie sofort; Anzeige (Ausrichtung, Graustufen), Touch (drei Kreuze, erkennt gespiegelte oder vertauschte Achsen), Frontlicht und Summer fragt sie ab. Das **Akku-Protokoll** darin schreibt jede Minute Laufzeit, Spannung und Laden nach `akku.csv` im Datenordner der App – für die Strommessung (Schritt 8).
+Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Gerätetest** durch den Rest: Uhrzeit, Akku, SD-Karte und Funk prüft sie sofort; Anzeige (Ausrichtung, Graustufen), Schlieren nach Teil-Refreshs, Touch (drei Kreuze, erkennt gespiegelte oder vertauschte Achsen), Frontlicht und Summer fragt sie ab. Das **Akku-Protokoll** darin schreibt jede Minute Laufzeit, Spannung und Laden nach `akku.csv` im Datenordner der App – für die Strommessung (Schritt 8).
 
 ## 1. Start und Speicher
 
@@ -33,6 +34,8 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 - [ ] Teilaktualisierung (z. B. Uhr mit Sekunden) flackert nicht; Grau erscheint dabei als Punktraster.
 - [ ] Teil-Refresh im Fenster: Sekunden der Uhr, ein Tipp in einer Liste. Ändert sich nur der richtige Ausschnitt und nichts daneben? Ein Schalter an und wieder aus: kehrt er vollständig zurück (RAM 2 wird nachgezogen)? Verschobene oder gespiegelte Ausschnitte: Fenster-Zuordnung in `ram_window` prüfen; zum Vergleich `partial_window = false` im Board.
 - [ ] Zeiten messen: Teil- und Voll-Refresh (Log-Zeitstempel). Ziel: Teil < 0,5 s, Voll < 3 s.
+- [ ] Gerätetest → „Schlieren (Teil-Refresh)“: Nach einem Voll-Refresh wechselt ein Schachbrett mit Teil-Refreshs, bis der nächste ohnehin voll wäre (`MC_DISPLAY_PARTIAL_LIMIT`, 10), dann wird das Feld weiß. Bleiben Schatten: Grenze in `mc_display.h` senken und erneut prüfen, bis das Feld sauber ist; den Wert hier notieren.
+- [ ] Ausweichen ohne neu zu flashen: Einstellungen → „Aktualisieren“: **Ausschnitt** (Standard), **Ganz** (Teil-Refresh des ganzen Bildes, wie `partial_window = false`) oder **Nur voll** (jede Änderung blinkt; für das Namensschild reicht das). Die Wahl bleibt gespeichert (`os.display`/`mode`).
 
 ## 4. Touch (`mc_drv_ft6336`)
 
@@ -82,6 +85,14 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 - [ ] Hashtag-Kanal (z. B. `#test`) mit der MeshCore-App: Nachrichten in beide Richtungen (prüft die Schlüsselableitung).
 - [ ] Neustart: Name, Schlüssel, Kontakte und Kanäle bleiben.
 - [ ] Stromaufnahme im Empfang messen (Entscheidung, ob MeshCore im Ruhezustand weiterläuft).
+
+## Wenn etwas schiefgeht
+
+- **Anzeige fehlerhaft, aber bedienbar** (verschobene Ausschnitte, Schlieren, Reste): Einstellungen → „Aktualisieren“ → „Ganz“ oder „Nur voll“. Ist die Anzeige gar nicht bedienbar: `partial_window = false` in `main/board_papermono.c` und neu flashen.
+- **Abstürze beim Start:** Nach 2 Abstürzen in 3 Starts startet Mosscode im abgesicherten Modus (keine Hintergrund-Apps). `tools/device.sh coredump` zeigt, wo es abstürzt.
+- **Mosscode startet gar nicht (Bootschleife):** Neu flashen geht trotzdem: `tools/device.sh flash` spricht den USB-Seriell/JTAG-Port des ESP32-S3 an, der in Hardware sitzt, und esptool setzt den Chip selbst in den Download-Modus. Klappt das nicht, den Download-Modus von Hand wählen: GPIO 0 beim Einschalten auf Masse (ob das PaperMono dafür eine Taste oder einen Testpunkt hat, im Schaltplan nachsehen; noch unbestätigt).
+- **Zurück zur Werksfirmware:** die Sicherung zurückschreiben (`tools/device.sh restore DATEI`); ohne Sicherung über M5Burner (Link oben, Factory Reset).
+- **Zurück zu Launcher** (zum Vergleich, ob ein Fehler an der Hardware oder an Mosscode liegt): Launcher läuft auf dem PaperMono ab 2.9, Installation laut <https://github.com/bmorcelli/Launcher>.
 
 ## Aus der Doku erschlossen, unbedingt prüfen
 

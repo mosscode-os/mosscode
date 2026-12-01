@@ -11,6 +11,10 @@
  *   - FAST  partial 1-bit refresh otherwise; on panels without gray partials
  *           gray pixels show as black or white until the next full refresh
  *
+ * The refresh mode (a setting, for the bring-up and as a fallback on panels
+ * that ghost) narrows this down: partial refreshes of the whole frame
+ * instead of the changed rectangle, or full refreshes only.
+ *
  * The service also owns LVGL: it initializes it, renders into the framebuffer
  * (8-bit gray reduced to 4 levels) and runs its timers. Code that calls lv_*
  * functions must hold the UI lock (mc_display_ui_lock/unlock). The pixel
@@ -73,6 +77,13 @@ typedef struct {
     uint32_t full;
     uint32_t partial_since_full;
 } mc_display_stats_t;
+
+typedef enum {
+    MC_DISPLAY_MODE_WINDOW = 0, /**< partial refreshes of the changed rectangle (default) */
+    MC_DISPLAY_MODE_FRAME,      /**< partial refreshes of the whole frame */
+    MC_DISPLAY_MODE_FULL,       /**< full refreshes only (flashes on every change) */
+    MC_DISPLAY_MODE_COUNT,
+} mc_display_mode_t;
 
 /** Text fonts a language pack can extend with more characters. */
 typedef enum {
@@ -158,6 +169,11 @@ mc_err_t mc_display_refresh_start_task(void);
 bool mc_display_refresh_idle(uint32_t timeout_ms);
 
 void mc_display_get_stats(mc_display_stats_t *out);
+
+/** Refresh mode, stored in the settings (owner "os.display"). Changing it
+ *  makes the next refresh a full one. */
+mc_err_t mc_display_set_mode(mc_display_mode_t mode);
+mc_display_mode_t mc_display_get_mode(void);
 
 /** Nearest of the 4 panel levels for an 8-bit gray value (0 = black). */
 mc_gray_t mc_display_gray_from_l8(uint8_t v);

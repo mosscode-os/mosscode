@@ -836,13 +836,33 @@ static void run_demo(bool headless)
     printf("keyboard: Polish typed\n");
 
     /* Device test: clock, battery, card and radio at once; the display,
-     * touch (three crosses), frontlight and buzzer asked step by step. */
+     * ghosting, touch (three crosses), frontlight and buzzer asked step by step. */
     tap_text("Gerätetest");
     wait_text("Uhrzeit", 3000, false);
     tap_text("Anzeige");
     pump(300);
     tap(240, 300); /* the test picture: tap to go on */
     tap_text("Ja");
+    mc_display_stats_t st;
+    mc_display_get_stats(&st);
+    uint32_t fulls = st.full;
+    tap_text("Schlieren");
+    tap_text("Start");
+    /* after a full refresh the board switches with partial refreshes until
+     * the next one would be full; the last one shows the white field */
+    for (int i = 0; i < 1500 && (st.full == fulls || st.partial_since_full < MC_DISPLAY_PARTIAL_LIMIT); i++) {
+        pump(20);
+        mc_display_get_stats(&st);
+    }
+    if (st.partial_since_full < MC_DISPLAY_PARTIAL_LIMIT) {
+        fprintf(stderr, "demo: the ghosting test stopped after %u partial refreshes\n",
+                (unsigned)st.partial_since_full);
+        s_demo_failed = true;
+    }
+    pump(500); /* the app waits for the tap */
+    tap(240, 400);
+    tap_text("Ja");
+    wait_text("sauber nach 10 Teil-Refreshs", 3000, false);
     tap_text("Touch");
     pump(300);
     tap(60, 60);
@@ -859,7 +879,7 @@ static void run_demo(bool headless)
     pump(800); /* the shell shows the notice (top layer) with its next UI tick */
     tap(240, 400); /* the ringing notice away */
     tap_text("Ja");
-    wait_text("8 von 8 geprüft, 0 mit Fehler", 3000, true);
+    wait_text("9 von 9 geprüft, 0 mit Fehler", 3000, true);
     shot(); /* 60 device test: all checked */
     /* Taps as a panel with a mirrored X axis would report them. */
     scroll_to("Touch");
@@ -869,6 +889,26 @@ static void run_demo(bool headless)
     tap(60, 60);
     tap(420, 740);
     wait_text("X gespiegelt", 3000, true);
+    back_home();
+    /* Refresh mode in the settings: full refreshes only, then back. */
+    tap_text("Einstellungen");
+    tap_text("Nur voll");
+    settle();
+    if (mc_display_get_mode() != MC_DISPLAY_MODE_FULL) {
+        fprintf(stderr, "demo: refresh mode not switched to full only\n");
+        s_demo_failed = true;
+    }
+    mc_display_get_stats(&st);
+    if (st.partial_since_full != 0) {
+        fprintf(stderr, "demo: partial refresh in the mode \"full only\"\n");
+        s_demo_failed = true;
+    }
+    tap_text("Ausschnitt");
+    settle();
+    if (mc_display_get_mode() != MC_DISPLAY_MODE_WINDOW) {
+        fprintf(stderr, "demo: refresh mode not switched back\n");
+        s_demo_failed = true;
+    }
     back_home();
     printf("device test: done\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",

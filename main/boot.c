@@ -59,6 +59,31 @@ static mc_err_t display_full_refresh(void)
     return err;
 }
 
+static mc_err_t display_info(mc_gate_display_t *out)
+{
+    if (!mc_display_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_display_stats_t st;
+    mc_display_get_stats(&st);
+    out->mode = (uint32_t)mc_display_get_mode();
+    out->partial_limit = MC_DISPLAY_PARTIAL_LIMIT;
+    out->partial_since_full = st.partial_since_full;
+    out->refreshes = st.fast + st.gray + st.full;
+    return MC_OK;
+}
+
+static mc_err_t display_set_mode(uint32_t mode)
+{
+    if (!mc_display_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    /* the gate's numbers are the service's */
+    _Static_assert((int)MC_GATE_DISPLAY_FULL == (int)MC_DISPLAY_MODE_FULL, "display modes");
+    _Static_assert((int)MC_GATE_DISPLAY_FRAME == (int)MC_DISPLAY_MODE_FRAME, "display modes");
+    return mc_display_set_mode((mc_display_mode_t)mode);
+}
+
 static mc_err_t frontlight_get(bool *on, int *level)
 {
     mc_frontlight_get(on, level);
@@ -953,6 +978,8 @@ void mc_boot(const mc_board_t *board)
         .lang_set = mc_lang_set,
         .kbd_info = kbd_info,
         .kbd_set_active = mc_kbd_set_active,
+        .display_info = display_info,
+        .display_set_mode = display_set_mode,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {
