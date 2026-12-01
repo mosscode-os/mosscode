@@ -1,6 +1,12 @@
 #include "mc_log.h"
 #include "mc_pm1.h"
 
+#include "esp_rom_sys.h"
+
+/* The M5 chips answer with stale values when accessed back to back
+ * (FreeInk measured it on the PaperMono): a pause after every access. */
+#define I2C_PAUSE_US 500
+
 #define REG_SW_REV     0x03
 #define REG_PWR_SRC    0x04 /* [2:0] 0 = 5VIN (USB), 1 = 5VINOUT, 2 = battery */
 #define REG_PWR_CFG    0x06 /* [2] LDO 3.3 V, [1] DCDC 5 V, [0] charging; cleared on reset events */
@@ -23,13 +29,17 @@ static const char *TAG = "mc_pm1";
 
 static mc_err_t rd(mc_pm1_t *pm, uint8_t reg, uint8_t *v, size_t n)
 {
-    return i2c_master_transmit_receive(pm->dev, &reg, 1, v, n, TIMEOUT_MS) == ESP_OK ? MC_OK : MC_ERR_IO;
+    bool ok = i2c_master_transmit_receive(pm->dev, &reg, 1, v, n, TIMEOUT_MS) == ESP_OK;
+    esp_rom_delay_us(I2C_PAUSE_US);
+    return ok ? MC_OK : MC_ERR_IO;
 }
 
 static mc_err_t wr(mc_pm1_t *pm, uint8_t reg, uint8_t v)
 {
     uint8_t b[2] = {reg, v};
-    return i2c_master_transmit(pm->dev, b, 2, TIMEOUT_MS) == ESP_OK ? MC_OK : MC_ERR_IO;
+    bool ok = i2c_master_transmit(pm->dev, b, 2, TIMEOUT_MS) == ESP_OK;
+    esp_rom_delay_us(I2C_PAUSE_US);
+    return ok ? MC_OK : MC_ERR_IO;
 }
 
 static mc_err_t update(mc_pm1_t *pm, uint8_t reg, uint8_t mask, uint8_t value)

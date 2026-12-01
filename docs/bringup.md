@@ -96,6 +96,8 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 
 ## Plan B: Abgleich mit CrossPoint/FreeInk
 
+**Umgesetzt (01.12.2026, ungetestet):** Teil-Refresh weckt den Controller wie der Voll-Refresh (Soft-Reset `0x12`, RAM bleibt; `0x18`, `0x0C`, `0x01` neu, Funktion `wake`); 100 ms statt 10 ms nach EPD-Strom an; 500 µs Pause nach jedem I2C-Zugriff auf M5PM1 und M5IOE1; RX8130 `CONTROL1 |= 0x30` (CHGEN, INIEN); FT6336 `0x00 = 0x00`, `0xA4 = 0x00`. **Offen:** Grau-Reste im Teil-Refresh (Nr. 2, braucht Zustand des Glases im Treiber), Deep Sleep `0x03` statt `0x01`, IOE-Index 1 (LED oder Antennenschalter) und SD-Strom laut Schaltplan klären.
+
 Verglichen mit [FreeInk](https://github.com/MarsTechHAN/freeink-sdk-mono) (FI, Stand `f5518c7`) und dem PaperMono-Fork von [CrossPoint](https://github.com/MarsTechHAN/crosspoint-reader-mono) (CP, Stand `87a191f`); beide laut Commits und Doku auf einem echten PaperMono abgestimmt. Beide stehen unter MIT: Übernehmen wir Code ins OS (GPL-3.0-or-later), gehört der Copyright-Hinweis (FI: „Copyright (c) 2026 FreeInk“, CP: „Copyright (c) 2025 Dave Allie“) samt MIT-Text mit in die Datei, wie bei den M5Stack-Teilen.
 
 Dateien (Repo-Pfade): `Ssd1683Driver.cpp/.h` = FI `libs/display/FreeInkDisplay/src/driver/` (trotz Name der SSD1677-Treiber des PaperMono), `EpdBus.cpp` = FI `libs/display/FreeInkDisplay/src/bus/`, `BoardConfig.h`/`M5Pm1.h` = FI `libs/hardware/BoardConfig/include/`, `InputManager.cpp`/`Rtc.cpp`/`SdmmcBlockDevice.cpp` = FI `libs/hardware/<Name>/src/`, `PaperMonoBoard.cpp` = CP `lib/PaperMonoBoard/src/`, `PanelLab.cpp` = CP `src/` (Messprogramm für das Panel), `waveform.md` = CP `docs/paper-mono-waveform.md`.

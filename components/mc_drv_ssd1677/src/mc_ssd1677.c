@@ -240,7 +240,12 @@ static mc_err_t deep_sleep(mc_ssd1677_t *d)
     return err;
 }
 
-static mc_err_t init_mono(mc_ssd1677_t *d)
+/* Wakes the controller from deep sleep and sets the registers a reset
+ * clears: the soft reset keeps the RAM, so partial refreshes still compare
+ * with RAM 2 (FreeInk re-initializes after every reset the same way; without
+ * 0x18 the update would read the missing external temperature sensor and
+ * pick the wrong waveform). Leaves the bus taken (begin). */
+static mc_err_t wake(mc_ssd1677_t *d)
 {
     hardware_reset(d);
     mc_err_t err = soft_reset(d);
@@ -250,6 +255,18 @@ static mc_err_t init_mono(mc_ssd1677_t *d)
     REG(d, 0x18, 0x80);                         /* internal temperature sensor */
     REG(d, 0x0C, 0xAE, 0xC7, 0xC3, 0xC0, 0x80); /* booster soft start */
     REG(d, 0x01, 0xDF, 0x01, 0x02);             /* 480 gate lines */
+    return MC_OK;
+out:
+    end(d);
+    return err;
+}
+
+static mc_err_t init_mono(mc_ssd1677_t *d)
+{
+    mc_err_t err = wake(d);
+    if (err != MC_OK) {
+        return err;
+    }
     REG(d, 0x3C, 0x01);                         /* border waveform */
     REG(d, CMD_DISPLAY_UPDATE, 0x00);
     err = set_window_full(d);
@@ -367,9 +384,9 @@ mc_err_t mc_ssd1677_partial(mc_ssd1677_t *d, const uint8_t *fb, int x, int y, in
         return MC_OK;
     }
     make_mono(d, fb);
-    hardware_reset(d); /* leaves deep sleep; no soft reset, the RAM stays */
-    mc_err_t err = wait_ready(d);
-    if (err != MC_OK || (err = begin(d)) != MC_OK) {
+    mc_err_t err = wake(d); /* leaves deep sleep; the RAM stays */
+    if (err != MC_OK) {
+        d->baseline = false;
         return err;
     }
     REG(d, 0x3C, 0x80); /* border floats during partial refresh */
@@ -446,7 +463,7 @@ mc_err_t mc_ssd1677_init(mc_ssd1677_t *d, const mc_ssd1677_config_t *cfg)
     d->spi = h;
 
     cfg->set_power(cfg->ctx, true);
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(100)); /* FreeInk and CrossPoint wait 100 ms or more */
     hardware_reset(d);
     mc_err_t err = wait_ready(d);
     if (err == MC_OK) {

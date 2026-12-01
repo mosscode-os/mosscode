@@ -23,6 +23,13 @@ mc_err_t mc_ft6336_init(mc_ft6336_t *t, i2c_master_bus_handle_t bus, uint8_t add
         return MC_ERR_IO;
     }
     MC_LOGI(TAG, "touch chip id 0x%02x", id);
+    /* Working mode, and INT stays low while touched (polling mode, as M5GFX
+     * and FreeInk set it): waking from light sleep relies on the level. */
+    const uint8_t mode[2] = {0x00, 0x00}, irq[2] = {0xA4, 0x00};
+    if (i2c_master_transmit(t->dev, mode, 2, TIMEOUT_MS) != ESP_OK ||
+        i2c_master_transmit(t->dev, irq, 2, TIMEOUT_MS) != ESP_OK) {
+        MC_LOGW(TAG, "touch mode not set");
+    }
     return MC_OK;
 }
 

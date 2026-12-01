@@ -4,6 +4,8 @@
 #define REG_SEC   0x10 /* SEC MIN HOUR WEEK DAY MONTH YEAR, BCD; WEEK one-hot, bit 0 = Sunday */
 #define REG_FLAG  0x1D /* bit 1 VLF: voltage was too low, time invalid */
 #define REG_CTRL0 0x1E /* bit 6 STOP */
+#define REG_CTRL1 0x1F /* bit 5 INIEN (switch to the backup supply), bit 4 CHGEN (charge it) */
+#define CTRL1_BACKUP 0x30
 #define FLAG_VLF  0x02
 #define CTRL_STOP 0x40
 #define TIMEOUT_MS 50
@@ -44,6 +46,15 @@ mc_err_t mc_rx8130_init(mc_rx8130_t *r, i2c_master_bus_handle_t bus, uint8_t add
     if (rd(r, REG_FLAG, &flag, 1) != MC_OK) {
         MC_LOGE(TAG, "no answer at 0x%02x", addr);
         return MC_ERR_IO;
+    }
+    /* Keep the time while the device is off: charge the backup supply and
+     * switch to it (as FreeInk and M5Unified do on this wiring). */
+    uint8_t ctrl1;
+    if (rd(r, REG_CTRL1, &ctrl1, 1) == MC_OK && (ctrl1 & CTRL1_BACKUP) != CTRL1_BACKUP) {
+        const uint8_t b[2] = {REG_CTRL1, (uint8_t)(ctrl1 | CTRL1_BACKUP)};
+        if (wr(r, b, sizeof(b)) != MC_OK) {
+            MC_LOGW(TAG, "backup supply not switched on");
+        }
     }
     return MC_OK;
 }

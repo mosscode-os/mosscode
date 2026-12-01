@@ -1,6 +1,12 @@
 #include "mc_ioe.h"
 #include "mc_log.h"
 
+#include "esp_rom_sys.h"
+
+/* The M5 chips answer with stale values when accessed back to back
+ * (FreeInk measured it on the PaperMono): a pause after every access. */
+#define I2C_PAUSE_US 500
+
 #define REG_REV       0x02
 #define REG_GPIO_MODE 0x03 /* 1 = output */
 #define REG_GPIO_OUT  0x05
@@ -17,7 +23,9 @@ static const char *TAG = "mc_ioe";
 static mc_err_t read16(mc_ioe_t *ioe, uint8_t reg, uint16_t *out)
 {
     uint8_t b[2];
-    if (i2c_master_transmit_receive(ioe->dev, &reg, 1, b, 2, TIMEOUT_MS) != ESP_OK) {
+    bool ok = i2c_master_transmit_receive(ioe->dev, &reg, 1, b, 2, TIMEOUT_MS) == ESP_OK;
+    esp_rom_delay_us(I2C_PAUSE_US);
+    if (!ok) {
         return MC_ERR_IO;
     }
     *out = (uint16_t)(b[0] | (b[1] << 8));
@@ -27,7 +35,9 @@ static mc_err_t read16(mc_ioe_t *ioe, uint8_t reg, uint16_t *out)
 static mc_err_t write16(mc_ioe_t *ioe, uint8_t reg, uint16_t v)
 {
     uint8_t b[3] = {reg, (uint8_t)v, (uint8_t)(v >> 8)};
-    return i2c_master_transmit(ioe->dev, b, sizeof(b), TIMEOUT_MS) == ESP_OK ? MC_OK : MC_ERR_IO;
+    bool ok = i2c_master_transmit(ioe->dev, b, sizeof(b), TIMEOUT_MS) == ESP_OK;
+    esp_rom_delay_us(I2C_PAUSE_US);
+    return ok ? MC_OK : MC_ERR_IO;
 }
 
 /* Sets or clears one bit of a 16-bit register; caller holds the lock. */
