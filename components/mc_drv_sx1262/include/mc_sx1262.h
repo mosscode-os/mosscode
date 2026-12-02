@@ -26,6 +26,7 @@ typedef struct {
     float bw_khz;
     uint8_t sf, cr; /* cr 5..8 for 4/5..4/8 */
     int8_t tx_dbm;
+    uint8_t sync_word; /* 0x12 private (MeshCore), 0x2B Meshtastic */
     uint16_t preamble;
 } mc_sx1262_lora_t;
 

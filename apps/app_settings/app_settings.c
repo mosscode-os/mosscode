@@ -179,13 +179,16 @@ static void show_radio(page_t *p)
         mc_text_fmt(t, sizeof(t), T(RADIO_STATS_NONE), b);
     }
     mc_gate_ui_set_text(p->app, p->radio_stats, t);
+    if (r.managed) {
+        mc_gate_ui_set_text(p->app, p->radio_hint, T(RADIO_MANAGED));
+    }
 }
 
 static void set_radio(page_t *p, const mc_gate_radio_t *r)
 {
     mc_err_t err = mc_gate_radio_set(p->app, r);
     mc_gate_ui_set_text(p->app, p->radio_hint, err == MC_OK ? T(RADIO_APPLIED) : T(RADIO_INVALID));
-    show_radio(p);
+    show_radio(p); /* says so if Meshtastic sets the radio */
 }
 
 /* "MHz kHz SF", e.g. "869,525 250 11" (comma or point). */

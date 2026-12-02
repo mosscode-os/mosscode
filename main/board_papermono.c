@@ -239,6 +239,7 @@ static mc_err_t lora_start(void *ctx, const mc_radio_config_t *c)
         .sf = c->sf,
         .cr = c->cr,
         .tx_dbm = c->tx_dbm,
+        .sync_word = c->sync_word ? c->sync_word : MC_RADIO_SYNC_PRIVATE,
         .preamble = c->preamble,
     };
     return mc_sx1262_start(&s_lora_cfg, &l);

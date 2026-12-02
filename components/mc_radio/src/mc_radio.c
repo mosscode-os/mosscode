@@ -10,7 +10,9 @@ static const char *OWNER = "os.radio";
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
 static mc_radio_backend_t s_backend;
-static mc_radio_config_t s_cfg;
+static mc_radio_config_t s_cfg;    /* in use */
+static mc_radio_config_t s_stored; /* MeshCore's, stored */
+static bool s_managed;             /* s_cfg came from mc_radio_use() */
 static mc_radio_stats_t s_stats;
 static bool s_ready;
 
@@ -18,7 +20,8 @@ void mc_radio_default_config(mc_radio_config_t *out)
 {
     /* MeshCore's EU/UK (narrow) preset; its preamble for SF <= 8 is 32. */
     *out = (mc_radio_config_t){
-        .freq_khz = 869618, .bw_x10 = 625, .sf = 8, .cr = 5, .tx_dbm = 22, .preamble = 32,
+        .freq_khz = 869618, .bw_x10 = 625, .sf = 8, .cr = 5, .tx_dbm = 22,
+        .sync_word = MC_RADIO_SYNC_PRIVATE, .preamble = 32,
     };
 }
 
@@ -70,9 +73,9 @@ static mc_err_t start_locked_copy(void)
     }
     mc_err_t err = b.start(b.ctx, &c);
     if (err == MC_OK) {
-        MC_LOGI(TAG, "%u.%03u MHz, %u.%u kHz, SF%u, CR 4/%u, %d dBm", (unsigned)(c.freq_khz / 1000),
+        MC_LOGI(TAG, "%u.%03u MHz, %u.%u kHz, SF%u, CR 4/%u, %d dBm, sync 0x%02x", (unsigned)(c.freq_khz / 1000),
                 (unsigned)(c.freq_khz % 1000), (unsigned)(c.bw_x10 / 10), (unsigned)(c.bw_x10 % 10), c.sf, c.cr,
-                c.tx_dbm);
+                c.tx_dbm, c.sync_word ? c.sync_word : MC_RADIO_SYNC_PRIVATE);
     } else {
         MC_LOGE(TAG, "radio does not start: %s", mc_err_name(err));
     }
@@ -85,13 +88,40 @@ mc_err_t mc_radio_set_config(const mc_radio_config_t *cfg)
         return MC_ERR_INVALID_ARG;
     }
     mc_lock(&s_lock);
-    s_cfg = *cfg;
+    bool managed = s_managed;
+    if (!managed) {
+        s_cfg = *cfg;
+        s_stored = *cfg;
+    }
     mc_unlock(&s_lock);
+    if (managed) {
+        return MC_ERR_INVALID_STATE;
+    }
     mc_err_t err = mc_settings_set(OWNER, "config", cfg, sizeof(*cfg));
     if (err != MC_OK && err != MC_ERR_INVALID_STATE) {
         return err;
     }
     return s_ready ? start_locked_copy() : MC_OK;
+}
+
+mc_err_t mc_radio_use(const mc_radio_config_t *cfg)
+{
+    if (cfg && !config_valid(cfg)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_lock(&s_lock);
+    s_managed = cfg != NULL;
+    s_cfg = cfg ? *cfg : s_stored;
+    mc_unlock(&s_lock);
+    return s_ready ? start_locked_copy() : MC_OK;
+}
+
+bool mc_radio_managed(void)
+{
+    mc_lock(&s_lock);
+    bool m = s_managed;
+    mc_unlock(&s_lock);
+    return m;
 }
 
 mc_err_t mc_radio_init(const mc_radio_backend_t *backend)
@@ -103,6 +133,8 @@ mc_err_t mc_radio_init(const mc_radio_backend_t *backend)
     }
     mc_lock(&s_lock);
     s_cfg = c;
+    s_stored = c;
+    s_managed = false;
     if (backend) {
         s_backend = *backend;
     }

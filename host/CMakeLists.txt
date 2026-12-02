@@ -52,17 +52,17 @@ add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_compile_options(vmlib PRIVATE -w -fno-sanitize=all)
 target_link_libraries(vmlib PUBLIC m Threads::Threads)
 
-foreach(c mc_base mc_crypto mc_spore mc_meshcore mc_fonts mc_mem mc_tasks mc_settings mc_lang mc_kbd mc_fs mc_alarm mc_power mc_radio mc_mesh mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
+foreach(c mc_base mc_crypto mc_spore mc_meshcore mc_fonts mc_mem mc_tasks mc_settings mc_lang mc_kbd mc_fs mc_alarm mc_power mc_radio mc_mesh mc_mtastic mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
 add_subdirectory(${MC_ROOT}/third_party/freeinkbook freeinkbook)
-foreach(a app_hello app_settings app_clock app_notes app_store app_meshcore app_diag app_reader)
+foreach(a app_hello app_settings app_clock app_notes app_store app_meshcore app_meshtastic app_diag app_reader)
   add_subdirectory(${MC_ROOT}/apps/${a} ${a})
 endforeach()
 
 # Everything the boot sequence links (apps first, base last).
-set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store app_meshcore app_diag app_reader mc_pkg mc_wasm mc_shell mc_gate mc_notify
-    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_mesh mc_radio mc_fs mc_lang mc_kbd mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
+set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store app_meshcore app_meshtastic app_diag app_reader mc_pkg mc_wasm mc_shell mc_gate mc_notify
+    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_mesh mc_mtastic mc_radio mc_fs mc_lang mc_kbd mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c ${MC_ROOT}/main/boot_texts.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
@@ -91,14 +91,16 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_crash.c
   ${MC_ROOT}/test/host/test_gate.c
   ${MC_ROOT}/test/host/test_json.c
+  ${MC_ROOT}/test/host/test_crypto.c
   ${MC_ROOT}/test/host/test_spore.c
   ${MC_ROOT}/test/host/test_fs.c
   ${MC_ROOT}/test/host/test_pkg.c
   ${MC_ROOT}/test/host/test_pkg_util.c
   ${MC_ROOT}/test/host/test_power.c
   ${MC_ROOT}/test/host/test_alarm.c
-  ${MC_ROOT}/test/host/test_mesh.cpp)
-target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host ${MC_ROOT}/test/lang ${MC_ROOT}/components/mc_mesh/src
+  ${MC_ROOT}/test/host/test_mesh.cpp
+  ${MC_ROOT}/test/host/test_mtastic.c)
+target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host ${MC_ROOT}/test/lang ${MC_ROOT}/components/mc_mesh/src ${MC_ROOT}/components/mc_mtastic/src
                            ${MC_ROOT}/components/mc_shell/src)
 target_link_libraries(mc_tests PRIVATE mc_meshcore mc_fonts)
 target_compile_definitions(mc_tests PRIVATE MC_TEST_LANG_DIR="${MC_ROOT}/test/lang")
@@ -120,6 +122,10 @@ if(MC_BUILD_SIM)
   add_executable(mc_mesh_echo ${MC_ROOT}/sim/mesh_echo.c ${MC_ROOT}/sim/sim_radio.c)
   target_include_directories(mc_mesh_echo PRIVATE ${MC_ROOT}/sim)
   target_link_libraries(mc_mesh_echo PRIVATE mc_mesh mc_radio mc_clock mc_settings mc_tasks mc_base)
+  # ... and a Meshtastic partner.
+  add_executable(mc_mt_echo ${MC_ROOT}/sim/mt_echo.c ${MC_ROOT}/sim/sim_radio.c)
+  target_include_directories(mc_mt_echo PRIVATE ${MC_ROOT}/sim)
+  target_link_libraries(mc_mt_echo PRIVATE mc_mtastic mc_radio mc_clock mc_settings mc_tasks mc_base)
 
   # Demo store on a simulated card: the counter, in a catalog signed with a
   # key made in the build directory (never in the repo).
@@ -139,7 +145,7 @@ if(MC_BUILD_SIM)
             ${MC_ROOT}/test/store/kbd-pl/app.json ${MC_ROOT}/test/store/kbd-pl/assets/layout.txt
             "${MC_ROOT}/test/books/Vom Moos.txt" "${MC_ROOT}/test/books/Flechten und Moose.epub")
   add_custom_target(demo_store ALL DEPENDS ${MC_DEMO_SD}/store/index.json)
-  add_test(NAME sim_demo COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:mc_sim> -DECHO=$<TARGET_FILE:mc_mesh_echo> -DSD=${MC_DEMO_SD}
+  add_test(NAME sim_demo COMMAND ${CMAKE_COMMAND} -DSIM=$<TARGET_FILE:mc_sim> -DECHO=$<TARGET_FILE:mc_mesh_echo> -DMT_ECHO=$<TARGET_FILE:mc_mt_echo> -DSD=${MC_DEMO_SD}
            -DKEY=${MC_DEMO_KEY}.pub -P ${MC_ROOT}/host/run_demo.cmake)
 endif()
 

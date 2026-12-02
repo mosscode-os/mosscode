@@ -4,16 +4,19 @@
 static const char *const s_keys[T_COUNT_] = {
     "store.builtin",
     "meshcore.description",
+    "meshtastic.description",
 };
 
 static const char *const s_de[T_COUNT_] = {
     "Eingebaut",
     "Chat über LoRa mit allen MeshCore-Geräten in Reichweite: Direktnachrichten, Kanäle, Kontakte. Ohne sie bleibt das Funkmodul frei für eine andere Funk-App.",
+    "Chat über LoRa im Meshtastic-Netz: Kanäle, Direktnachrichten mit Schlüssel, Knotenliste, Traceroute. Ersetzt MeshCore auf dem Funkmodul (dessen Daten bleiben erhalten).",
 };
 
 static const char *const s_en[T_COUNT_] = {
     "Built in",
     "Chat over LoRa with every MeshCore device in range: direct messages, channels, contacts. Without it the radio stays free for another radio app.",
+    "Chat over LoRa in the Meshtastic network: channels, encrypted direct messages, node list, traceroute. Takes the radio over from MeshCore (its data is kept).",
 };
 
 const mc_text_table_t boot_texts = {

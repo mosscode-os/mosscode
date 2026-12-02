@@ -40,6 +40,7 @@ enum {
     T_RADIO_FORMAT,
     T_RADIO_INPUT,
     T_RADIO_HINT,
+    T_RADIO_MANAGED,
     T_RADIO_POWER,
     T_PRESET_EU,
     T_PRESET_PT,

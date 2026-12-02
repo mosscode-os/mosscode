@@ -27,6 +27,13 @@ static int64_t now_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* SF, bandwidth and sync word in one word (the sync word 0 is the private one) */
+static uint32_t air_mode(const mc_radio_config_t *c)
+{
+    uint32_t sync = c->sync_word ? c->sync_word : MC_RADIO_SYNC_PRIVATE;
+    return (uint32_t)c->sf | (uint32_t)c->bw_x10 << 8 | sync << 24;
+}
+
 static mc_err_t r_start(void *ctx, const mc_radio_config_t *cfg)
 {
     (void)ctx;
@@ -43,11 +50,11 @@ static int r_recv(void *ctx, uint8_t *buf, int size, float *rssi, float *snr)
         if (n <= 0) {
             return 0;
         }
-        /* id, frequency and SF: only the same "channel" hears it */
-        uint32_t freq, sf;
+        /* id, frequency, SF, bandwidth and sync word: only the same "channel" hears it */
+        uint32_t freq, mode;
         memcpy(&freq, pkt + 4, 4);
-        memcpy(&sf, pkt + 8, 4);
-        if (n < 13 || memcmp(pkt, s_self, 4) == 0 || freq != s_cfg.freq_khz || sf != s_cfg.sf) {
+        memcpy(&mode, pkt + 8, 4);
+        if (n < 13 || memcmp(pkt, s_self, 4) == 0 || freq != s_cfg.freq_khz || mode != air_mode(&s_cfg)) {
             continue;
         }
         int len = (int)n - 12 < size ? (int)n - 12 : size;
@@ -62,10 +69,10 @@ static mc_err_t r_send(void *ctx, const uint8_t *data, int len)
 {
     (void)ctx;
     uint8_t pkt[12 + MC_RADIO_MAX_PACKET];
-    uint32_t freq = s_cfg.freq_khz, sf = s_cfg.sf;
+    uint32_t freq = s_cfg.freq_khz, mode = air_mode(&s_cfg);
     memcpy(pkt, s_self, 4);
     memcpy(pkt + 4, &freq, 4);
-    memcpy(pkt + 8, &sf, 4);
+    memcpy(pkt + 8, &mode, 4);
     memcpy(pkt + 12, data, (size_t)len);
     if (sendto(s_sock, pkt, (size_t)len + 12, 0, (struct sockaddr *)&s_group, sizeof(s_group)) < 0) {
         return MC_ERR_IO;

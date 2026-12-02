@@ -141,6 +141,21 @@ void mc_ed25519_sign(uint8_t sig[MC_ED25519_SIG_LEN], const uint8_t sk[MC_ED2551
     crypto_ed25519_sign(sig, sk, msg, len);
 }
 
+void mc_x25519_public(uint8_t pub[MC_X25519_LEN], const uint8_t secret[MC_X25519_LEN])
+{
+    crypto_x25519_public_key(pub, secret);
+}
+
+bool mc_x25519(uint8_t shared[MC_X25519_LEN], const uint8_t secret[MC_X25519_LEN], const uint8_t their[MC_X25519_LEN])
+{
+    crypto_x25519(shared, secret, their);
+    uint8_t any = 0;
+    for (int i = 0; i < MC_X25519_LEN; i++) {
+        any |= shared[i];
+    }
+    return any != 0;
+}
+
 bool mc_crypto_equal(const void *a, const void *b, size_t len)
 {
     const uint8_t *x = a, *y = b;

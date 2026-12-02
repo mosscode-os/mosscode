@@ -6,6 +6,7 @@ int main(void)
 {
     RUN(test_base);
     RUN(test_json);
+    RUN(test_crypto);
     RUN(test_spore);
     RUN(test_sem);
     RUN(test_caps);
@@ -50,6 +51,8 @@ int main(void)
     RUN(test_alarm);
     RUN(test_mesh);
     RUN(test_mesh_service);
+    RUN(test_mtastic_wire);
+    RUN(test_mtastic_service);
     RUN(test_power);         /* last: starts the power task */
 
     if (mc_test_failures) {

@@ -119,6 +119,30 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_FS_WRITER_APPEND] = {"fs_writer_append", MC_CAP_SD},
     [MC_OP_FS_WRITER_CLOSE] = {"fs_writer_close", MC_CAP_SD},
     [MC_OP_CANVAS_PAGES] = {"canvas_pages", MC_CAP_CANVAS},
+    [MC_OP_MT_INFO] = {"mt_info", MC_CAP_LORA_RX},
+    [MC_OP_MT_PREFS] = {"mt_prefs", MC_CAP_LORA_RX},
+    [MC_OP_MT_SET_PREFS] = {"mt_set_prefs", MC_CAP_LORA_TX},
+    [MC_OP_MT_NODE] = {"mt_node", MC_CAP_LORA_RX},
+    [MC_OP_MT_NODE_FIND] = {"mt_node_find", MC_CAP_LORA_RX},
+    [MC_OP_MT_NODE_SET_FLAGS] = {"mt_node_set_flags", MC_CAP_LORA_TX},
+    [MC_OP_MT_NODE_REMOVE] = {"mt_node_remove", MC_CAP_LORA_TX},
+    [MC_OP_MT_REQUEST] = {"mt_request", MC_CAP_LORA_TX},
+    [MC_OP_MT_TRACEROUTE] = {"mt_traceroute", MC_CAP_LORA_TX},
+    [MC_OP_MT_TRACE] = {"mt_trace", MC_CAP_LORA_RX},
+    [MC_OP_MT_ANNOUNCE] = {"mt_announce", MC_CAP_LORA_TX},
+    [MC_OP_MT_CHANNEL] = {"mt_channel", MC_CAP_LORA_RX},
+    [MC_OP_MT_CHANNEL_SET] = {"mt_channel_set", MC_CAP_LORA_TX},
+    [MC_OP_MT_CHANNEL_REMOVE] = {"mt_channel_remove", MC_CAP_LORA_TX},
+    [MC_OP_MT_CHANNEL_URL] = {"mt_channel_url", MC_CAP_LORA_RX},
+    [MC_OP_MT_CHANNEL_IMPORT] = {"mt_channel_import", MC_CAP_LORA_TX},
+    [MC_OP_MT_SEND_CHANNEL] = {"mt_send_channel", MC_CAP_LORA_TX},
+    [MC_OP_MT_SEND_DIRECT] = {"mt_send_direct", MC_CAP_LORA_TX},
+    [MC_OP_MT_MESSAGE] = {"mt_message", MC_CAP_LORA_RX},
+    [MC_OP_MT_MARK_READ] = {"mt_mark_read", MC_CAP_LORA_RX},
+    [MC_OP_MT_MESSAGE_DELETE] = {"mt_message_delete", MC_CAP_LORA_TX},
+    [MC_OP_MT_CHAT_CLEAR] = {"mt_chat_clear", MC_CAP_LORA_TX},
+    [MC_OP_MT_RESEND] = {"mt_resend", MC_CAP_LORA_TX},
+    [MC_OP_MT_CHANNEL_NEW] = {"mt_channel_new", MC_CAP_LORA_TX},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -1248,4 +1272,164 @@ void mc_gate_mem_free(mc_app_t *app, void *ptr)
         return;
     }
     mc_mem_free(&app->quota, ptr);
+}
+
+/* ---- Meshtastic (gate ABI 0.18) ---------------------------------------------- */
+
+#define MT_CALL(op, fn, ...) (s_ops.fn ? s_ops.fn(__VA_ARGS__) : MC_ERR_NOT_SUPPORTED)
+
+static bool mt_text_ok(const char *text)
+{
+    size_t n = text ? strlen(text) : 0;
+    return n > 0 && n <= MC_GATE_MT_TEXT_MAX;
+}
+
+mc_err_t mc_gate_mt_info(mc_app_t *app, mc_gate_mt_info_t *out)
+{
+    ENTER(app, MC_OP_MT_INFO);
+    return out ? MT_CALL(op, mt_info, out) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_prefs(mc_app_t *app, mc_gate_mt_prefs_t *out)
+{
+    ENTER(app, MC_OP_MT_PREFS);
+    return out ? MT_CALL(op, mt_prefs, out) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_set_prefs(mc_app_t *app, const mc_gate_mt_prefs_t *prefs)
+{
+    ENTER(app, MC_OP_MT_SET_PREFS);
+    return prefs ? MT_CALL(op, mt_set_prefs, prefs) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_node(mc_app_t *app, uint32_t index, mc_gate_mt_node_t *out)
+{
+    ENTER(app, MC_OP_MT_NODE);
+    return out ? MT_CALL(op, mt_node, index, out) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_node_find(mc_app_t *app, uint32_t num, mc_gate_mt_node_t *out)
+{
+    ENTER(app, MC_OP_MT_NODE_FIND);
+    return out ? MT_CALL(op, mt_node_find, num, out) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_node_set_flags(mc_app_t *app, uint32_t num, uint32_t flags)
+{
+    ENTER(app, MC_OP_MT_NODE_SET_FLAGS);
+    return MT_CALL(op, mt_node_set_flags, num, (uint8_t)(flags & 0xFF));
+}
+
+mc_err_t mc_gate_mt_node_remove(mc_app_t *app, uint32_t num)
+{
+    ENTER(app, MC_OP_MT_NODE_REMOVE);
+    return MT_CALL(op, mt_node_remove, num);
+}
+
+mc_err_t mc_gate_mt_request(mc_app_t *app, uint32_t num, uint32_t what)
+{
+    ENTER(app, MC_OP_MT_REQUEST);
+    return what <= 1 ? MT_CALL(op, mt_request, num, what) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_traceroute(mc_app_t *app, uint32_t num)
+{
+    ENTER(app, MC_OP_MT_TRACEROUTE);
+    return MT_CALL(op, mt_traceroute, num);
+}
+
+mc_err_t mc_gate_mt_trace(mc_app_t *app, mc_gate_mt_trace_t *out)
+{
+    ENTER(app, MC_OP_MT_TRACE);
+    return out ? MT_CALL(op, mt_trace, out) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_announce(mc_app_t *app)
+{
+    ENTER(app, MC_OP_MT_ANNOUNCE);
+    return MT_CALL(op, mt_announce);
+}
+
+mc_err_t mc_gate_mt_channel(mc_app_t *app, uint32_t slot, mc_gate_mt_channel_t *out)
+{
+    ENTER(app, MC_OP_MT_CHANNEL);
+    return out && slot < MC_GATE_MT_CHANNELS ? MT_CALL(op, mt_channel, (uint8_t)slot, out) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_channel_set(mc_app_t *app, uint32_t slot, const mc_gate_mt_channel_t *ch)
+{
+    ENTER(app, MC_OP_MT_CHANNEL_SET);
+    return ch && slot < MC_GATE_MT_CHANNELS ? MT_CALL(op, mt_channel_set, (uint8_t)slot, ch) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_channel_new(mc_app_t *app, const char *name, uint32_t *slot)
+{
+    ENTER(app, MC_OP_MT_CHANNEL_NEW);
+    size_t n = name ? strlen(name) : 0;
+    return n > 0 && n < MC_GATE_MT_CHANNEL_NAME_MAX ? MT_CALL(op, mt_channel_new, name, slot) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_channel_remove(mc_app_t *app, uint32_t slot)
+{
+    ENTER(app, MC_OP_MT_CHANNEL_REMOVE);
+    return slot < MC_GATE_MT_CHANNELS ? MT_CALL(op, mt_channel_remove, (uint8_t)slot) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_channel_url(mc_app_t *app, uint32_t slot, char *out, size_t size)
+{
+    ENTER(app, MC_OP_MT_CHANNEL_URL);
+    return out && size && slot < MC_GATE_MT_CHANNELS ? MT_CALL(op, mt_channel_url, (uint8_t)slot, out, size)
+                                                     : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_channel_import(mc_app_t *app, const char *url, uint32_t *added)
+{
+    ENTER(app, MC_OP_MT_CHANNEL_IMPORT);
+    if (added) {
+        *added = 0;
+    }
+    return url && strlen(url) < 512 ? MT_CALL(op, mt_channel_import, url, added) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_send_channel(mc_app_t *app, uint32_t slot, const char *text)
+{
+    ENTER(app, MC_OP_MT_SEND_CHANNEL);
+    return slot < MC_GATE_MT_CHANNELS && mt_text_ok(text) ? MT_CALL(op, mt_send_channel, (uint8_t)slot, text)
+                                                          : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_send_direct(mc_app_t *app, uint32_t num, const char *text)
+{
+    ENTER(app, MC_OP_MT_SEND_DIRECT);
+    return mt_text_ok(text) ? MT_CALL(op, mt_send_direct, num, text) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_message(mc_app_t *app, uint32_t index, mc_gate_mt_message_t *out)
+{
+    ENTER(app, MC_OP_MT_MESSAGE);
+    return out ? MT_CALL(op, mt_message, index, out) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_mark_read(mc_app_t *app, uint32_t channel, uint32_t peer)
+{
+    ENTER(app, MC_OP_MT_MARK_READ);
+    return channel <= 0xFF ? MT_CALL(op, mt_mark_read, (uint8_t)channel, peer) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_message_delete(mc_app_t *app, uint32_t seq)
+{
+    ENTER(app, MC_OP_MT_MESSAGE_DELETE);
+    return MT_CALL(op, mt_message_delete, seq);
+}
+
+mc_err_t mc_gate_mt_chat_clear(mc_app_t *app, uint32_t channel, uint32_t peer)
+{
+    ENTER(app, MC_OP_MT_CHAT_CLEAR);
+    return channel <= 0xFF ? MT_CALL(op, mt_chat_clear, (uint8_t)channel, peer) : MC_ERR_INVALID_ARG;
+}
+
+mc_err_t mc_gate_mt_resend(mc_app_t *app, uint32_t seq)
+{
+    ENTER(app, MC_OP_MT_RESEND);
+    return MT_CALL(op, mt_resend, seq);
 }

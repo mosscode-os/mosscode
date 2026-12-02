@@ -29,3 +29,6 @@
 [submodule "apps/app_meshcore"]
 	path = apps/app_meshcore
 	url = https://github.com/mosscode-os/meshcore-app.git
+[submodule "apps/app_meshtastic"]
+	path = apps/app_meshtastic
+	url = https://github.com/mosscode-os/meshtastic-app.git

@@ -60,8 +60,8 @@ bool start_rx()
 
 int16_t begin(const mc_sx1262_lora_t *l, float tcxo)
 {
-    return g_radio->begin(l->freq_mhz, l->bw_khz, l->sf, l->cr, RADIOLIB_SX126X_SYNC_WORD_PRIVATE, l->tx_dbm,
-                          l->preamble, tcxo, false);
+    uint8_t sync = l->sync_word ? l->sync_word : RADIOLIB_SX126X_SYNC_WORD_PRIVATE;
+    return g_radio->begin(l->freq_mhz, l->bw_khz, l->sf, l->cr, sync, l->tx_dbm, l->preamble, tcxo, false);
 }
 
 } // namespace
@@ -105,8 +105,8 @@ extern "C" mc_err_t mc_sx1262_start(const mc_sx1262_config_t *cfg, const mc_sx12
         return MC_ERR_IO;
     }
     g_started = true;
-    MC_LOGI(TAG, "%.3f MHz, BW %.1f kHz, SF%u, CR 4/%u, %d dBm, TCXO %.1f V", (double)lora->freq_mhz,
-            (double)lora->bw_khz, lora->sf, lora->cr, lora->tx_dbm, (double)tcxo);
+    MC_LOGI(TAG, "%.3f MHz, BW %.1f kHz, SF%u, CR 4/%u, %d dBm, sync 0x%02x, TCXO %.1f V", (double)lora->freq_mhz,
+            (double)lora->bw_khz, lora->sf, lora->cr, lora->tx_dbm, lora->sync_word, (double)tcxo);
     return MC_OK;
 }
 

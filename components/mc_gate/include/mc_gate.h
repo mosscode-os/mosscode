@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 17 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 18 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -32,7 +32,8 @@ extern "C" {
                                      built-in text tables, switching (C apps);
                                0.15: keyboard layouts (C apps);
                                0.16: display info and refresh mode (C apps);
-                               0.17: writing files in pieces, canvas page mode (C apps) */
+                               0.17: writing files in pieces, canvas page mode (C apps);
+                               0.18: Meshtastic (C apps), radio set by another app */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
@@ -527,6 +528,180 @@ mc_err_t mc_gate_mesh_command(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_
 mc_err_t mc_gate_mesh_export(mc_app_t *app);
 mc_err_t mc_gate_mesh_import(mc_app_t *app, mc_gate_mesh_import_t *out);
 
+/* ---- Meshtastic (gate ABI 0.18, C apps only) --------------------------------
+ * The Meshtastic node of the OS (service mc_mtastic). Reading needs LORA_RX;
+ * sending, settings, channels and changing nodes need LORA_TX. Nodes are
+ * named by their number ("!%08x"). The structures match the service's. */
+#define MC_GATE_MT_BROADCAST 0xFFFFFFFFu
+#define MC_GATE_MT_LONG_MAX 40
+#define MC_GATE_MT_SHORT_MAX 5
+#define MC_GATE_MT_CHANNEL_NAME_MAX 12
+#define MC_GATE_MT_TEXT_MAX 200
+#define MC_GATE_MT_CHANNELS 4
+#define MC_GATE_MT_DIRECT 0xFF   /* message channel of a direct message */
+#define MC_GATE_MT_GONE 0xFE     /* ... of a removed channel */
+#define MC_GATE_MT_ROUTE_MAX 8
+#define MC_GATE_MT_URL_MAX 200
+
+/* presets (Meshtastic ModemPreset) */
+#define MC_GATE_MT_LONG_FAST 0
+#define MC_GATE_MT_LONG_SLOW 1
+#define MC_GATE_MT_MEDIUM_SLOW 3
+#define MC_GATE_MT_MEDIUM_FAST 4
+#define MC_GATE_MT_SHORT_SLOW 5
+#define MC_GATE_MT_SHORT_FAST 6
+#define MC_GATE_MT_LONG_MODERATE 7
+/* roles */
+#define MC_GATE_MT_ROLE_CLIENT 0
+#define MC_GATE_MT_ROLE_CLIENT_MUTE 1
+/* node flags */
+#define MC_GATE_MT_NF_FAVOURITE 0x01
+#define MC_GATE_MT_NF_IGNORED 0x02
+#define MC_GATE_MT_NF_MUTED 0x04
+/* channel notifications */
+#define MC_GATE_MT_NOTIFY_ALL 0
+#define MC_GATE_MT_NOTIFY_MENTIONS 1
+#define MC_GATE_MT_NOTIFY_NONE 2
+/* message states and flags */
+#define MC_GATE_MT_MSG_IN 0
+#define MC_GATE_MT_MSG_SENT 1
+#define MC_GATE_MT_MSG_DELIVERED 2  /* direct: acknowledged by the recipient */
+#define MC_GATE_MT_MSG_HEARD 3      /* channel: someone passed it on */
+#define MC_GATE_MT_MSG_FAILED 4
+#define MC_GATE_MT_MSGF_UNREAD 0x01
+#define MC_GATE_MT_MSGF_PKI 0x02
+#define MC_GATE_MT_MSGF_MENTION 0x04
+/* traceroute */
+#define MC_GATE_MT_TRACE_IDLE 0
+#define MC_GATE_MT_TRACE_WAITING 1
+#define MC_GATE_MT_TRACE_DONE 2
+#define MC_GATE_MT_TRACE_NO_ANSWER 3
+#define MC_GATE_MT_SNR_UNKNOWN (-128)
+
+typedef struct {
+    uint32_t num;
+    char long_name[MC_GATE_MT_LONG_MAX];
+    char short_name[MC_GATE_MT_SHORT_MAX];
+    uint16_t hw_model;            /* Meshtastic HardwareModel, 0 unknown */
+    uint8_t role;
+    uint8_t flags;                /* MC_GATE_MT_NF_* */
+    bool has_key;                 /* direct messages possible */
+    uint8_t pub[32];
+    uint32_t heard;               /* seconds since 1970 */
+    int8_t snr_x4;
+    int16_t rssi;
+    uint8_t hops;                 /* 0xFF unknown */
+    bool has_pos;
+    int32_t lat_e7, lon_e7;
+    int32_t alt_m;
+    uint32_t pos_time;
+    uint8_t battery;              /* percent, 101 on power, 0 unknown */
+    uint16_t voltage_mv;
+    uint32_t uptime_s;
+    uint8_t chan_util;
+    uint8_t air_util_tx;
+} mc_gate_mt_node_t;
+
+typedef struct {
+    char name[MC_GATE_MT_CHANNEL_NAME_MAX]; /* "" on slot 0: the preset's name */
+    uint8_t psk[32];
+    uint8_t psk_len;              /* 0, 1 (default key + n - 1), 16 or 32 */
+    uint8_t notify;               /* MC_GATE_MT_NOTIFY_* */
+} mc_gate_mt_channel_t;
+
+typedef struct {
+    char long_name[MC_GATE_MT_LONG_MAX];
+    char short_name[MC_GATE_MT_SHORT_MAX];
+    uint8_t preset;
+    uint8_t role;
+    uint8_t hop_limit;            /* 1..7 */
+    int8_t tx_dbm;
+    bool share_position;
+    int32_t lat_e7, lon_e7;
+    int32_t alt_m;
+    uint8_t nodeinfo_hours;       /* 0 = only at start and by hand */
+    bool notify_new_nodes;
+} mc_gate_mt_prefs_t;
+
+typedef struct {
+    uint32_t seq;
+    uint32_t id;
+    uint32_t time;
+    uint8_t channel;              /* slot, MC_GATE_MT_DIRECT or MC_GATE_MT_GONE */
+    uint32_t peer;
+    char peer_name[MC_GATE_MT_LONG_MAX];
+    uint8_t state;
+    uint8_t error;                /* failed: Meshtastic Routing.Error, 0 = no answer */
+    uint8_t attempt;
+    uint8_t hops;
+    int8_t snr_x4;
+    int16_t rssi;
+    uint8_t flags;
+    char text[MC_GATE_MT_TEXT_MAX + 1];
+} mc_gate_mt_message_t;
+
+typedef struct {
+    uint8_t state;
+    uint32_t target;
+    uint32_t rtt_ms;
+    uint8_t n_towards, n_back;
+    uint32_t towards[MC_GATE_MT_ROUTE_MAX];
+    int8_t snr_towards[MC_GATE_MT_ROUTE_MAX + 1];
+    uint32_t back[MC_GATE_MT_ROUTE_MAX];
+    int8_t snr_back[MC_GATE_MT_ROUTE_MAX + 1];
+} mc_gate_mt_trace_t;
+
+typedef struct {
+    bool ready;
+    uint32_t num;
+    char long_name[MC_GATE_MT_LONG_MAX];
+    char short_name[MC_GATE_MT_SHORT_MAX];
+    uint8_t pub[32];
+    uint32_t nodes;
+    uint32_t nodes_online;        /* heard in the last 2 hours */
+    uint32_t messages;
+    uint32_t newest;              /* seq of the newest message */
+    uint32_t freq_khz;
+    uint8_t preset;
+    uint32_t tx_air_ms_hour;      /* own airtime in the last hour */
+    uint32_t duty_limit_ms;       /* allowed per hour */
+    uint32_t relayed;
+} mc_gate_mt_info_t;
+
+/* MC_ERR_NOT_SUPPORTED if Meshtastic is not installed. */
+mc_err_t mc_gate_mt_info(mc_app_t *app, mc_gate_mt_info_t *out);
+mc_err_t mc_gate_mt_prefs(mc_app_t *app, mc_gate_mt_prefs_t *out);
+mc_err_t mc_gate_mt_set_prefs(mc_app_t *app, const mc_gate_mt_prefs_t *prefs);
+/* Node @p index, most recently heard first; MC_ERR_NOT_FOUND past the end. */
+mc_err_t mc_gate_mt_node(mc_app_t *app, uint32_t index, mc_gate_mt_node_t *out);
+mc_err_t mc_gate_mt_node_find(mc_app_t *app, uint32_t num, mc_gate_mt_node_t *out);
+mc_err_t mc_gate_mt_node_set_flags(mc_app_t *app, uint32_t num, uint32_t flags);
+mc_err_t mc_gate_mt_node_remove(mc_app_t *app, uint32_t num);
+/* Asks a node for its NodeInfo (@p what 0) or position (1). */
+mc_err_t mc_gate_mt_request(mc_app_t *app, uint32_t num, uint32_t what);
+mc_err_t mc_gate_mt_traceroute(mc_app_t *app, uint32_t num);
+mc_err_t mc_gate_mt_trace(mc_app_t *app, mc_gate_mt_trace_t *out);
+/* Sends NodeInfo (and the position if shared) now. */
+mc_err_t mc_gate_mt_announce(mc_app_t *app);
+mc_err_t mc_gate_mt_channel(mc_app_t *app, uint32_t slot, mc_gate_mt_channel_t *out);
+mc_err_t mc_gate_mt_channel_set(mc_app_t *app, uint32_t slot, const mc_gate_mt_channel_t *ch);
+/* A new channel with a random key in the first free slot (MC_ERR_FULL if none). */
+mc_err_t mc_gate_mt_channel_new(mc_app_t *app, const char *name, uint32_t *slot);
+mc_err_t mc_gate_mt_channel_remove(mc_app_t *app, uint32_t slot);
+/* The link to share a channel (https://meshtastic.org/e/#...). */
+mc_err_t mc_gate_mt_channel_url(mc_app_t *app, uint32_t slot, char *out, size_t size);
+/* Adds the channels of a link in free slots; @p added counts them. */
+mc_err_t mc_gate_mt_channel_import(mc_app_t *app, const char *url, uint32_t *added);
+mc_err_t mc_gate_mt_send_channel(mc_app_t *app, uint32_t slot, const char *text);
+/* MC_ERR_NOT_FOUND while the node's key is unknown (its NodeInfo is asked for). */
+mc_err_t mc_gate_mt_send_direct(mc_app_t *app, uint32_t num, const char *text);
+/* Message @p index, 0 = newest. */
+mc_err_t mc_gate_mt_message(mc_app_t *app, uint32_t index, mc_gate_mt_message_t *out);
+mc_err_t mc_gate_mt_mark_read(mc_app_t *app, uint32_t channel, uint32_t peer);
+mc_err_t mc_gate_mt_message_delete(mc_app_t *app, uint32_t seq);
+mc_err_t mc_gate_mt_chat_clear(mc_app_t *app, uint32_t channel, uint32_t peer);
+mc_err_t mc_gate_mt_resend(mc_app_t *app, uint32_t seq);
+
 /* ---- Radio settings -------------------------------------------------------
  * Reading needs no capability, changing (for all apps) needs SYSTEM. Nodes
  * hear each other only with the same frequency, bandwidth and spreading
@@ -541,6 +716,7 @@ typedef struct {
     uint32_t rx, tx;       /* packets since boot (get only) */
     int16_t last_rssi;     /* dBm of the last packet (get only) */
     int8_t last_snr;       /* dB (get only) */
+    bool managed;          /* another app (Meshtastic) sets the radio; set fails (get only, ABI 0.18) */
 } mc_gate_radio_t;
 
 mc_err_t mc_gate_radio_get(mc_app_t *app, mc_gate_radio_t *out);

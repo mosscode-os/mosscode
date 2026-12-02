@@ -13,6 +13,8 @@ extern "C" {
 #endif
 
 #define MC_RADIO_MAX_PACKET 255
+#define MC_RADIO_SYNC_PRIVATE 0x12    /* LoRa sync word of MeshCore (0 means this too) */
+#define MC_RADIO_SYNC_MESHTASTIC 0x2B
 
 typedef struct {
     uint32_t freq_khz;  /* e.g. 869618 */
@@ -20,6 +22,7 @@ typedef struct {
     uint8_t sf;         /* spreading factor 7..12 */
     uint8_t cr;         /* coding rate 4/5..4/8 as 5..8 */
     int8_t tx_dbm;      /* transmit power */
+    uint8_t sync_word;  /* LoRa sync word, 0 = MC_RADIO_SYNC_PRIVATE */
     uint16_t preamble;  /* symbols */
 } mc_radio_config_t;
 
@@ -49,8 +52,14 @@ bool mc_radio_ready(void);
 
 void mc_radio_default_config(mc_radio_config_t *out);
 void mc_radio_get_config(mc_radio_config_t *out);
-/** Stores new settings and restarts the radio with them. */
+/** Stores new settings and restarts the radio with them.
+ *  MC_ERR_INVALID_STATE while another service manages the radio (mc_radio_use). */
 mc_err_t mc_radio_set_config(const mc_radio_config_t *cfg);
+/** Runs the radio with @p cfg without storing it (a service with settings of
+ *  its own: Meshtastic); NULL goes back to the stored settings. */
+mc_err_t mc_radio_use(const mc_radio_config_t *cfg);
+/** True while the radio runs with settings given to mc_radio_use(). */
+bool mc_radio_managed(void);
 
 int mc_radio_recv(uint8_t *buf, int size);
 mc_err_t mc_radio_send(const uint8_t *data, int len);

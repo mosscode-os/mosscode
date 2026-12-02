@@ -1,0 +1,4 @@
+# owner: os.mtastic
+# table: mtastic_texts
+# Notifications of the Meshtastic service.
+new_node	Neuer Knoten: {1}	New node: {1}

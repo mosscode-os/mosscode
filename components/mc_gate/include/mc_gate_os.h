@@ -110,6 +110,31 @@ typedef struct {
     mc_err_t (*fs_writer_open)(const char *app_id, const char *name, void **writer);
     mc_err_t (*fs_writer_append)(void *writer, const void *data, size_t len);
     mc_err_t (*fs_writer_close)(void *writer, bool commit);
+    /* Meshtastic (gate ABI 0.18). */
+    mc_err_t (*mt_info)(mc_gate_mt_info_t *out);
+    mc_err_t (*mt_prefs)(mc_gate_mt_prefs_t *out);
+    mc_err_t (*mt_set_prefs)(const mc_gate_mt_prefs_t *prefs);
+    mc_err_t (*mt_node)(uint32_t index, mc_gate_mt_node_t *out);
+    mc_err_t (*mt_node_find)(uint32_t num, mc_gate_mt_node_t *out);
+    mc_err_t (*mt_node_set_flags)(uint32_t num, uint8_t flags);
+    mc_err_t (*mt_node_remove)(uint32_t num);
+    mc_err_t (*mt_request)(uint32_t num, uint32_t what);
+    mc_err_t (*mt_traceroute)(uint32_t num);
+    mc_err_t (*mt_trace)(mc_gate_mt_trace_t *out);
+    mc_err_t (*mt_announce)(void);
+    mc_err_t (*mt_channel)(uint8_t slot, mc_gate_mt_channel_t *out);
+    mc_err_t (*mt_channel_set)(uint8_t slot, const mc_gate_mt_channel_t *ch);
+    mc_err_t (*mt_channel_new)(const char *name, uint32_t *slot);
+    mc_err_t (*mt_channel_remove)(uint8_t slot);
+    mc_err_t (*mt_channel_url)(uint8_t slot, char *out, size_t size);
+    mc_err_t (*mt_channel_import)(const char *url, uint32_t *added);
+    mc_err_t (*mt_send_channel)(uint8_t slot, const char *text);
+    mc_err_t (*mt_send_direct)(uint32_t num, const char *text);
+    mc_err_t (*mt_message)(uint32_t index, mc_gate_mt_message_t *out);
+    mc_err_t (*mt_mark_read)(uint8_t channel, uint32_t peer);
+    mc_err_t (*mt_message_delete)(uint32_t seq);
+    mc_err_t (*mt_chat_clear)(uint8_t channel, uint32_t peer);
+    mc_err_t (*mt_resend)(uint32_t seq);
 
     /* User interface, provided by the shell (a callback the higher layer registers). */
     mc_err_t (*ui_add)(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id);
@@ -237,6 +262,30 @@ typedef enum {
     MC_OP_FS_WRITER_APPEND,
     MC_OP_FS_WRITER_CLOSE,
     MC_OP_CANVAS_PAGES,
+    MC_OP_MT_INFO,
+    MC_OP_MT_PREFS,
+    MC_OP_MT_SET_PREFS,
+    MC_OP_MT_NODE,
+    MC_OP_MT_NODE_FIND,
+    MC_OP_MT_NODE_SET_FLAGS,
+    MC_OP_MT_NODE_REMOVE,
+    MC_OP_MT_REQUEST,
+    MC_OP_MT_TRACEROUTE,
+    MC_OP_MT_TRACE,
+    MC_OP_MT_ANNOUNCE,
+    MC_OP_MT_CHANNEL,
+    MC_OP_MT_CHANNEL_SET,
+    MC_OP_MT_CHANNEL_REMOVE,
+    MC_OP_MT_CHANNEL_URL,
+    MC_OP_MT_CHANNEL_IMPORT,
+    MC_OP_MT_SEND_CHANNEL,
+    MC_OP_MT_SEND_DIRECT,
+    MC_OP_MT_MESSAGE,
+    MC_OP_MT_MARK_READ,
+    MC_OP_MT_MESSAGE_DELETE,
+    MC_OP_MT_CHAT_CLEAR,
+    MC_OP_MT_RESEND,
+    MC_OP_MT_CHANNEL_NEW,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

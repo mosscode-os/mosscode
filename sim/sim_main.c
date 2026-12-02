@@ -225,6 +225,8 @@ static bool s_demo_failed;
 
 /* Depth first: the @p nth shown label (or input by its placeholder) whose text
  * starts with @p want. */
+static bool s_contains; /* find_in: the text anywhere in a label, not only at its start */
+
 static lv_obj_t *find_in(lv_obj_t *o, const char *want, int *nth)
 {
     if (lv_obj_is_hidden(o)) {
@@ -236,7 +238,7 @@ static lv_obj_t *find_in(lv_obj_t *o, const char *want, int *nth)
     } else if (lv_obj_check_type(o, &lv_textarea_class)) {
         t = lv_textarea_get_placeholder_text(o);
     }
-    if (t && strncmp(t, want, strlen(want)) == 0 && (*nth)-- == 0) {
+    if (t && (s_contains ? strstr(t, want) != NULL : strncmp(t, want, strlen(want)) == 0) && (*nth)-- == 0) {
         return o;
     }
     for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
@@ -347,6 +349,15 @@ static bool wait_text(const char *want, int max_ms, bool scroll)
     }
     settle();
     return o != NULL;
+}
+
+/* As wait_text, for a text anywhere in a label (a state in a caption). */
+static bool wait_contains(const char *want, int max_ms)
+{
+    s_contains = true;
+    bool r = wait_text(want, max_ms, false);
+    s_contains = false;
+    return r;
 }
 
 /* Page caches of the reader on the card. */
@@ -880,6 +891,7 @@ static void run_demo(bool headless)
     /* Keyboards: a keyboard pack from the store, switched on in the settings;
      * the keyboard key changes to it, its own layer brings ł. */
     tap_text("Store");
+    tap_text("Nächste Seite"); /* six apps per page; the built-in ones come first */
     tap_text("Tastatur Polnisch");
     tap_text("Installieren");
     confirm_install();
@@ -985,6 +997,71 @@ static void run_demo(bool headless)
     }
     back_home();
     printf("device test: done\n");
+
+    /* Meshtastic instead of MeshCore: installed from the store (MeshCore goes,
+     * keeping its data), then chats with the Meshtastic echo partner. */
+    tap_text("Store");
+    tap_text("Meshtastic");
+    shot(); /* 61 Meshtastic in the store */
+    tap_text("Installieren");
+    confirm_install();
+    back_home();
+    settle();
+    shot(); /* 62 home with Meshtastic instead of MeshCore */
+    tap_text("Meshtastic");
+    /* our NodeInfo goes out 5 s after the start; the echo answers and greets */
+    wait_text("Knoten (1)", 20000, false);
+    wait_contains("willkommen", 10000);
+    settle();
+    shot(); /* 63 Meshtastic: chats */
+    tap_text("LongFast");
+    tap_text("Nachricht an alle");
+    type("moin moos\n");
+    wait_contains("weitergegeben", 15000); /* the echo passed it on */
+    shot(); /* 64 the public channel */
+    tap_text("← Chats");
+    tap_text("Knoten (1)");
+    shot(); /* 65 nodes */
+    tap_text("Moos-Echo");
+    tap_text("Traceroute");
+    wait_text("Hin:", 20000, true);
+    scroll_to("Antwort nach");
+    shot(); /* 66 node details with the traceroute */
+    scroll_to("Nachricht schreiben");
+    tap_text("Nachricht schreiben");
+    tap_text("Nachricht");
+    type("hallo echo\n");
+    wait_text("Echo: hallo echo", 20000, false);
+    wait_contains("zugestellt", 10000);
+    shot(); /* 67 direct chat, end-to-end encrypted */
+    tap_text("hallo echo");
+    shot(); /* 68 message details */
+    tap_text("← Zurück");
+    tap_text("← Chats");
+    tap_text("Kanal hinzufügen");
+    tap_text("Name (bis");
+    type("moos\n");
+    wait_text("Mit der Meshtastic-App scannen", 3000, true);
+    shot(); /* 69 a new channel, shared as QR code */
+    back_home();
+    tap_text("Meshtastic");
+    tap_text("Einstellungen");
+    scroll_to("Pakete anderer weiterleiten");
+    shot(); /* 70 settings: preset, relaying, hops */
+    tap_text("Voreinstellung");
+    tap_text("MediumFast");
+    wait_contains("Neu: MediumFast", 3000);
+    mc_radio_config_t rc;
+    mc_radio_get_config(&rc);
+    if (rc.sf != 9 || rc.sync_word != MC_RADIO_SYNC_MESHTASTIC) {
+        fprintf(stderr, "demo: the preset did not move the radio\n");
+        s_demo_failed = true;
+    }
+    tap_text("Voreinstellung");
+    shot(); /* 71 presets */
+    tap_text("LongFast");
+    back_home();
+    printf("meshtastic: done\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }

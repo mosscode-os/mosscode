@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 #include "app_reader.h"
 #include "app_hello.h"
 #include "app_meshcore.h"
+#include "app_meshtastic.h"
 #include "app_notes.h"
 #include "app_settings.h"
 #include "app_store.h"
@@ -26,6 +28,7 @@
 #include "mc_tasks.h"
 #include "mc_mem.h"
 #include "mc_mesh.h"
+#include "mc_mtastic.h"
 #include "mc_notify.h"
 #include "mc_pkg.h"
 #include "mc_settings.h"
@@ -470,6 +473,202 @@ static mc_err_t mesh_channel_remove(uint32_t slot)
     return mc_mesh_channel_remove((uint8_t)slot);
 }
 
+
+/* Meshtastic: the gate's structures are the service's, field for field
+ * (checked here), so they are copied as a whole. */
+#define SAME_FIELD(a, b, f)                                                                         \
+    _Static_assert(offsetof(a, f) == offsetof(b, f) && sizeof(((a *)0)->f) == sizeof(((b *)0)->f), \
+                   #a "." #f)
+_Static_assert(sizeof(mc_gate_mt_node_t) == sizeof(mc_mt_node_t), "mc_gate_mt_node_t");
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, num);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, long_name);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, short_name);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, hw_model);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, role);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, flags);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, has_key);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, pub);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, heard);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, snr_x4);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, rssi);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, hops);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, has_pos);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, lat_e7);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, lon_e7);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, alt_m);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, pos_time);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, battery);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, voltage_mv);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, uptime_s);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, chan_util);
+SAME_FIELD(mc_gate_mt_node_t, mc_mt_node_t, air_util_tx);
+_Static_assert(sizeof(mc_gate_mt_channel_t) == sizeof(mc_mt_channel_t), "mc_gate_mt_channel_t");
+SAME_FIELD(mc_gate_mt_channel_t, mc_mt_channel_t, name);
+SAME_FIELD(mc_gate_mt_channel_t, mc_mt_channel_t, psk);
+SAME_FIELD(mc_gate_mt_channel_t, mc_mt_channel_t, psk_len);
+SAME_FIELD(mc_gate_mt_channel_t, mc_mt_channel_t, notify);
+_Static_assert(sizeof(mc_gate_mt_prefs_t) == sizeof(mc_mt_prefs_t), "mc_gate_mt_prefs_t");
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, long_name);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, short_name);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, preset);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, role);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, hop_limit);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, tx_dbm);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, share_position);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, lat_e7);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, lon_e7);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, alt_m);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, nodeinfo_hours);
+SAME_FIELD(mc_gate_mt_prefs_t, mc_mt_prefs_t, notify_new_nodes);
+_Static_assert(sizeof(mc_gate_mt_message_t) == sizeof(mc_mt_message_t), "mc_gate_mt_message_t");
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, seq);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, id);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, time);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, channel);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, peer);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, peer_name);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, state);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, error);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, attempt);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, hops);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, snr_x4);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, rssi);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, flags);
+SAME_FIELD(mc_gate_mt_message_t, mc_mt_message_t, text);
+_Static_assert(sizeof(mc_gate_mt_trace_t) == sizeof(mc_mt_trace_t), "mc_gate_mt_trace_t");
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, state);
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, target);
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, rtt_ms);
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, n_towards);
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, n_back);
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, towards);
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, snr_towards);
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, back);
+SAME_FIELD(mc_gate_mt_trace_t, mc_mt_trace_t, snr_back);
+_Static_assert(sizeof(mc_gate_mt_info_t) == sizeof(mc_mt_info_t), "mc_gate_mt_info_t");
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, ready);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, num);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, long_name);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, short_name);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, pub);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, nodes);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, nodes_online);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, messages);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, newest);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, freq_khz);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, preset);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, tx_air_ms_hour);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, duty_limit_ms);
+SAME_FIELD(mc_gate_mt_info_t, mc_mt_info_t, relayed);
+
+static mc_err_t mt_ready_err(void)
+{
+    return mc_mt_ready() ? MC_OK : MC_ERR_NOT_SUPPORTED;
+}
+
+static mc_err_t mt_info(mc_gate_mt_info_t *out)
+{
+    mc_mt_info_t i;
+    mc_mt_info(&i);
+    memcpy(out, &i, sizeof(i));
+    return i.num ? MC_OK : MC_ERR_NOT_SUPPORTED;
+}
+
+static mc_err_t mt_prefs(mc_gate_mt_prefs_t *out)
+{
+    mc_mt_prefs_t p;
+    mc_mt_get_prefs(&p);
+    memcpy(out, &p, sizeof(p));
+    return mt_ready_err();
+}
+
+static mc_err_t mt_set_prefs(const mc_gate_mt_prefs_t *in)
+{
+    mc_mt_prefs_t p;
+    memcpy(&p, in, sizeof(p));
+    return mc_mt_set_prefs(&p);
+}
+
+static mc_err_t mt_node(uint32_t index, mc_gate_mt_node_t *out)
+{
+    mc_mt_node_t n;
+    mc_err_t err = mc_mt_node_get(index, &n);
+    if (err == MC_OK) {
+        memcpy(out, &n, sizeof(n));
+    }
+    return err;
+}
+
+static mc_err_t mt_node_find(uint32_t num, mc_gate_mt_node_t *out)
+{
+    mc_mt_node_t n;
+    mc_err_t err = mc_mt_node_find(num, &n);
+    if (err == MC_OK) {
+        memcpy(out, &n, sizeof(n));
+    }
+    return err;
+}
+
+static mc_err_t mt_request(uint32_t num, uint32_t what)
+{
+    return what == 0 ? mc_mt_request_info(num) : mc_mt_request_position(num);
+}
+
+static mc_err_t mt_trace(mc_gate_mt_trace_t *out)
+{
+    mc_mt_trace_t t;
+    mc_mt_trace(&t);
+    memcpy(out, &t, sizeof(t));
+    return MC_OK;
+}
+
+static mc_err_t mt_channel(uint8_t slot, mc_gate_mt_channel_t *out)
+{
+    mc_mt_channel_t c;
+    mc_err_t err = mc_mt_channel_get(slot, &c);
+    if (err == MC_OK) {
+        memcpy(out, &c, sizeof(c));
+    }
+    return err;
+}
+
+static mc_err_t mt_channel_set(uint8_t slot, const mc_gate_mt_channel_t *in)
+{
+    mc_mt_channel_t c;
+    memcpy(&c, in, sizeof(c));
+    return mc_mt_channel_set(slot, &c);
+}
+
+static mc_err_t mt_channel_new(const char *name, uint32_t *slot)
+{
+    uint8_t s = 0;
+    mc_err_t err = mc_mt_channel_new(name, &s);
+    if (slot) {
+        *slot = s;
+    }
+    return err;
+}
+
+static mc_err_t mt_channel_import(const char *url, uint32_t *added)
+{
+    uint8_t n = 0;
+    mc_err_t err = mc_mt_channel_import(url, &n);
+    if (added) {
+        *added = n;
+    }
+    return err;
+}
+
+static mc_err_t mt_message(uint32_t index, mc_gate_mt_message_t *out)
+{
+    mc_mt_message_t m;
+    mc_err_t err = mc_mt_message_get(index, &m);
+    if (err == MC_OK) {
+        memcpy(out, &m, sizeof(m));
+    }
+    return err;
+}
+
 static mc_err_t radio_get(mc_gate_radio_t *out)
 {
     mc_radio_config_t c;
@@ -487,6 +686,7 @@ static mc_err_t radio_get(mc_gate_radio_t *out)
         .tx = st.tx,
         .last_rssi = (int16_t)st.last_rssi,
         .last_snr = (int8_t)st.last_snr,
+        .managed = mc_radio_managed(),
     };
     return MC_OK;
 }
@@ -499,6 +699,7 @@ static mc_err_t radio_set(const mc_gate_radio_t *in)
         .sf = in->sf,
         .cr = in->cr,
         .tx_dbm = in->tx_dbm,
+        .sync_word = MC_RADIO_SYNC_PRIVATE,
         .preamble = in->sf <= 8 ? 32 : 16, /* as MeshCore */
     };
     return mc_radio_set_config(&c);
@@ -557,10 +758,11 @@ static const mc_shell_app_t s_builtin_apps[] = {
 };
 
 /* ---- optional built-in apps -------------------------------------------------
- * Built-in apps that are installed by default but can be removed in the store
- * and installed there again: the radio chat (MeshCore now; Meshtastic is to
- * take its place on the radio later). The ids of removed ones are stored;
- * they are neither registered nor is their service started at boot. */
+ * Built-in apps that can be installed and removed in the store: the radio
+ * chats MeshCore (installed by default) and Meshtastic (not). Only one radio
+ * app at a time: installing one removes the other, keeping its data. The ids
+ * of removed default apps and of added optional ones are stored; apps not
+ * installed are neither registered nor is their service started at boot. */
 
 typedef struct {
     mc_shell_app_t app;
@@ -568,6 +770,8 @@ typedef struct {
     mc_err_t (*start)(void); /* its service: start, or start again */
     void (*stop)(void);
     void (*erase)(void);     /* its service's data, when removed without keeping data */
+    bool default_off;        /* not installed until the user installs it */
+    bool radio;              /* uses the LoRa radio: one at a time */
 } optional_app_t;
 
 /* The battery for answers to a ping (0: unknown). */
@@ -601,6 +805,39 @@ static void meshcore_erase(void)
     mc_mesh_erase_data();
 }
 
+static uint8_t battery_percent(void)
+{
+    mc_power_battery_t b;
+    if (mc_power_battery(&b) != MC_OK || b.percent < 0) {
+        return 0;
+    }
+    return b.charging == 1 ? 101 : (uint8_t)(b.percent > 100 ? 100 : b.percent < 1 ? 1 : b.percent);
+}
+
+static mc_err_t meshtastic_start(void)
+{
+    if (!mc_radio_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_err_t err = mc_mt_restart();
+    if (err == MC_ERR_NOT_SUPPORTED) { /* first start since boot */
+        mc_mt_config_t c = {
+            .owner_app = app_meshtastic_manifest.id, .battery_percent = battery_percent, .battery_mv = battery_mv};
+        err = mc_mt_init(&c);
+    }
+    return err;
+}
+
+static void meshtastic_stop(void)
+{
+    mc_mt_stop();
+}
+
+static void meshtastic_erase(void)
+{
+    mc_mt_erase_data();
+}
+
 static const optional_app_t s_optional[] = {
     {
         .app = {.manifest = &app_meshcore_manifest, .main = app_meshcore_main},
@@ -608,54 +845,109 @@ static const optional_app_t s_optional[] = {
         .start = meshcore_start,
         .stop = meshcore_stop,
         .erase = meshcore_erase,
+        .radio = true,
+    },
+    {
+        .app = {.manifest = &app_meshtastic_manifest, .main = app_meshtastic_main},
+        .description = T_MESHTASTIC_DESCRIPTION,
+        .start = meshtastic_start,
+        .stop = meshtastic_stop,
+        .erase = meshtastic_erase,
+        .default_off = true,
+        .radio = true,
     },
 };
 #define OPTIONAL_N (sizeof(s_optional) / sizeof(s_optional[0]))
 
 static const char *BOOT_OWNER = "os.boot";
-static char s_removed[256]; /* ids of removed optional apps, each with its NUL */
-static size_t s_removed_len;
+
+/* A stored list of app ids, each with its NUL. */
+typedef struct {
+    const char *key;
+    char ids[256];
+    size_t len;
+} id_list_t;
+
+static id_list_t s_removed = {.key = "removed"}; /* default apps the user removed */
+static id_list_t s_added = {.key = "added"};     /* default-off apps the user installed */
+
+static void list_load(id_list_t *l)
+{
+    size_t len = sizeof(l->ids) - 1;
+    l->len = mc_settings_get(BOOT_OWNER, l->key, l->ids, &len) == MC_OK ? len : 0;
+    l->ids[l->len] = '\0';
+}
 
 static void removed_load(void)
 {
-    size_t len = sizeof(s_removed) - 1;
-    s_removed_len = mc_settings_get(BOOT_OWNER, "removed", s_removed, &len) == MC_OK ? len : 0;
-    s_removed[s_removed_len] = '\0';
+    list_load(&s_removed);
+    list_load(&s_added);
 }
 
-static bool is_removed(const char *id)
+static bool listed(const id_list_t *l, const char *id)
 {
-    for (size_t o = 0; o < s_removed_len; o += strlen(s_removed + o) + 1) {
-        if (strcmp(s_removed + o, id) == 0) {
+    for (size_t o = 0; o < l->len; o += strlen(l->ids + o) + 1) {
+        if (strcmp(l->ids + o, id) == 0) {
             return true;
         }
     }
     return false;
 }
 
-static void set_removed(const char *id, bool removed)
+static void list_set(id_list_t *l, const char *id, bool in)
 {
-    char list[sizeof(s_removed)];
+    char list[sizeof(l->ids)];
     size_t n = 0;
-    for (size_t o = 0; o < s_removed_len; o += strlen(s_removed + o) + 1) {
-        size_t l = strlen(s_removed + o) + 1;
-        if (strcmp(s_removed + o, id) != 0) {
-            memcpy(list + n, s_removed + o, l);
-            n += l;
+    for (size_t o = 0; o < l->len; o += strlen(l->ids + o) + 1) {
+        size_t k = strlen(l->ids + o) + 1;
+        if (strcmp(l->ids + o, id) != 0) {
+            memcpy(list + n, l->ids + o, k);
+            n += k;
         }
     }
-    size_t l = strlen(id) + 1;
-    if (removed && n + l < sizeof(list)) {
-        memcpy(list + n, id, l);
-        n += l;
+    size_t k = strlen(id) + 1;
+    if (in && n + k < sizeof(list)) {
+        memcpy(list + n, id, k);
+        n += k;
     }
-    memcpy(s_removed, list, n);
-    s_removed_len = n;
-    s_removed[n] = '\0';
+    memcpy(l->ids, list, n);
+    l->len = n;
+    l->ids[n] = '\0';
     if (n) {
-        mc_settings_set(BOOT_OWNER, "removed", s_removed, n);
+        mc_settings_set(BOOT_OWNER, l->key, l->ids, n);
     } else {
-        mc_settings_erase(BOOT_OWNER, "removed");
+        mc_settings_erase(BOOT_OWNER, l->key);
+    }
+}
+
+static bool installed(const optional_app_t *o)
+{
+    const char *id = o->app.manifest->id;
+    return o->default_off ? listed(&s_added, id) : !listed(&s_removed, id);
+}
+
+static void set_installed(const optional_app_t *o, bool on)
+{
+    const char *id = o->app.manifest->id;
+    if (o->default_off) {
+        list_set(&s_added, id, on);
+    } else {
+        list_set(&s_removed, id, !on);
+    }
+}
+
+/* Only one radio app: if the stored state says otherwise, the first one wins. */
+static void radio_apps_check(void)
+{
+    bool have = false;
+    for (size_t i = 0; i < OPTIONAL_N; i++) {
+        const optional_app_t *o = &s_optional[i];
+        if (o->radio && installed(o)) {
+            if (have) {
+                set_installed(o, false);
+            }
+            have = true;
+        }
     }
 }
 
@@ -673,16 +965,16 @@ static const optional_app_t *optional_find(const char *id)
 static void optional_entry(const optional_app_t *o, mc_store_entry_t *out)
 {
     const mc_app_manifest_t *m = o->app.manifest;
-    bool installed = !is_removed(m->id);
+    bool installed_now = installed(o);
     memset(out, 0, sizeof(*out));
     snprintf(out->id, sizeof(out->id), "%s", m->id);
     mc_text_copy(out->name, sizeof(out->name), mc_shell_display_name(m));
     snprintf(out->version, sizeof(out->version), "%s", m->version);
-    snprintf(out->installed, sizeof(out->installed), "%s", installed ? m->version : "");
+    snprintf(out->installed, sizeof(out->installed), "%s", installed_now ? m->version : "");
     mc_text_copy(out->category, sizeof(out->category), mc_lang_text(&boot_texts, T_STORE_BUILTIN));
     mc_text_copy(out->description, sizeof(out->description), mc_lang_text(&boot_texts, o->description));
     out->caps = m->caps;
-    out->state = installed ? MC_STORE_INSTALLED : MC_STORE_AVAILABLE;
+    out->state = installed_now ? MC_STORE_INSTALLED : MC_STORE_AVAILABLE;
     out->verified = true;
 }
 
@@ -698,7 +990,7 @@ static mc_err_t store_entry(uint32_t i, mc_store_entry_t *out)
 static mc_err_t store_installed(uint32_t i, mc_store_entry_t *out)
 {
     for (size_t k = 0; k < OPTIONAL_N; k++) {
-        if (!is_removed(s_optional[k].app.manifest->id) && i-- == 0) {
+        if (installed(&s_optional[k]) && i-- == 0) {
             optional_entry(&s_optional[k], out);
             return MC_OK;
         }
@@ -712,14 +1004,35 @@ static mc_err_t store_install(const char *id)
     if (!o) {
         return mc_pkg_store_install(id);
     }
-    if (!is_removed(id)) {
+    if (installed(o)) {
         return MC_OK;
+    }
+    /* another radio app gives up the radio, keeping its data */
+    for (size_t i = 0; o->radio && i < OPTIONAL_N; i++) {
+        const optional_app_t *r = &s_optional[i];
+        if (r != o && r->radio && installed(r) && mc_shell_running(r->app.manifest->id)) {
+            return MC_ERR_INVALID_STATE;
+        }
+    }
+    for (size_t i = 0; o->radio && i < OPTIONAL_N; i++) {
+        const optional_app_t *r = &s_optional[i];
+        if (r != o && r->radio && installed(r)) {
+            mc_err_t e = mc_shell_unregister(r->app.manifest->id);
+            if (e != MC_OK && e != MC_ERR_NOT_FOUND) {
+                return e;
+            }
+            if (r->stop) {
+                r->stop();
+            }
+            set_installed(r, false);
+            MC_LOGI(TAG, "%s removed for %s, data kept", r->app.manifest->id, id);
+        }
     }
     mc_err_t err = mc_shell_register(&o->app);
     if (err != MC_OK) {
         return err;
     }
-    set_removed(id, false);
+    set_installed(o, true);
     if (o->start && (err = o->start()) != MC_OK) {
         MC_LOGW(TAG, "%s: service did not start: %s", id, mc_err_name(err)); /* the app tells */
     }
@@ -733,7 +1046,7 @@ static mc_err_t store_remove(const char *id, bool keep_data)
     if (!o) {
         return mc_pkg_store_remove(id, keep_data);
     }
-    if (is_removed(id)) {
+    if (!installed(o)) {
         return MC_OK;
     }
     if (mc_shell_running(id)) {
@@ -746,7 +1059,7 @@ static mc_err_t store_remove(const char *id, bool keep_data)
     if (o->stop) {
         o->stop();
     }
-    set_removed(id, true);
+    set_installed(o, false);
     if (!keep_data) {
         if (o->erase) {
             o->erase();
@@ -872,6 +1185,7 @@ void mc_boot(const mc_board_t *board)
     mc_lang_add_listener(lang_keyboard, NULL);
     mc_crash_boot();
     removed_load();
+    radio_apps_check();
 
     if (board && board->panel) {
         err = mc_display_init(board->panel);
@@ -906,7 +1220,7 @@ void mc_boot(const mc_board_t *board)
     }
     for (size_t i = 0; i < OPTIONAL_N; i++) {
         const optional_app_t *o = &s_optional[i];
-        if (!is_removed(o->app.manifest->id) && o->start && (err = o->start()) != MC_OK) {
+        if (installed(o) && o->start && (err = o->start()) != MC_OK) {
             MC_LOGE(TAG, "%s: %s", o->app.manifest->id, mc_err_name(err));
         }
     }
@@ -1004,6 +1318,30 @@ void mc_boot(const mc_board_t *board)
         .fs_writer_open = fs_writer_open,
         .fs_writer_append = fs_writer_append,
         .fs_writer_close = fs_writer_close,
+        .mt_info = mt_info,
+        .mt_prefs = mt_prefs,
+        .mt_set_prefs = mt_set_prefs,
+        .mt_node = mt_node,
+        .mt_node_find = mt_node_find,
+        .mt_node_set_flags = mc_mt_node_set_flags,
+        .mt_node_remove = mc_mt_node_remove,
+        .mt_request = mt_request,
+        .mt_traceroute = mc_mt_traceroute,
+        .mt_trace = mt_trace,
+        .mt_announce = mc_mt_announce,
+        .mt_channel = mt_channel,
+        .mt_channel_set = mt_channel_set,
+        .mt_channel_new = mt_channel_new,
+        .mt_channel_remove = mc_mt_channel_remove,
+        .mt_channel_url = mc_mt_channel_url,
+        .mt_channel_import = mt_channel_import,
+        .mt_send_channel = mc_mt_send_channel,
+        .mt_send_direct = mc_mt_send_direct,
+        .mt_message = mt_message,
+        .mt_mark_read = mc_mt_mark_read,
+        .mt_message_delete = mc_mt_message_delete,
+        .mt_chat_clear = mc_mt_chat_clear,
+        .mt_resend = mc_mt_resend,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {
@@ -1017,7 +1355,7 @@ void mc_boot(const mc_board_t *board)
         }
     }
     for (size_t i = 0; i < OPTIONAL_N; i++) {
-        if (!is_removed(s_optional[i].app.manifest->id)) {
+        if (installed(&s_optional[i])) {
             err = mc_shell_register(&s_optional[i].app);
             if (err != MC_OK) {
                 MC_LOGE(TAG, "cannot register %s: %s", s_optional[i].app.manifest->id, mc_err_name(err));

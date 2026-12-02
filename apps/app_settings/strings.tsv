@@ -36,6 +36,7 @@ radio.invalid	Diese Werte gehen nicht.	These values do not work.
 radio.format	Bitte so eingeben: MHz kHz SF, z. B. 869,618 62,5 8	Please enter: MHz kHz SF, e.g. 869.618 62.5 8
 radio.input	Eigene Werte: MHz kHz SF …	Own values: MHz kHz SF …
 radio.hint	Alle Geräte im Netz brauchen dieselbe Frequenz, Bandbreite und SF.	All devices in the network need the same frequency, bandwidth and SF.
+radio.managed	Den Funk stellt gerade die Meshtastic-App ein (Voreinstellung dort).	The Meshtastic app sets the radio now (preset there).
 radio.power	Sendeleistung	Transmit power
 preset.eu	EU/UK schmal (MeshCore-Standard)	EU/UK narrow (MeshCore default)
 preset.pt	Portugal 868	Portugal 868
