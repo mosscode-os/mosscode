@@ -34,6 +34,10 @@ item.update	{1}\nUpdate {2} → {3}	{1}\nUpdate {2} → {3}
 item.version	{1}\nVersion {2} · {3}	{1}\nVersion {2} · {3}
 list.empty_mine	Keine Apps zum Entfernen.	No apps to remove.
 list.empty	Der Katalog ist leer.	The catalog is empty.
+list.empty_filter	Nichts gefunden. Andere Wörter oder „Alle“ versuchen.	Nothing found. Try other words or “All”.
+search	Suchen …	Search …
+category.all	Alle	All
+category.only	Nur „{1}“	Only “{1}”
 languages	Sprachen	Languages
 keyboards	Tastaturen	Keyboards
 page.prev	← Vorige Seite	← Previous page
@@ -69,3 +73,5 @@ installed	Installiert. Die App ist jetzt auf dem Startbildschirm.	Installed. The
 installed.lang	Installiert. Die Sprache lässt sich in den Einstellungen wählen.	Installed. You can choose the language in Settings.
 installed.keyboard	Installiert. Das Layout lässt sich in den Einstellungen einschalten.	Installed. You can switch the layout on in Settings.
 removed	Entfernt.	Removed.
+rollback	Vorherige Version wiederherstellen	Restore the previous version
+rolled_back	Version {1} ist wieder da. Version {2} bleibt aufgehoben, so lässt sich das rückgängig machen.	Version {1} is back. Version {2} is kept, so this can be undone.

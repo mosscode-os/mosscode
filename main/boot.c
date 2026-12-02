@@ -272,6 +272,7 @@ static mc_err_t mesh_channel_prefs(uint8_t slot, mc_gate_mesh_channel_prefs_t *o
     mc_err_t err = mc_mesh_channel_prefs(slot, &p);
     if (err == MC_OK) {
         *out = (mc_gate_mesh_channel_prefs_t){.notify = p.notify, .keep_days = p.keep_days};
+        memcpy(out->scope, p.scope, sizeof(out->scope));
     }
     return err;
 }
@@ -279,6 +280,7 @@ static mc_err_t mesh_channel_prefs(uint8_t slot, mc_gate_mesh_channel_prefs_t *o
 static mc_err_t mesh_channel_set_prefs(uint8_t slot, const mc_gate_mesh_channel_prefs_t *in)
 {
     mc_mesh_channel_prefs_t p = {.notify = in->notify, .keep_days = in->keep_days};
+    memcpy(p.scope, in->scope, sizeof(p.scope));
     return mc_mesh_channel_set_prefs(slot, &p);
 }
 
@@ -341,6 +343,10 @@ static mc_err_t mesh_probe(mc_gate_mesh_probe_t *out)
 _Static_assert(sizeof(mc_gate_mesh_status_t) == sizeof(mc_mesh_status_t), "status layout");
 _Static_assert(sizeof(mc_gate_mesh_reading_t) == sizeof(mc_mesh_reading_t), "reading layout");
 _Static_assert(MC_GATE_MESH_READINGS_MAX == MC_MESH_READINGS_MAX, "readings");
+_Static_assert(sizeof(mc_gate_mesh_peer_t) == sizeof(mc_mesh_peer_t), "peer layout");
+_Static_assert(MC_GATE_MESH_PEERS_MAX == MC_MESH_PEERS_MAX, "peers");
+_Static_assert(MC_GATE_MESH_SCOPE_MAX == MC_MESH_SCOPE_MAX, "scope");
+_Static_assert((int)MC_GATE_MESH_REMOTE_NEIGHBOURS == (int)MC_MESH_REMOTE_NEIGHBOURS, "remote kinds");
 
 static mc_err_t mesh_remote(mc_gate_mesh_remote_t *out)
 {
@@ -362,6 +368,9 @@ static mc_err_t mesh_remote(mc_gate_mesh_remote_t *out)
     out->n = r.n;
     memcpy(out->readings, r.readings, sizeof(out->readings));
     memcpy(out->text, r.text, sizeof(out->text));
+    out->total = r.total;
+    out->n_peers = r.n_peers;
+    memcpy(out->peers, r.peers, sizeof(out->peers));
     return MC_OK;
 }
 
@@ -1315,6 +1324,7 @@ void mc_boot(const mc_board_t *board)
         .store_installed = store_installed,
         .store_install = store_install,
         .store_remove = store_remove,
+        .store_rollback = mc_pkg_store_rollback,
         .power_info = power_info,
         .power_set_idle = mc_power_set_idle_timeout_s,
         .power_sleep = mc_power_sleep_now,

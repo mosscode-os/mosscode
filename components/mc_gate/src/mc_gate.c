@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <string.h>
 
 #include "mc_gate_os.h"
@@ -151,6 +152,8 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_NFC_BLOCK_WRITE] = {"nfc_block_write", MC_CAP_NFC},
     [MC_OP_NFC_EMULATE] = {"nfc_emulate", MC_CAP_NFC},
     [MC_OP_NFC_EMULATE_STOP] = {"nfc_emulate_stop", MC_CAP_NFC},
+    [MC_OP_UI_SET_IMAGE] = {"ui_set_image", 0},
+    [MC_OP_STORE_ROLLBACK] = {"store_rollback", MC_CAP_INSTALL},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -712,7 +715,7 @@ mc_err_t mc_gate_mesh_session(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_
 mc_err_t mc_gate_mesh_request(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], uint32_t kind)
 {
     ENTER(app, MC_OP_MESH_REQUEST);
-    if (!key || kind < MC_GATE_MESH_REMOTE_STATUS || kind > MC_GATE_MESH_REMOTE_REGIONS) {
+    if (!key || kind < MC_GATE_MESH_REMOTE_STATUS || kind > MC_GATE_MESH_REMOTE_NEIGHBOURS) {
         return MC_ERR_INVALID_ARG;
     }
     return s_ops.mesh_request ? s_ops.mesh_request(key, (uint8_t)kind) : MC_ERR_NOT_SUPPORTED;
@@ -1126,18 +1129,100 @@ mc_err_t mc_gate_store_remove(mc_app_t *app, const char *id, bool keep_data)
     return s_ops.store_remove ? s_ops.store_remove(id, keep_data) : MC_ERR_NOT_SUPPORTED;
 }
 
+mc_err_t mc_gate_store_rollback(mc_app_t *app, const char *id)
+{
+    ENTER(app, MC_OP_STORE_ROLLBACK);
+    if (!mc_app_id_valid(id)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.store_rollback ? s_ops.store_rollback(id) : MC_ERR_NOT_SUPPORTED;
+}
+
+static bool image_size_ok(int32_t w, int32_t h, size_t len)
+{
+    return w > 0 && h > 0 && w <= MC_GATE_IMAGE_MAX_W && h <= MC_GATE_IMAGE_MAX_H &&
+           len >= (size_t)((w + 3) / 4) * (size_t)h;
+}
+
+/* A .mci picture of the package ("asset:") or the data folder ("file:"),
+ * read whole into a buffer the caller frees. */
+static mc_err_t image_load(mc_app_t *app, const char *src, uint8_t **out, int32_t *w, int32_t *h)
+{
+    bool asset = strncmp(src, "asset:", 6) == 0;
+    const char *name = src + (asset ? 6 : 5);
+    uint32_t size = 0;
+    mc_err_t err = asset ? mc_gate_asset_size(app, name, &size) : mc_gate_fs_size(app, MC_FS_AREA_DATA, name, &size);
+    if (err != MC_OK) {
+        return err;
+    }
+    if (size < MC_GATE_IMAGE_HEADER || size > MC_GATE_IMAGE_HEADER + (MC_GATE_IMAGE_MAX_W / 4) * MC_GATE_IMAGE_MAX_H) {
+        return MC_ERR_INVALID_ARG;
+    }
+    uint8_t *buf = malloc(size);
+    if (!buf) {
+        return MC_ERR_NO_MEM;
+    }
+    size_t got = 0;
+    err = asset ? mc_gate_asset_read(app, name, 0, buf, size, &got)
+                : mc_gate_fs_read(app, MC_FS_AREA_DATA, name, 0, buf, size, &got);
+    if (err == MC_OK && got != size) {
+        err = MC_ERR_IO;
+    }
+    if (err == MC_OK) {
+        *w = buf[4] | buf[5] << 8;
+        *h = buf[6] | buf[7] << 8;
+        if (memcmp(buf, "MCI2", 4) != 0 || !image_size_ok(*w, *h, size - MC_GATE_IMAGE_HEADER)) {
+            err = MC_ERR_INVALID_ARG;
+        }
+    }
+    if (err != MC_OK) {
+        free(buf);
+        return err;
+    }
+    *out = buf;
+    return MC_OK;
+}
+
 mc_err_t mc_gate_ui_add(mc_app_t *app, mc_ui_id_t parent, mc_ui_kind_t kind, const char *text, mc_ui_id_t *out_id)
 {
     ENTER(app, MC_OP_UI_ADD);
     if (!s_ops.ui_add) {
         return MC_ERR_NOT_SUPPORTED;
     }
+    uint8_t *img = NULL;
+    int32_t iw = 0, ih = 0;
+    if (kind == MC_UI_IMAGE && text && (strncmp(text, "asset:", 6) == 0 || strncmp(text, "file:", 5) == 0)) {
+        if (!s_ops.ui_set_image) {
+            return MC_ERR_NOT_SUPPORTED;
+        }
+        mc_err_t err = image_load(app, text, &img, &iw, &ih);
+        if (err != MC_OK) {
+            return err;
+        }
+        text = "";
+    }
     mc_ui_id_t id = 0;
     mc_err_t err = s_ops.ui_add(app->manifest->id, parent, kind, text, &id);
+    if (err == MC_OK && img) {
+        err = s_ops.ui_set_image(app->manifest->id, id, iw, ih, img + MC_GATE_IMAGE_HEADER);
+        if (err != MC_OK && s_ops.ui_remove) {
+            s_ops.ui_remove(app->manifest->id, id);
+        }
+    }
+    free(img);
     if (err == MC_OK && out_id) {
         *out_id = id;
     }
     return err;
+}
+
+mc_err_t mc_gate_ui_set_image(mc_app_t *app, mc_ui_id_t id, int32_t w, int32_t h, const void *px, size_t len)
+{
+    ENTER(app, MC_OP_UI_SET_IMAGE);
+    if (!px || !image_size_ok(w, h, len)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.ui_set_image ? s_ops.ui_set_image(app->manifest->id, id, w, h, px) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_ui_set_text(mc_app_t *app, mc_ui_id_t id, const char *text)

@@ -25,6 +25,7 @@
  *          --epd-ms P,F  duration of a partial and a full refresh in ms
  *                     (default 400,2000; with --demo 0,0)
  *          --sd DIR   use the directory DIR as microSD card (/sd)
+ *          --flash DIR  use the directory DIR as the flash storage (/flash)
  *          --catalog-key FILE  trust the catalog key in FILE (64 hex digits,
  *                     as written by "spore keygen")
  * Environment: MC_SIM_RADIO_PORT  UDP port of the simulated radio (default
@@ -456,14 +457,25 @@ static const sim_key_t KEYS[] = {
     {'m', 349, 694}, {' ', 240, 763}, {'\n', 443, 763}, /* newline = OK key */
 };
 
+static void kb_press(const char *label);
+
+/* Types letters, space and OK by tapping; digits and signs (one byte each)
+ * through the symbol layer of the OS keyboard. */
 static void type(const char *text)
 {
     for (const char *c = text; *c; c++) {
-        for (size_t k = 0; k < sizeof(KEYS) / sizeof(KEYS[0]); k++) {
+        bool done = false;
+        for (size_t k = 0; k < sizeof(KEYS) / sizeof(KEYS[0]) && !done; k++) {
             if (KEYS[k].c == *c) {
                 tap(KEYS[k].x, KEYS[k].y);
-                break;
+                done = true;
             }
+        }
+        if (!done) {
+            char key[2] = {*c, '\0'};
+            kb_press("1#");
+            kb_press(key);
+            kb_press("abc");
         }
     }
 }
@@ -651,14 +663,16 @@ static void run_demo(bool headless)
     tap_text("Einstellungen");
     tap_text("Bekannt machen");
     tap_text("6 h"); /* and every 6 hours by itself */
-    /* no GPS: the own position is typed in by hand; digits sit on the
-     * keyboard's symbol layer, which the demo does not type, so it is stored
-     * directly here */
+    /* no GPS: the own position is typed in by hand (digits from the symbol layer) */
+    scroll_to("Breite, Länge");
+    tap_text("Breite, Länge");
+    type("52.52, 13.405\n");
     mc_mesh_prefs_t prefs;
     mc_mesh_get_prefs(&prefs);
-    prefs.lat_e6 = 52520000;
-    prefs.lon_e6 = 13405000;
-    mc_mesh_set_prefs(&prefs);
+    if (prefs.lat_e6 != 52520000 || prefs.lon_e6 != 13405000) {
+        fprintf(stderr, "demo: typed position not taken (%ld, %ld)\n", (long)prefs.lat_e6, (long)prefs.lon_e6);
+        s_demo_failed = true;
+    }
     tap_text("Bereich");
     tap_text("← Chats");
     tap_text("Einstellungen");
@@ -718,6 +732,12 @@ static void run_demo(bool headless)
     tap_text("hallo moos");
     shot(); /* 29 message details */
     tap_text("← Zurück");
+    tap_text("Nachricht"); /* the compose area: a message the radio would cut is kept */
+    for (int i = 0; i < 8; i++) {
+        type("eine lange nachricht ");
+    }
+    type("\n");
+    wait_contains("Zu lang: 168 von", 3000);
     tap_text("← Chats");
     shot(); /* 30 chats */
     tap_text("Positionen");
@@ -733,6 +753,18 @@ static void run_demo(bool headless)
     tap_text("Kanal teilen");
     scroll_to("Mit der MeshCore-App");
     shot(); /* 33 channel as QR code */
+    back_home();
+    tap_text("MeshCore"); /* a hashtag channel: its key comes from the name */
+    tap_text("Kanal hinzufügen");
+    tap_text("#name");
+    type("#moos-test\n");
+    wait_contains("#moos-test", 3000);
+    tap_text("#moos-test"); /* its settings: a scope of its own */
+    scroll_to("Bereich (Region)");
+    tap_text("eigener");
+    tap_text("Bereich, z. B.");
+    type("de-he\n");
+    wait_contains("tragen den Bereich #de-he", 3000);
     back_home();
 
     tap_text("Store"); /* the radio log uses the mesh imports */
@@ -1057,6 +1089,12 @@ static void run_demo(bool headless)
     tap_text("hallo echo");
     shot(); /* 68 message details */
     tap_text("← Zurück");
+    tap_text("Nachricht");
+    for (int i = 0; i < 10; i++) {
+        type("eine lange nachricht ");
+    }
+    type("\n");
+    wait_contains("Zu lang: 210 von höchstens 200", 3000);
     tap_text("← Chats");
     tap_text("Kanal hinzufügen");
     tap_text("Name (bis");
@@ -1197,6 +1235,34 @@ static void run_demo(bool headless)
         s_demo_failed = true;
     }
     shot(); /* 84 home: snoozing */
+
+    /* gate ABI 0.21: the store's search, MeshCore back (Meshtastic goes, its
+     * data stays), a channel with its own scope (home is showing) */
+    tap_text("Store");
+    tap_text("Suchen");
+    type("funk\n");
+    wait_text("Funkbuch", 3000, false);
+    shot(); /* 85 store: search and categories */
+    tap_text("Alle");
+    settle();
+    tap_text("MeshCore");
+    tap_text("Installieren");
+    confirm_install();
+    back_home();
+    settle();
+    tap_text("MeshCore"); /* removed with its data at picture 39: the channel again */
+    tap_text("Kanal hinzufügen");
+    tap_text("#name");
+    type("#moos-test\n");
+    wait_contains("#moos-test", 3000);
+    tap_text("#moos-test");
+    scroll_to("Bereich (Region)");
+    tap_text("eigener");
+    tap_text("Bereich, z. B.");
+    type("de-he\n");
+    scroll_to("Floods dieses Kanals tragen");
+    shot(); /* 86 channel settings: own scope */
+    back_home();
     printf("alarm: done\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
@@ -1300,7 +1366,7 @@ int main(int argc, char **argv)
     int scale = 100, monitor_ppi = 0;
     bool demo = false, headless = false, real_size = false, tour = false;
     const char *lang = NULL;
-    const char *shot = NULL, *sd = NULL, *key_file = NULL, *epd_ms = NULL;
+    const char *shot = NULL, *sd = NULL, *flash = NULL, *key_file = NULL, *epd_ms = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
             scale = atoi(argv[++i]);
@@ -1326,10 +1392,12 @@ int main(int argc, char **argv)
             epd_ms = argv[++i];
         } else if (strcmp(argv[i], "--sd") == 0 && i + 1 < argc) {
             sd = argv[++i];
+        } else if (strcmp(argv[i], "--flash") == 0 && i + 1 < argc) {
+            flash = argv[++i];
         } else if (strcmp(argv[i], "--catalog-key") == 0 && i + 1 < argc) {
             key_file = argv[++i];
         } else {
-            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--tour] [--lang CODE] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--catalog-key FILE]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--tour] [--lang CODE] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--flash DIR] [--catalog-key FILE]\n", argv[0]);
             return 2;
         }
     }
@@ -1386,6 +1454,10 @@ int main(int argc, char **argv)
     }
     if (sd && mc_fs_mount("sd", sd) != MC_OK) {
         fprintf(stderr, "cannot use %s as SD card\n", sd);
+        return 2;
+    }
+    if (flash && mc_fs_mount("flash", flash) != MC_OK) {
+        fprintf(stderr, "cannot use %s as flash storage\n", flash);
         return 2;
     }
     s_wake_lock = SDL_CreateMutex();

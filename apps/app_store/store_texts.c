@@ -36,6 +36,10 @@ static const char *const s_keys[T_COUNT_] = {
     "item.version",
     "list.empty_mine",
     "list.empty",
+    "list.empty_filter",
+    "search",
+    "category.all",
+    "category.only",
     "languages",
     "keyboards",
     "page.prev",
@@ -71,6 +75,8 @@ static const char *const s_keys[T_COUNT_] = {
     "installed.lang",
     "installed.keyboard",
     "removed",
+    "rollback",
+    "rolled_back",
 };
 
 static const char *const s_de[T_COUNT_] = {
@@ -108,6 +114,10 @@ static const char *const s_de[T_COUNT_] = {
     "{1}\nVersion {2} · {3}",
     "Keine Apps zum Entfernen.",
     "Der Katalog ist leer.",
+    "Nichts gefunden. Andere Wörter oder „Alle“ versuchen.",
+    "Suchen …",
+    "Alle",
+    "Nur „{1}“",
     "Sprachen",
     "Tastaturen",
     "← Vorige Seite",
@@ -143,6 +153,8 @@ static const char *const s_de[T_COUNT_] = {
     "Installiert. Die Sprache lässt sich in den Einstellungen wählen.",
     "Installiert. Das Layout lässt sich in den Einstellungen einschalten.",
     "Entfernt.",
+    "Vorherige Version wiederherstellen",
+    "Version {1} ist wieder da. Version {2} bleibt aufgehoben, so lässt sich das rückgängig machen.",
 };
 
 static const char *const s_en[T_COUNT_] = {
@@ -180,6 +192,10 @@ static const char *const s_en[T_COUNT_] = {
     "{1}\nVersion {2} · {3}",
     "No apps to remove.",
     "The catalog is empty.",
+    "Nothing found. Try other words or “All”.",
+    "Search …",
+    "All",
+    "Only “{1}”",
     "Languages",
     "Keyboards",
     "← Previous page",
@@ -215,6 +231,8 @@ static const char *const s_en[T_COUNT_] = {
     "Installed. You can choose the language in Settings.",
     "Installed. You can switch the layout on in Settings.",
     "Removed.",
+    "Restore the previous version",
+    "Version {1} is back. Version {2} is kept, so this can be undone.",
 };
 
 const mc_text_table_t store_texts = {

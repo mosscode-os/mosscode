@@ -543,6 +543,34 @@ void test_store(void)
     CHECK_EQ(mc_pkg_scan(), MC_OK);
     CHECK_EQ(mc_pkg_find("de.test.signed", &pi), MC_OK);
 
+    /* rollback: the previous version comes back, checked; it can be undone */
+    CHECK(entry_of("de.test.signed").has_prev);
+    CHECK_EQ(mc_pkg_store_rollback("de.store.a"), MC_ERR_INVALID_STATE); /* never updated */
+    CHECK_EQ(mc_pkg_store_rollback("de.store.none"), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_pkg_store_rollback("os.mosscode.settings"), MC_ERR_INVALID_ARG);
+    snprintf(s_reg.running, sizeof(s_reg.running), "de.test.signed");
+    CHECK_EQ(mc_pkg_store_rollback("de.test.signed"), MC_ERR_INVALID_STATE);
+    s_reg.running[0] = '\0';
+    CHECK_EQ(mc_pkg_store_rollback("de.test.signed"), MC_OK);
+    CHECK_EQ(mc_pkg_find("de.test.signed", &pi), MC_OK);
+    CHECK_STR(pi.version, "1.0.0");
+    CHECK(pi.verified);
+    CHECK(pi.has_prev);
+    CHECK(registered("de.test.signed"));
+    CHECK_EQ(entry_of("de.test.signed").state, MC_STORE_UPDATE);
+    CHECK_EQ(mc_fs_stat("/sd/apps/de.test.signed/new.spore", &st), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_pkg_store_rollback("de.test.signed"), MC_OK); /* and back */
+    CHECK_EQ(mc_pkg_find("de.test.signed", &pi), MC_OK);
+    CHECK_STR(pi.version, "2.0.0");
+    CHECK(pi.verified);
+    /* a broken previous package changes nothing */
+    CHECK_EQ(mc_fs_write_file("/sd/apps/de.test.signed/.prev/app.spore", "kaputt", 6), MC_OK);
+    CHECK(mc_pkg_store_rollback("de.test.signed") != MC_OK);
+    CHECK_EQ(mc_pkg_find("de.test.signed", &pi), MC_OK);
+    CHECK_STR(pi.version, "2.0.0");
+    CHECK(registered("de.test.signed"));
+    check_manifests();
+
     /* installed list, in id order */
     CHECK_EQ(mc_pkg_store_installed(0, &e), MC_OK);
     CHECK_STR(e.id, "de.store.a");

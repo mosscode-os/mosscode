@@ -16,7 +16,7 @@ static mc_app_t *s_app;
 const mc_app_manifest_t app_store_manifest = {
     .id = "os.mosscode.store",
     .name = "Store",
-    .version = "0.2.0",
+    .version = "0.3.0",
     .caps = MC_CAP_INSTALL | MC_CAP_SD | MC_CAP_NET,
     .psram_kib = 16,
     .stack_kib = 12, /* checking a package runs on this task */
@@ -25,7 +25,7 @@ const mc_app_manifest_t app_store_manifest = {
     .name_text = T_TITLE,
 };
 
-enum { PAGE_SIZE = 6, MAX_IDS = 40 };
+enum { PAGE_SIZE = 6, MAX_IDS = 40, MAX_CATS = 8 };
 
 typedef enum { SCR_BROWSE, SCR_MINE, SCR_DETAIL, SCR_CONFIRM_INSTALL, SCR_CONFIRM_REMOVE } screen_t;
 
@@ -42,6 +42,12 @@ typedef struct {
     char status[96];         /* result of the last action, shown on the detail page */
     /* page buttons and list items */
     mc_ui_id_t items[PAGE_SIZE], prev, next, mine, reload, back_btn, action, remove, confirm, cancel, keep;
+    mc_ui_id_t search, cats, rollback;
+    /* filter of the catalog list: words in name, description or id, and a category */
+    char query[MC_UI_INPUT_BUF];
+    char category[24];
+    char cat_names[MAX_CATS][24]; /* the chips: "all" first, then these */
+    int n_cats;
     uint32_t item_index[PAGE_SIZE];
     int n_items;
 } store_t;
@@ -134,6 +140,72 @@ static void clear(store_t *s)
     s->n_items = 0;
     s->prev = s->next = s->mine = s->reload = s->back_btn = 0;
     s->action = s->remove = s->confirm = s->cancel = s->keep = 0;
+    s->search = s->cats = s->rollback = 0;
+}
+
+/* Lower case for comparing: ASCII and the German capitals Ä Ö Ü. */
+static void lower(char *out, size_t size, const char *in)
+{
+    size_t o = 0;
+    for (const unsigned char *c = (const unsigned char *)in; *c && o + 1 < size; c++) {
+        unsigned char ch = *c;
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = (unsigned char)(ch + 32);
+        } else if (c > (const unsigned char *)in && c[-1] == 0xC3 && (ch == 0x84 || ch == 0x96 || ch == 0x9C)) {
+            ch = (unsigned char)(ch + 0x20); /* Ä Ö Ü -> ä ö ü */
+        }
+        out[o++] = (char)ch;
+    }
+    out[o] = '\0';
+}
+
+/* Every word of the query is in the name, description or id. */
+static bool matches(const store_t *s, const mc_store_entry_t *e)
+{
+    if (s->category[0] && strcmp(e->category, s->category) != 0) {
+        return false;
+    }
+    if (!s->query[0]) {
+        return true;
+    }
+    char hay[32 + 200 + MC_APP_ID_MAX + 4], q[MC_UI_INPUT_BUF], all[sizeof(hay)];
+    snprintf(all, sizeof(all), "%s\n%s\n%s", e->name, e->description, e->id);
+    lower(hay, sizeof(hay), all);
+    lower(q, sizeof(q), s->query);
+    for (char *w = q; *w;) {
+        while (*w == ' ') {
+            w++;
+        }
+        char *end = w;
+        while (*end && *end != ' ') {
+            end++;
+        }
+        char keep = *end;
+        *end = '\0';
+        bool found = !*w || strstr(hay, w) != NULL;
+        *end = keep;
+        if (!found) {
+            return false;
+        }
+        w = end;
+    }
+    return true;
+}
+
+/* Categories of the catalog, in the order they come. */
+static void collect_categories(store_t *s)
+{
+    s->n_cats = 0;
+    mc_store_entry_t e;
+    for (uint32_t i = 0; s->n_cats < MAX_CATS && mc_gate_store_entry(s->app, i, &e) == MC_OK; i++) {
+        bool known = !e.category[0];
+        for (int k = 0; k < s->n_cats && !known; k++) {
+            known = strcmp(s->cat_names[k], e.category) == 0;
+        }
+        if (!known) {
+            snprintf(s->cat_names[s->n_cats++], sizeof(s->cat_names[0]), "%s", e.category);
+        }
+    }
 }
 
 static void load_catalog(store_t *s)
@@ -186,7 +258,7 @@ static void build_list(store_t *s, bool mine)
             if (err != MC_OK) {
                 break;
             }
-            if (section_of(&e) != pass || pos++ < first) {
+            if (section_of(&e) != pass || (!mine && !matches(s, &e)) || pos++ < first) {
                 continue;
             }
             if (s->n_items >= PAGE_SIZE) {
@@ -214,7 +286,10 @@ static void build_list(store_t *s, bool mine)
         }
     }
     if (s->n_items == 0) {
-        add(s, MC_UI_ROOT, MC_UI_TEXT, mine ? T(LIST_EMPTY_MINE) : T(LIST_EMPTY));
+        add(s, MC_UI_ROOT, MC_UI_TEXT,
+            mine                                ? T(LIST_EMPTY_MINE)
+            : s->query[0] || s->category[0] ? T(LIST_EMPTY_FILTER)
+                                                : T(LIST_EMPTY));
     }
     if (s->page > 0) {
         s->prev = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(PAGE_PREV));
@@ -242,6 +317,25 @@ static void show_browse(store_t *s)
             s->load_err == MC_ERR_NOT_FOUND ? T(CATALOG_MISSING)
             : s->load_err == MC_ERR_DENIED ? T(CATALOG_DENIED)
                                            : T(CATALOG_UNREADABLE));
+    }
+    /* search and categories */
+    s->search = add(s, MC_UI_ROOT, MC_UI_INPUT, T(SEARCH));
+    if (s->query[0]) {
+        mc_gate_ui_set_text(s->app, s->search, s->query);
+    }
+    collect_categories(s);
+    if (s->n_cats > 1 || s->category[0] || s->query[0]) {
+        char chips[MAX_CATS * 26 + 32];
+        snprintf(chips, sizeof(chips), "%s", T(CATEGORY_ALL));
+        for (int k = 0; k < s->n_cats; k++) {
+            size_t o = strlen(chips);
+            snprintf(chips + o, sizeof(chips) - o, "|%s", s->cat_names[k]);
+        }
+        s->cats = add(s, MC_UI_ROOT, MC_UI_CHIPS, chips);
+        if (s->category[0]) {
+            mc_text_fmt(t, sizeof(t), T(CATEGORY_ONLY), s->category);
+            add(s, MC_UI_ROOT, MC_UI_TEXT, t);
+        }
     }
     build_list(s, false); /* built-in apps show even without a catalog */
     s->mine = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(MINE));
@@ -297,6 +391,9 @@ static void show_detail(store_t *s)
         s->action = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(UPDATE));
     } else if (e->state == MC_STORE_NEEDS_OS && !e->installed[0]) {
         add(s, MC_UI_ROOT, MC_UI_TEXT, T(ERROR_UNSUPPORTED));
+    }
+    if (e->installed[0] && e->has_prev) {
+        s->rollback = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(ROLLBACK));
     }
     if (e->installed[0]) {
         s->remove = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(REMOVE));
@@ -372,9 +469,17 @@ static void show_list(store_t *s)
 
 /* ---- events ------------------------------------------------------------- */
 
-static void on_click(store_t *s, mc_ui_id_t id)
+static void on_click(store_t *s, mc_ui_id_t id, int32_t value)
 {
-    if (id == s->prev && s->page > 0) {
+    if (id == s->cats && s->cats) { /* chip 0: all (also clears the search), then the categories */
+        snprintf(s->category, sizeof(s->category), "%s",
+                 value > 0 && value <= s->n_cats ? s->cat_names[value - 1] : "");
+        if (value <= 0) {
+            s->query[0] = '\0';
+        }
+        s->page = 0;
+        show_browse(s);
+    } else if (id == s->prev && s->page > 0) {
         s->page--;
         show_list(s);
     } else if (id == s->next) {
@@ -402,6 +507,18 @@ static void on_click(store_t *s, mc_ui_id_t id)
     } else if (id == s->remove) {
         s->status[0] = '\0';
         show_confirm_remove(s);
+    } else if (id == s->rollback) {
+        char was[16];
+        snprintf(was, sizeof(was), "%s", s->cur.installed);
+        mc_gate_ui_set_text(s->app, s->rollback, T(INSTALLING));
+        mc_err_t err = mc_gate_store_rollback(s->app, s->cur.id);
+        refresh_cur(s);
+        if (err == MC_OK) {
+            mc_text_fmt(s->status, sizeof(s->status), T(ROLLED_BACK), s->cur.installed, was);
+        } else {
+            snprintf(s->status, sizeof(s->status), "%s", error_text(err));
+        }
+        show_detail(s);
     } else if (id == s->cancel) {
         show_detail(s);
     } else if (id == s->confirm && s->screen == SCR_CONFIRM_INSTALL) {
@@ -462,7 +579,11 @@ mc_err_t app_store_main(mc_app_t *app)
             break;
         }
         if (ev.kind == MC_UI_EV_CLICK) {
-            on_click(s, ev.id);
+            on_click(s, ev.id, ev.value);
+        } else if (ev.kind == MC_UI_EV_CHANGE && ev.id == s->search && s->search) {
+            mc_gate_ui_get_text(app, s->search, s->query, sizeof(s->query));
+            s->page = 0;
+            show_browse(s);
         } else if (ev.kind == MC_UI_EV_FOREGROUND && s->screen == SCR_BROWSE) {
             show_browse(s); /* apps may have changed meanwhile */
         }

@@ -1,4 +1,4 @@
-/* Gate ABI 0.8 imports: all link, pointers outside memory are refused, and
+/* Gate ABI 0.8 .. 0.21 imports: all link, pointers outside memory are refused, and
  * without capabilities the gate denies. Returns 0 or the failed check. */
 #include "imports.h"
 
@@ -29,6 +29,7 @@ IMPORT(mc_asset_read) int32_t mc_asset_read(const char *name, uint32_t offset, v
 IMPORT(mc_asset_size) int32_t mc_asset_size(const char *name);
 IMPORT(mc_canvas_show) int32_t mc_canvas_show(int32_t on);
 IMPORT(mc_canvas_draw) int32_t mc_canvas_draw(int32_t x, int32_t y, int32_t w, int32_t h, const void *px, uint32_t len);
+IMPORT(mc_ui_set_image) int32_t mc_ui_set_image(int32_t id, int32_t w, int32_t h, const void *px, uint32_t len);
 IMPORT(mc_canvas_fill) int32_t mc_canvas_fill(int32_t x, int32_t y, int32_t w, int32_t h, uint32_t level);
 IMPORT(mc_canvas_flush) int32_t mc_canvas_flush(void);
 /* gate ABI 0.14 */
@@ -43,13 +44,45 @@ IMPORT(mc_nfc_block_read) int32_t mc_nfc_block_read(uint32_t block, const void *
 IMPORT(mc_nfc_block_write) int32_t mc_nfc_block_write(uint32_t block, const void *key, const void *data, uint32_t len);
 IMPORT(mc_nfc_emulate) int32_t mc_nfc_emulate(const void *ndef, uint32_t len);
 IMPORT(mc_nfc_emulate_stop) int32_t mc_nfc_emulate_stop(void);
+/* gate ABI 0.21: mesh details, tools and servers of 0.9 .. 0.11 */
+IMPORT(mc_time_from_epoch) int32_t mc_time_from_epoch(uint32_t epoch, void *out);
+IMPORT(mc_mesh_message_ex) int32_t mc_mesh_message_ex(uint32_t index, void *out);
+IMPORT(mc_mesh_mark_read) int32_t mc_mesh_mark_read(uint32_t channel, const uint8_t *key);
+IMPORT(mc_mesh_message_delete) int32_t mc_mesh_message_delete(uint32_t seq);
+IMPORT(mc_mesh_chat_clear) int32_t mc_mesh_chat_clear(uint32_t channel, const uint8_t *key);
+IMPORT(mc_mesh_resend) int32_t mc_mesh_resend(uint32_t seq);
+IMPORT(mc_mesh_contact_info) int32_t mc_mesh_contact_info(const uint8_t *key, void *out);
+IMPORT(mc_mesh_contact_set_flags) int32_t mc_mesh_contact_set_flags(const uint8_t *key, uint32_t flags);
+IMPORT(mc_mesh_reset_path) int32_t mc_mesh_reset_path(const uint8_t *key);
+IMPORT(mc_mesh_channel_rename) int32_t mc_mesh_channel_rename(uint32_t slot, const char *name);
+IMPORT(mc_mesh_channel_prefs) int32_t mc_mesh_channel_prefs(uint32_t slot, void *out);
+IMPORT(mc_mesh_channel_set_prefs) int32_t mc_mesh_channel_set_prefs(uint32_t slot, const void *prefs);
+IMPORT(mc_mesh_block) int32_t mc_mesh_block(const char *name, int32_t blocked);
+IMPORT(mc_mesh_blocked) int32_t mc_mesh_blocked(uint32_t index, char *name);
+IMPORT(mc_mesh_prefs) int32_t mc_mesh_prefs(void *out);
+IMPORT(mc_mesh_set_prefs) int32_t mc_mesh_set_prefs(const void *prefs);
+IMPORT(mc_mesh_advert_local) int32_t mc_mesh_advert_local(void);
+IMPORT(mc_mesh_self_pub) int32_t mc_mesh_self_pub(uint8_t *out);
+IMPORT(mc_mesh_contact_add) int32_t mc_mesh_contact_add(const uint8_t *pub, const char *name, uint32_t type);
+IMPORT(mc_mesh_set_path) int32_t mc_mesh_set_path(const uint8_t *key, const uint8_t *hashes, uint32_t n);
+IMPORT(mc_mesh_ping) int32_t mc_mesh_ping(const uint8_t *key);
+IMPORT(mc_mesh_trace) int32_t mc_mesh_trace(const uint8_t *key);
+IMPORT(mc_mesh_probe) int32_t mc_mesh_probe(void *out);
+IMPORT(mc_mesh_login) int32_t mc_mesh_login(const uint8_t *key, const char *password);
+IMPORT(mc_mesh_logout) int32_t mc_mesh_logout(const uint8_t *key);
+IMPORT(mc_mesh_session) int32_t mc_mesh_session(const uint8_t *key, void *out);
+IMPORT(mc_mesh_request) int32_t mc_mesh_request(const uint8_t *key, uint32_t kind);
+IMPORT(mc_mesh_remote) int32_t mc_mesh_remote(void *out);
+IMPORT(mc_mesh_command) int32_t mc_mesh_command(const uint8_t *key, const char *text);
+IMPORT(mc_mesh_export) int32_t mc_mesh_export(void);
+IMPORT(mc_mesh_import) int32_t mc_mesh_import(void *out);
 
 #define BAD ((void *)0x20000) /* past the 64 KiB memory */
 #define INVALID (-1)
 #define DENIED (-4)
 #define NOT_SUPPORTED (-7)
 
-static uint8_t buf[256];
+static uint8_t buf[1024]; /* holds the largest struct (mc_mesh_remote_t, 732 bytes) */
 static const uint8_t key[6] = {1, 2, 3, 4, 5, 6};
 
 APP_MAIN
@@ -71,8 +104,37 @@ APP_MAIN
     if (mc_nfc_status(BAD) != INVALID) return 15;
     if (mc_nfc_scan(10, BAD) != INVALID) return 16;
     if (mc_nfc_block_read(4, BAD, buf, 16) != INVALID) return 17;
+    if (mc_time_from_epoch(0, BAD) != INVALID) return 70;
+    if (mc_mesh_message_ex(0, BAD) != INVALID) return 71;
+    if (mc_mesh_mark_read(0xFF, BAD) != INVALID) return 72;
+    if (mc_mesh_chat_clear(0xFF, BAD) != INVALID) return 73;
+    if (mc_mesh_contact_info(BAD, buf) != INVALID) return 74;
+    if (mc_mesh_contact_info(key, BAD) != INVALID) return 75;
+    if (mc_mesh_contact_set_flags(BAD, 1) != INVALID) return 76;
+    if (mc_mesh_reset_path(BAD) != INVALID) return 77;
+    if (mc_mesh_channel_prefs(0, BAD) != INVALID) return 78;
+    if (mc_mesh_channel_set_prefs(0, BAD) != INVALID) return 79;
+    if (mc_mesh_blocked(0, BAD) != INVALID) return 80;
+    if (mc_mesh_prefs(BAD) != INVALID) return 81;
+    if (mc_mesh_set_prefs(BAD) != INVALID) return 82;
+    if (mc_mesh_self_pub(BAD) != INVALID) return 83;
+    if (mc_mesh_contact_add(BAD, "x", 1) != INVALID) return 84;
+    if (mc_mesh_set_path(BAD, buf, 1) != INVALID) return 85;
+    if (mc_mesh_set_path(key, BAD, 1) != INVALID) return 86;
+    if (mc_mesh_ping(BAD) != INVALID) return 87;
+    if (mc_mesh_trace(BAD) != INVALID) return 88;
+    if (mc_mesh_probe(BAD) != INVALID) return 89;
+    if (mc_mesh_login(BAD, "") != INVALID) return 90;
+    if (mc_mesh_logout(BAD) != INVALID) return 91;
+    if (mc_mesh_session(BAD, buf) != INVALID) return 92;
+    if (mc_mesh_session(key, BAD) != INVALID) return 93;
+    if (mc_mesh_request(BAD, 2) != INVALID) return 94;
+    if (mc_mesh_remote(BAD) != INVALID) return 95;
+    if (mc_mesh_command(BAD, "x") != INVALID) return 96;
+    if (mc_mesh_import(BAD) != INVALID) return 97;
     /* a struct that ends past the memory */
     if (mc_mesh_message(0, (void *)(0x10000 - 100)) != INVALID) return 14;
+    if (mc_mesh_remote((void *)(0x10000 - 700)) != INVALID) return 98;
 
     /* no capabilities in the manifest */
     if (mc_frontlight_set(1, 50) != DENIED) return 20;
@@ -109,6 +171,39 @@ APP_MAIN
     if (mc_nfc_block_write(4, key, buf, 4) != DENIED) return 65;
     if (mc_nfc_emulate(buf, 3) != DENIED) return 66;
     if (mc_nfc_emulate_stop() != DENIED) return 67;
+    if (mc_mesh_message_ex(0, buf) != DENIED) return 100;
+    if (mc_mesh_mark_read(0, 0) != DENIED) return 101; /* no key for a channel */
+    if (mc_mesh_mark_read(0xFF, key) != DENIED) return 102;
+    if (mc_mesh_message_delete(1) != DENIED) return 103;
+    if (mc_mesh_chat_clear(0, 0) != DENIED) return 104;
+    if (mc_mesh_resend(1) != DENIED) return 105;
+    if (mc_mesh_contact_info(key, buf) != DENIED) return 106;
+    if (mc_mesh_contact_set_flags(key, 1) != DENIED) return 107;
+    if (mc_mesh_reset_path(key) != DENIED) return 108;
+    if (mc_mesh_channel_rename(1, "x") != DENIED) return 109;
+    if (mc_mesh_channel_prefs(0, buf) != DENIED) return 110;
+    if (mc_mesh_channel_set_prefs(0, buf) != DENIED) return 111;
+    if (mc_mesh_block("x", 1) != DENIED) return 112;
+    if (mc_mesh_blocked(0, (char *)buf) != DENIED) return 113;
+    if (mc_mesh_prefs(buf) != DENIED) return 114;
+    buf[0] = 2; buf[1] = 255; /* arbitrary untrusted bool representations */
+    if (mc_mesh_set_prefs(buf) != DENIED) return 115;
+    if (mc_mesh_advert_local() != DENIED) return 116;
+    if (mc_mesh_self_pub(buf) != DENIED) return 117;
+    if (mc_mesh_contact_add(buf, "x", 1) != DENIED) return 118;
+    if (mc_mesh_set_path(key, buf, 1) != DENIED) return 119;
+    if (mc_mesh_set_path(key, 0, 0) != DENIED) return 120; /* no hashes: direct neighbour */
+    if (mc_mesh_ping(key) != DENIED) return 121;
+    if (mc_mesh_trace(key) != DENIED) return 122;
+    if (mc_mesh_probe(buf) != DENIED) return 123;
+    if (mc_mesh_login(key, "") != DENIED) return 124;
+    if (mc_mesh_logout(key) != DENIED) return 125;
+    if (mc_mesh_session(key, buf) != DENIED) return 126;
+    if (mc_mesh_request(key, 2) != DENIED) return 127;
+    if (mc_mesh_remote(buf) != DENIED) return 128;
+    if (mc_mesh_command(key, "x") != DENIED) return 129;
+    if (mc_mesh_export() != DENIED) return 130;
+    if (mc_mesh_import(buf) != DENIED) return 131;
     /* files of the package need no capability; a test module has none */
     if (mc_asset_size("a.bin") != -6) return 54; /* MC_ERR_NOT_FOUND */
     if (mc_asset_read("a.bin", 0, buf, 16) != -6) return 55;
@@ -126,5 +221,13 @@ APP_MAIN
     if (r != 0 && r != NOT_SUPPORTED) return 40;
     r = mc_radio_get(buf);
     if (r != 0 && r != NOT_SUPPORTED) return 41;
+    r = mc_time_from_epoch(1000000000, buf); /* 2001-09-09 in every time zone */
+    if (r != 0 && r != NOT_SUPPORTED) return 42;
+    if (r == 0 && (buf[0] | buf[1] << 8) != 2001) return 43;
+    /* a picture: the size is checked first; this app has no page */
+    if (mc_ui_set_image(1, 0, 1, buf, 1) != INVALID) return 44;
+    if (mc_ui_set_image(1, 5, 1, buf, 1) != INVALID) return 45; /* a row of 5 pixels needs 2 bytes */
+    r = mc_ui_set_image(1, 5, 1, buf, 2);
+    if (r != NOT_SUPPORTED && r != -2) return 46;
     return 0;
 }

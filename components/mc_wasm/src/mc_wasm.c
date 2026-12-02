@@ -460,6 +460,12 @@ static int32_t n_canvas_draw(wasm_exec_env_t env, int32_t x, int32_t y, int32_t 
     return mc_gate_canvas_draw(app_of(env), x, y, w, h, px, len);
 }
 
+/* gate ABI 0.21: the picture of an image widget (pixels as on the canvas) */
+static int32_t n_ui_set_image(wasm_exec_env_t env, int32_t id, int32_t w, int32_t h, const void *px, uint32_t len)
+{
+    return mc_gate_ui_set_image(app_of(env), (mc_ui_id_t)id, w, h, px, len);
+}
+
 static int32_t n_canvas_fill(wasm_exec_env_t env, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t level)
 {
     return mc_gate_canvas_fill(app_of(env), x, y, w, h, level);
@@ -556,6 +562,244 @@ static int32_t n_nfc_emulate_stop(wasm_exec_env_t env)
     return mc_gate_nfc_emulate_stop(app_of(env));
 }
 
+/* ---- gate ABI 0.21: mesh details (0.9), tools (0.10), servers (0.11) ------
+ * The C app functions of these versions, now also for WebAssembly apps. A key
+ * offset of 0 means no key where the gate allows none (chats on a channel). */
+_Static_assert(sizeof(mc_datetime_t) == 8, "ABI: mc_datetime_t");
+_Static_assert(sizeof(mc_gate_mesh_message_ex_t) == 220, "ABI: mc_mesh_message_ex_t");
+_Static_assert(sizeof(mc_gate_mesh_contact_info_t) == 148, "ABI: mc_mesh_contact_info_t");
+_Static_assert(sizeof(mc_gate_mesh_channel_prefs_t) == 34, "ABI: mc_mesh_channel_prefs_t");
+_Static_assert(sizeof(mc_gate_mesh_prefs_t) == 48, "ABI: mc_mesh_prefs_t");
+_Static_assert(sizeof(mc_gate_mesh_probe_t) == 52, "ABI: mc_mesh_probe_t");
+_Static_assert(sizeof(mc_gate_mesh_reading_t) == 16, "ABI: mc_mesh_reading_t");
+_Static_assert(sizeof(mc_gate_mesh_status_t) == 60, "ABI: mc_mesh_status_t");
+_Static_assert(sizeof(mc_gate_mesh_peer_t) == 12, "ABI: mc_mesh_peer_t");
+_Static_assert(sizeof(mc_gate_mesh_remote_t) == 732, "ABI: mc_mesh_remote_t");
+_Static_assert(sizeof(mc_gate_mesh_session_t) == 8, "ABI: mc_mesh_session_t");
+_Static_assert(sizeof(mc_gate_mesh_import_t) == 8, "ABI: mc_mesh_import_t");
+
+OUT_IMPORT_IDX(n_time_from_epoch, mc_datetime_t, mc_gate_time_from_epoch)
+OUT_IMPORT_IDX(n_mesh_message_ex, mc_gate_mesh_message_ex_t, mc_gate_mesh_message_ex)
+OUT_IMPORT_IDX(n_mesh_channel_prefs, mc_gate_mesh_channel_prefs_t, mc_gate_mesh_channel_prefs)
+OUT_IMPORT(n_mesh_prefs, mc_gate_mesh_prefs_t, mc_gate_mesh_prefs)
+OUT_IMPORT(n_mesh_probe, mc_gate_mesh_probe_t, mc_gate_mesh_probe)
+OUT_IMPORT(n_mesh_remote, mc_gate_mesh_remote_t, mc_gate_mesh_remote)
+OUT_IMPORT(n_mesh_import, mc_gate_mesh_import_t, mc_gate_mesh_import)
+
+/* The key at @p off, NULL for offset 0; false for a bad pointer. */
+static bool mesh_key_opt(wasm_exec_env_t env, uint32_t off, const uint8_t **key)
+{
+    *key = off ? mesh_key(env, off) : NULL;
+    return !off || *key;
+}
+
+static int32_t n_mesh_mark_read(wasm_exec_env_t env, uint32_t channel, uint32_t key_off)
+{
+    const uint8_t *key;
+    if (!mesh_key_opt(env, key_off, &key)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return mc_gate_mesh_mark_read(app_of(env), channel, key);
+}
+
+static int32_t n_mesh_message_delete(wasm_exec_env_t env, uint32_t seq)
+{
+    return mc_gate_mesh_message_delete(app_of(env), seq);
+}
+
+static int32_t n_mesh_chat_clear(wasm_exec_env_t env, uint32_t channel, uint32_t key_off)
+{
+    const uint8_t *key;
+    if (!mesh_key_opt(env, key_off, &key)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return mc_gate_mesh_chat_clear(app_of(env), channel, key);
+}
+
+static int32_t n_mesh_resend(wasm_exec_env_t env, uint32_t seq)
+{
+    return mc_gate_mesh_resend(app_of(env), seq);
+}
+
+static int32_t n_mesh_contact_info(wasm_exec_env_t env, uint32_t key_off, uint32_t off)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    void *out = app_ptr(env, off, sizeof(mc_gate_mesh_contact_info_t));
+    if (!key || !out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_gate_mesh_contact_info_t v;
+    memset(&v, 0, sizeof(v));
+    mc_err_t err = mc_gate_mesh_contact_info(app_of(env), key, &v);
+    if (err == MC_OK) {
+        memcpy(out, &v, sizeof(v));
+    }
+    return err;
+}
+
+static int32_t n_mesh_contact_set_flags(wasm_exec_env_t env, uint32_t key_off, uint32_t flags)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_contact_set_flags(app_of(env), key, flags) : MC_ERR_INVALID_ARG;
+}
+
+static int32_t n_mesh_reset_path(wasm_exec_env_t env, uint32_t key_off)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_reset_path(app_of(env), key) : MC_ERR_INVALID_ARG;
+}
+
+static int32_t n_mesh_channel_rename(wasm_exec_env_t env, uint32_t slot, const char *name)
+{
+    return mc_gate_mesh_channel_rename(app_of(env), slot, name);
+}
+
+static int32_t n_mesh_channel_set_prefs(wasm_exec_env_t env, uint32_t slot, uint32_t off)
+{
+    const void *in = app_ptr(env, off, sizeof(mc_gate_mesh_channel_prefs_t));
+    if (!in) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_gate_mesh_channel_prefs_t p; /* bytes only: a copy is safe */
+    memcpy(&p, in, sizeof(p));
+    return mc_gate_mesh_channel_set_prefs(app_of(env), slot, &p);
+}
+
+static int32_t n_mesh_block(wasm_exec_env_t env, const char *name, int32_t blocked)
+{
+    return mc_gate_mesh_block(app_of(env), name, blocked != 0);
+}
+
+/* @p off: 32 bytes for the name. */
+static int32_t n_mesh_blocked(wasm_exec_env_t env, uint32_t index, uint32_t off)
+{
+    char name[32];
+    void *out = app_ptr(env, off, sizeof(name));
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(name, 0, sizeof(name));
+    mc_err_t err = mc_gate_mesh_blocked(app_of(env), index, name);
+    if (err == MC_OK) {
+        memcpy(out, name, sizeof(name));
+    }
+    return err;
+}
+
+static int32_t n_mesh_set_prefs(wasm_exec_env_t env, uint32_t off)
+{
+    const uint8_t *in = app_ptr(env, off, sizeof(mc_gate_mesh_prefs_t));
+    if (!in) {
+        return MC_ERR_INVALID_ARG;
+    }
+    /* Untrusted bools as bytes, as in n_alarm_set. */
+    mc_gate_mesh_prefs_t p;
+    memset(&p, 0, sizeof(p));
+    p.notify_new_contacts = in[offsetof(mc_gate_mesh_prefs_t, notify_new_contacts)] != 0;
+    p.share_position = in[offsetof(mc_gate_mesh_prefs_t, share_position)] != 0;
+    memcpy(&p.lat_e6, in + offsetof(mc_gate_mesh_prefs_t, lat_e6), sizeof(p.lat_e6));
+    memcpy(&p.lon_e6, in + offsetof(mc_gate_mesh_prefs_t, lon_e6), sizeof(p.lon_e6));
+    memcpy(&p.advert_hours, in + offsetof(mc_gate_mesh_prefs_t, advert_hours), sizeof(p.advert_hours));
+    memcpy(p.scope, in + offsetof(mc_gate_mesh_prefs_t, scope), sizeof(p.scope));
+    return mc_gate_mesh_set_prefs(app_of(env), &p);
+}
+
+static int32_t n_mesh_advert_local(wasm_exec_env_t env)
+{
+    return mc_gate_mesh_advert_local(app_of(env));
+}
+
+/* @p off: 32 bytes for the key. */
+static int32_t n_mesh_self_pub(wasm_exec_env_t env, uint32_t off)
+{
+    uint8_t pub[32];
+    void *out = app_ptr(env, off, sizeof(pub));
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(pub, 0, sizeof(pub));
+    mc_err_t err = mc_gate_mesh_self_pub(app_of(env), pub);
+    if (err == MC_OK) {
+        memcpy(out, pub, sizeof(pub));
+    }
+    return err;
+}
+
+static int32_t n_mesh_contact_add(wasm_exec_env_t env, uint32_t pub_off, const char *name, uint32_t type)
+{
+    const uint8_t *pub = app_ptr(env, pub_off, 32);
+    return pub ? mc_gate_mesh_contact_add(app_of(env), pub, name, type) : MC_ERR_INVALID_ARG;
+}
+
+/* @p n one-byte hashes at @p hashes_off (no pointer needed for 0). */
+static int32_t n_mesh_set_path(wasm_exec_env_t env, uint32_t key_off, uint32_t hashes_off, uint32_t n)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    const uint8_t *hashes = n ? app_ptr(env, hashes_off, n) : NULL;
+    if (!key || (n && !hashes)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return mc_gate_mesh_set_path(app_of(env), key, hashes, n);
+}
+
+static int32_t n_mesh_ping(wasm_exec_env_t env, uint32_t key_off)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_ping(app_of(env), key) : MC_ERR_INVALID_ARG;
+}
+
+static int32_t n_mesh_trace(wasm_exec_env_t env, uint32_t key_off)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_trace(app_of(env), key) : MC_ERR_INVALID_ARG;
+}
+
+/* @p password "" for a guest. */
+static int32_t n_mesh_login(wasm_exec_env_t env, uint32_t key_off, const char *password)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_login(app_of(env), key, password) : MC_ERR_INVALID_ARG;
+}
+
+static int32_t n_mesh_logout(wasm_exec_env_t env, uint32_t key_off)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_logout(app_of(env), key) : MC_ERR_INVALID_ARG;
+}
+
+static int32_t n_mesh_session(wasm_exec_env_t env, uint32_t key_off, uint32_t off)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    void *out = app_ptr(env, off, sizeof(mc_gate_mesh_session_t));
+    if (!key || !out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_gate_mesh_session_t v;
+    memset(&v, 0, sizeof(v));
+    mc_err_t err = mc_gate_mesh_session(app_of(env), key, &v);
+    if (err == MC_OK) {
+        memcpy(out, &v, sizeof(v));
+    }
+    return err;
+}
+
+static int32_t n_mesh_request(wasm_exec_env_t env, uint32_t key_off, uint32_t kind)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_request(app_of(env), key, kind) : MC_ERR_INVALID_ARG;
+}
+
+static int32_t n_mesh_command(wasm_exec_env_t env, uint32_t key_off, const char *text)
+{
+    const uint8_t *key = mesh_key(env, key_off);
+    return key ? mc_gate_mesh_command(app_of(env), key, text) : MC_ERR_INVALID_ARG;
+}
+
+static int32_t n_mesh_export(wasm_exec_env_t env)
+{
+    return mc_gate_mesh_export(app_of(env));
+}
+
 /* Signatures: i = i32, I = i64, $ = string (checked), * ~ = buffer + length (checked). */
 static NativeSymbol s_natives[] = {
     {"mc_log", (void *)n_log, "($)", NULL},
@@ -603,6 +847,7 @@ static NativeSymbol s_natives[] = {
     {"mc_asset_size", (void *)n_asset_size, "($)i", NULL},
     {"mc_canvas_show", (void *)n_canvas_show, "(i)i", NULL},
     {"mc_canvas_draw", (void *)n_canvas_draw, "(iiii*~)i", NULL},
+    {"mc_ui_set_image", (void *)n_ui_set_image, "(iii*~)i", NULL},
     {"mc_canvas_fill", (void *)n_canvas_fill, "(iiiii)i", NULL},
     {"mc_canvas_flush", (void *)n_canvas_flush, "()i", NULL},
     {"mc_lang_get", (void *)n_lang_get, "(*~)i", NULL},
@@ -615,6 +860,37 @@ static NativeSymbol s_natives[] = {
     {"mc_nfc_block_write", (void *)n_nfc_block_write, "(ii*~)i", NULL},
     {"mc_nfc_emulate", (void *)n_nfc_emulate, "(*~)i", NULL},
     {"mc_nfc_emulate_stop", (void *)n_nfc_emulate_stop, "()i", NULL},
+    {"mc_time_from_epoch", (void *)n_time_from_epoch, "(ii)i", NULL},
+    {"mc_mesh_message_ex", (void *)n_mesh_message_ex, "(ii)i", NULL},
+    {"mc_mesh_mark_read", (void *)n_mesh_mark_read, "(ii)i", NULL},
+    {"mc_mesh_message_delete", (void *)n_mesh_message_delete, "(i)i", NULL},
+    {"mc_mesh_chat_clear", (void *)n_mesh_chat_clear, "(ii)i", NULL},
+    {"mc_mesh_resend", (void *)n_mesh_resend, "(i)i", NULL},
+    {"mc_mesh_contact_info", (void *)n_mesh_contact_info, "(ii)i", NULL},
+    {"mc_mesh_contact_set_flags", (void *)n_mesh_contact_set_flags, "(ii)i", NULL},
+    {"mc_mesh_reset_path", (void *)n_mesh_reset_path, "(i)i", NULL},
+    {"mc_mesh_channel_rename", (void *)n_mesh_channel_rename, "(i$)i", NULL},
+    {"mc_mesh_channel_prefs", (void *)n_mesh_channel_prefs, "(ii)i", NULL},
+    {"mc_mesh_channel_set_prefs", (void *)n_mesh_channel_set_prefs, "(ii)i", NULL},
+    {"mc_mesh_block", (void *)n_mesh_block, "($i)i", NULL},
+    {"mc_mesh_blocked", (void *)n_mesh_blocked, "(ii)i", NULL},
+    {"mc_mesh_prefs", (void *)n_mesh_prefs, "(i)i", NULL},
+    {"mc_mesh_set_prefs", (void *)n_mesh_set_prefs, "(i)i", NULL},
+    {"mc_mesh_advert_local", (void *)n_mesh_advert_local, "()i", NULL},
+    {"mc_mesh_self_pub", (void *)n_mesh_self_pub, "(i)i", NULL},
+    {"mc_mesh_contact_add", (void *)n_mesh_contact_add, "(i$i)i", NULL},
+    {"mc_mesh_set_path", (void *)n_mesh_set_path, "(iii)i", NULL},
+    {"mc_mesh_ping", (void *)n_mesh_ping, "(i)i", NULL},
+    {"mc_mesh_trace", (void *)n_mesh_trace, "(i)i", NULL},
+    {"mc_mesh_probe", (void *)n_mesh_probe, "(i)i", NULL},
+    {"mc_mesh_login", (void *)n_mesh_login, "(i$)i", NULL},
+    {"mc_mesh_logout", (void *)n_mesh_logout, "(i)i", NULL},
+    {"mc_mesh_session", (void *)n_mesh_session, "(ii)i", NULL},
+    {"mc_mesh_request", (void *)n_mesh_request, "(ii)i", NULL},
+    {"mc_mesh_remote", (void *)n_mesh_remote, "(i)i", NULL},
+    {"mc_mesh_command", (void *)n_mesh_command, "(i$)i", NULL},
+    {"mc_mesh_export", (void *)n_mesh_export, "()i", NULL},
+    {"mc_mesh_import", (void *)n_mesh_import, "(i)i", NULL},
 };
 
 /* ---- runtime and apps ---------------------------------------------------- */

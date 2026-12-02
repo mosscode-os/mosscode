@@ -30,6 +30,7 @@ typedef struct {
     mc_err_t (*store_installed)(uint32_t i, mc_store_entry_t *out);
     mc_err_t (*store_install)(const char *id);
     mc_err_t (*store_remove)(const char *id, bool keep_data);
+    mc_err_t (*store_rollback)(const char *id); /* gate ABI 0.21 */
     mc_err_t (*power_info)(mc_power_info_t *out);
     mc_err_t (*power_set_idle)(uint32_t seconds);
     mc_err_t (*power_sleep)(void);
@@ -158,6 +159,8 @@ typedef struct {
     mc_err_t (*ui_remove)(const char *app_id, mc_ui_id_t id);
     mc_err_t (*ui_next_event)(const char *app_id, mc_ui_event_t *ev, uint32_t timeout_ms);
     mc_err_t (*ui_set_icon)(const char *app_id, mc_ui_id_t id, const char *icon);
+    /* gate ABI 0.21: the picture of an MC_UI_IMAGE, checked by the gate (2-bit rows) */
+    mc_err_t (*ui_set_image)(const char *app_id, mc_ui_id_t id, int32_t w, int32_t h, const uint8_t *px);
     /* Canvas: arguments are checked and clipped by the gate. */
     mc_err_t (*canvas_show)(const char *app_id, bool on);
     mc_err_t (*canvas_draw)(const char *app_id, int32_t x, int32_t y, int32_t w, int32_t h, const uint8_t *px,
@@ -307,6 +310,8 @@ typedef enum {
     MC_OP_NFC_BLOCK_WRITE,
     MC_OP_NFC_EMULATE,
     MC_OP_NFC_EMULATE_STOP,
+    MC_OP_UI_SET_IMAGE,
+    MC_OP_STORE_ROLLBACK,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

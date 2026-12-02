@@ -248,6 +248,31 @@ protected:
             memcpy(out + 4, st, room ? 52 : 56);
             return (uint8_t)(4 + (room ? 52 : 56));
         }
+        if (len >= 3 && data[0] == 0x05 && data[1] == 0 && data[2] == 0) { /* REQ_TYPE_GET_ACCESS_LIST */
+            memcpy(out, &ts, 4);
+            memcpy(out + 4, from.id.pub_key, 6); /* the asking admin, then a reader */
+            out[10] = 3;
+            memset(out + 11, 0xAB, 6);
+            out[17] = 1;
+            return 18;
+        }
+        if (len >= 7 && data[0] == 0x06 && data[1] == 0) { /* REQ_TYPE_GET_NEIGHBOURS, version 0 */
+            uint16_t total = 3, count = data[2] < 2 ? data[2] : 2;
+            uint8_t plen = data[6] < 32 ? data[6] : 32;
+            memcpy(out, &ts, 4);
+            memcpy(out + 4, &total, 2);
+            memcpy(out + 6, &count, 2);
+            uint8_t o = 8;
+            for (uint16_t i = 0; i < count; i++) {
+                uint32_t ago = 60u * (i + 1);
+                memset(out + o, 0x10 + i, plen);
+                o += plen;
+                memcpy(out + o, &ago, 4);
+                o += 4;
+                out[o++] = (uint8_t)(int8_t)(i ? -20 : 38); /* 9.5 dB, -5 dB */
+            }
+            return o;
+        }
         return Node::onContactRequest(from, ts, data, len, out);
     }
 
@@ -648,6 +673,33 @@ extern "C" void test_mesh(void)
     CHECK_EQ(c->request(kd, MC_MESH_REMOTE_REGIONS), MC_ERR_INVALID_STATE);
     CHECK_EQ(c->request(kd, 9), MC_ERR_INVALID_ARG);
 
+    /* access list (as admin) and neighbours */
+    CHECK_EQ(c->request(kd, MC_MESH_REMOTE_ACCESS), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.kind, MC_MESH_REMOTE_ACCESS);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_DONE);
+    CHECK_EQ(rm.n_peers, 2);
+    uint8_t kc_acl[MC_MESH_KEY_LEN];
+    c->selfKey(kc_acl);
+    CHECK_EQ(memcmp(rm.peers[0].key, kc_acl, MC_MESH_KEY_LEN), 0);
+    CHECK_EQ(rm.peers[0].permissions, 3);
+    CHECK_EQ(rm.peers[1].key[0], 0xAB);
+    CHECK_EQ(rm.peers[1].permissions, 1);
+    CHECK_EQ(c->request(kd, MC_MESH_REMOTE_NEIGHBOURS), MC_OK);
+    run(*c, *d, 5000);
+    c->remote(&rm);
+    CHECK_EQ(rm.kind, MC_MESH_REMOTE_NEIGHBOURS);
+    CHECK_EQ(rm.state, MC_MESH_REMOTE_DONE);
+    CHECK_EQ(rm.total, 3);
+    CHECK_EQ(rm.n_peers, 2);
+    CHECK_EQ(rm.peers[0].key[0], 0x10);
+    CHECK_EQ(rm.peers[0].heard_secs, 60u);
+    CHECK_EQ(rm.peers[0].snr_x4, 38);
+    CHECK_EQ(rm.peers[1].key[5], 0x11);
+    CHECK_EQ(rm.peers[1].heard_secs, 120u);
+    CHECK_EQ(rm.peers[1].snr_x4, -20);
+
     /* a command: command and reply are console lines, not chat messages */
     CHECK_EQ(c->command(kd, "ver"), MC_OK);
     CHECK(c->message(0, &m));
@@ -702,7 +754,27 @@ extern "C" void test_mesh(void)
     run(*c, *d, 5000);
     CHECK(d->message(0, &m));
     CHECK_STR(m.text, "Im Bereich");
+    uint16_t node_code = c->lastTransportCode();
+    CHECK(node_code != 0);
+    /* a channel with its own scope, or none, wins over the node's */
+    c->setChannelScope(0, "*");
+    CHECK_EQ(c->sendChannel(0, "Ohne Bereich"), MC_OK);
+    CHECK_EQ(c->lastTransportCode(), 0);
+    c->setChannelScope(0, "#de-he");
+    CHECK_EQ(c->sendChannel(0, "In Hessen"), MC_OK);
+    CHECK(c->lastTransportCode() != 0);
+    run(*c, *d, 5000);
+    CHECK(d->message(0, &m));
+    CHECK_STR(m.text, "In Hessen");
+    c->setChannelScope(0, "");
     c->setScope("");
+    CHECK_EQ(c->sendChannel(0, "Wieder ohne"), MC_OK);
+    CHECK_EQ(c->lastTransportCode(), 0);
+    c->setChannelScope(0, "de-by"); /* a channel scope also without one of the node */
+    CHECK_EQ(c->sendChannel(0, "Nur Kanal"), MC_OK);
+    CHECK(c->lastTransportCode() != 0);
+    c->setChannelScope(0, "");
+    run(*c, *d, 5000);
 
     /* another identity (an import): the contacts stay, logins end */
     size_t had_contacts = c->contactCount();
@@ -849,8 +921,16 @@ extern "C" void test_mesh_service(void)
     CHECK_EQ(mc_mesh_set_name(u8"Moos \"am\" Bach"), MC_OK);
     uint8_t slot = 0;
     CHECK_EQ(mc_mesh_channel_add("#moos", nullptr, &slot), MC_OK);
-    mc_mesh_channel_prefs_t cp = {MC_MESH_NOTIFY_MENTIONS, 7};
+    mc_mesh_channel_prefs_t cp = {MC_MESH_NOTIFY_MENTIONS, 7, "de-he"};
     CHECK_EQ(mc_mesh_channel_set_prefs(slot, &cp), MC_OK);
+    mc_mesh_channel_prefs_t bad = {MC_MESH_NOTIFY_ALL, 0, "de he"}; /* scopes as the node's, or "*" */
+    CHECK_EQ(mc_mesh_channel_set_prefs(slot, &bad), MC_ERR_INVALID_ARG);
+    snprintf(bad.scope, sizeof(bad.scope), "*");
+    CHECK_EQ(mc_mesh_channel_set_prefs(0, &bad), MC_OK);
+    CHECK_EQ(mc_mesh_channel_prefs(0, &bad), MC_OK);
+    CHECK_STR(bad.scope, "*");
+    bad.scope[0] = '\0';
+    CHECK_EQ(mc_mesh_channel_set_prefs(0, &bad), MC_OK);
     uint8_t pub[32];
     for (int i = 0; i < 32; i++) {
         pub[i] = (uint8_t)(0x20 + i);
@@ -870,10 +950,14 @@ extern "C" void test_mesh_service(void)
     CHECK(strstr(json, "\"format\": \"mosscode-meshcore\"") != nullptr);
     CHECK(strstr(json, "\"private_key\": \"") != nullptr);
     CHECK(strstr(json, "Moos \\\"am\\\" Bach") != nullptr); /* quotes escaped */
+    CHECK(strstr(json, "\"scope\": \"de-he\"") != nullptr);
 
     /* forget it all, then import: everything is back, the identity stays */
     CHECK_EQ(mc_mesh_contact_remove(pub), MC_OK);
     CHECK_EQ(mc_mesh_channel_remove(slot), MC_OK);
+    CHECK_EQ(mc_mesh_channel_prefs(slot, &cp), MC_OK); /* a removed channel's settings go with it */
+    CHECK_STR(cp.scope, "");
+    CHECK_EQ(cp.keep_days, 0);
     CHECK_EQ(mc_mesh_block("Spam", false), MC_OK);
     pr.scope[0] = '\0';
     pr.share_position = false;
@@ -906,6 +990,7 @@ extern "C" void test_mesh_service(void)
             CHECK_EQ(mc_mesh_channel_prefs(s, &cp), MC_OK);
             CHECK_EQ(cp.notify, MC_MESH_NOTIFY_MENTIONS);
             CHECK_EQ(cp.keep_days, 7);
+            CHECK_STR(cp.scope, "de-he");
         }
     }
     /* importing again adds nothing */

@@ -89,6 +89,9 @@ mc_err_t mc_pkg_store_entry(uint32_t i, mc_store_entry_t *out);
 mc_err_t mc_pkg_store_installed(uint32_t i, mc_store_entry_t *out);
 mc_err_t mc_pkg_store_install(const char *id);
 mc_err_t mc_pkg_store_remove(const char *id, bool keep_data);
+/* Puts the version before the last update back (it is checked like any
+ * install); the current one becomes the previous, so this can be undone. */
+mc_err_t mc_pkg_store_rollback(const char *id);
 
 /** Developer mode (stored): also load unsigned apps. Rescans when it changes. */
 /** Files an app brought in its package (assets/<name>), read only. Names are

@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 20 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 21 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -35,7 +35,12 @@ extern "C" {
                                0.17: writing files in pieces, canvas page mode (C apps);
                                0.18: Meshtastic (C apps), radio set by another app;
                                0.19: NFC: reading and writing tags, emulating one;
-                               0.20: widget text area (input over several lines) */
+                               0.20: widget text area (input over several lines);
+                               0.21: mesh: scope per channel, access list and neighbours
+                                     of a repeater; pictures from files and drawn ones
+                                     (MC_UI_IMAGE, mc_gate_ui_set_image), widget tab bar;
+                                     store: rollback to the previous version;
+                                     WebAssembly imports for the mesh functions of 0.9-0.11 */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
@@ -309,7 +314,7 @@ mc_err_t mc_gate_mesh_channel_add(mc_app_t *app, const char *name, const char *p
 /* Not the public channel (slot 0). */
 mc_err_t mc_gate_mesh_channel_remove(mc_app_t *app, uint32_t slot);
 
-/* ---- Mesh details (gate ABI 0.9, C apps) ----------------------------------
+/* ---- Mesh details (gate ABI 0.9; WebAssembly apps since 0.21) -------------
  * Reading and marking as read need LORA_RX; everything else LORA_TX. A chat
  * is a channel slot, or MC_GATE_MESH_DIRECT with a contact key. */
 #define MC_GATE_MESH_ATTEMPTS 3        /* sends of a direct message, the last one by flood */
@@ -349,9 +354,14 @@ typedef enum {
     MC_GATE_MESH_NOTIFY_NONE,
 } mc_gate_mesh_notify_t;
 
+#define MC_GATE_MESH_SCOPE_MAX 32 /* region name incl. NUL */
+
 typedef struct {
     uint8_t notify;        /* mc_gate_mesh_notify_t */
     uint8_t keep_days;     /* messages older than this are deleted, 0 = kept */
+    /* 0.21: flood scope of the channel: "" = the node's (prefs.scope), "*" = none,
+     * else this region (letters, digits, - _ .) */
+    char scope[MC_GATE_MESH_SCOPE_MAX];
 } mc_gate_mesh_channel_prefs_t;
 
 typedef struct {
@@ -391,7 +401,7 @@ mc_err_t mc_gate_mesh_advert_local(mc_app_t *app);
 /* The node's full public key, to share it. */
 mc_err_t mc_gate_mesh_self_pub(mc_app_t *app, uint8_t out[32]);
 
-/* ---- Mesh tools (gate ABI 0.10, C apps) -----------------------------------
+/* ---- Mesh tools (gate ABI 0.10; WebAssembly apps since 0.21) --------------
  * Adding a contact, setting a path, ping and trace need LORA_TX, the result
  * LORA_RX. One ping or trace at a time: a new one replaces the last. */
 #define MC_GATE_MESH_PROBE_HOPS 16
@@ -434,7 +444,7 @@ mc_err_t mc_gate_mesh_ping(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN
 mc_err_t mc_gate_mesh_trace(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
 mc_err_t mc_gate_mesh_probe(mc_app_t *app, mc_gate_mesh_probe_t *out);
 
-/* ---- Mesh servers (gate ABI 0.11, C apps) ---------------------------------
+/* ---- Mesh servers (gate ABI 0.11; WebAssembly apps since 0.21) ------------
  * Login, requests and commands need LORA_TX, their result LORA_RX. One login
  * or request at a time: a new one replaces the last. Export and import need
  * LORA_TX and SD and use MC_GATE_MESH_EXPORT_FILE in the app's data folder. */
@@ -448,6 +458,8 @@ typedef enum {
     MC_GATE_MESH_REMOTE_STATUS,    /* statistics of a repeater or room */
     MC_GATE_MESH_REMOTE_TELEMETRY, /* sensors as Cayenne LPP */
     MC_GATE_MESH_REMOTE_REGIONS,   /* regions a repeater passes floods for; needs a known path */
+    MC_GATE_MESH_REMOTE_ACCESS,    /* 0.21: access list of a repeater or room (admins only) */
+    MC_GATE_MESH_REMOTE_NEIGHBOURS,/* 0.21: repeaters a repeater hears directly, newest first */
 } mc_gate_mesh_remote_kind_t;
 
 typedef enum {
@@ -485,6 +497,15 @@ typedef struct {
     uint16_t posted, pushed; /* room: posts stored, posts delivered */
 } mc_gate_mesh_status_t;
 
+/* 0.21: an entry of an access list or a neighbour list. */
+#define MC_GATE_MESH_PEERS_MAX 24
+typedef struct {
+    uint8_t key[MC_GATE_MESH_KEY_LEN]; /* first bytes of its public key */
+    uint8_t permissions;   /* access list: 1 read only, 2 read/write, 3 admin */
+    int8_t snr_x4;         /* neighbours: SNR it was last heard with, 1/4 dB */
+    uint32_t heard_secs;   /* neighbours: seconds since it was last heard */
+} mc_gate_mesh_peer_t;
+
 typedef struct {
     uint8_t kind;          /* mc_gate_mesh_remote_kind_t */
     uint8_t state;         /* mc_gate_mesh_remote_state_t */
@@ -498,6 +519,10 @@ typedef struct {
     uint8_t n;             /* telemetry: values in readings[] */
     mc_gate_mesh_reading_t readings[MC_GATE_MESH_READINGS_MAX];
     char text[MC_GATE_MESH_TEXT_MAX + 1]; /* regions, separated by commas ("*": also unscoped) */
+    /* 0.21: access list, neighbours */
+    uint16_t total;        /* neighbours the repeater knows (may be more than came) */
+    uint8_t n_peers;
+    mc_gate_mesh_peer_t peers[MC_GATE_MESH_PEERS_MAX];
 } mc_gate_mesh_remote_t;
 
 typedef struct {
@@ -519,7 +544,7 @@ mc_err_t mc_gate_mesh_login(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LE
 mc_err_t mc_gate_mesh_logout(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN]);
 /* MC_ERR_NOT_FOUND if not logged in. */
 mc_err_t mc_gate_mesh_session(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], mc_gate_mesh_session_t *out);
-/* Status, telemetry or regions (mc_gate_mesh_remote_kind_t). */
+/* Status, telemetry, regions, access list or neighbours (mc_gate_mesh_remote_kind_t). */
 mc_err_t mc_gate_mesh_request(mc_app_t *app, const uint8_t key[MC_GATE_MESH_KEY_LEN], uint32_t kind);
 mc_err_t mc_gate_mesh_remote(mc_app_t *app, mc_gate_mesh_remote_t *out);
 /* A command line for a repeater or room (admins); command and reply land in
@@ -839,6 +864,7 @@ typedef struct {
     char lang[MC_GATE_LANG_CODE_MAX]; /* its language */
     bool is_keyboard;     /* a keyboard layout (gate ABI 0.15), not an app */
     char layout[MC_GATE_KBD_CODE_MAX]; /* its layout */
+    bool has_prev;        /* gate ABI 0.21: the version before the last update is kept */
 } mc_store_entry_t;
 
 typedef struct {
@@ -858,6 +884,10 @@ mc_err_t mc_gate_store_installed(mc_app_t *app, uint32_t i, mc_store_entry_t *ou
 mc_err_t mc_gate_store_install(mc_app_t *app, const char *id);
 /* Removes an installed app, with its data unless @p keep_data. */
 mc_err_t mc_gate_store_remove(mc_app_t *app, const char *id, bool keep_data);
+/* Gate ABI 0.21: puts the version before the last update back (has_prev);
+ * the current one is kept instead, so it can be undone. MC_ERR_INVALID_STATE
+ * while the app runs or without a previous version. */
+mc_err_t mc_gate_store_rollback(mc_app_t *app, const char *id);
 
 /* Notification in the status bar. Needs NOTIFY. */
 mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text);
@@ -925,12 +955,19 @@ typedef enum {
     MC_UI_CHIPS,      /* round buttons that wrap: text = labels separated by '|'; a tap
                          sends MC_UI_EV_CLICK with value = index */
     MC_UI_DIVIDER,    /* line with a small centered text (may be empty) */
-    MC_UI_IMAGE,      /* built-in picture by name: "moos" (moss cushion, page width) */
+    MC_UI_IMAGE,      /* picture, centered: "moos" (built-in moss cushion, page width);
+                         since 0.21 also "asset:NAME" (a .mci file of the package),
+                         "file:NAME" (a .mci file in the app's data folder, needs SD) or
+                         "" (empty, filled with mc_gate_ui_set_image) */
     MC_UI_QR,         /* QR code of the text (a link to share), 240 px square */
     /* since gate ABI 0.20 */
     MC_UI_TEXTAREA,   /* text input over several lines (up to MC_UI_TEXTAREA_MAX_CHARS; the
                          text wraps, longer texts scroll inside it); otherwise like
                          MC_UI_INPUT: text = placeholder, MC_UI_EV_CHANGE when confirmed */
+    /* since gate ABI 0.21 */
+    MC_UI_TABS,       /* tab bar, page width: text = tab names separated by '|', value = the
+                         open tab (0..); a tap sends MC_UI_EV_CHANGE with its index (the app
+                         then shows that tab's widgets below it) */
 } mc_ui_kind_t;
 
 /*
@@ -976,6 +1013,17 @@ mc_err_t mc_gate_ui_remove(mc_app_t *app, mc_ui_id_t id);
  * (gray circle) or up to 2 letters (black circle, e.g. initials). NULL or
  * "" removes it. Gate ABI 0.10. */
 mc_err_t mc_gate_ui_set_icon(mc_app_t *app, mc_ui_id_t id, const char *icon);
+
+/* Pictures (gate ABI 0.21): pixels as on the canvas, 2 bits each
+ * (MC_GATE_CANVAS_BLACK .. WHITE), the leftmost in the high bits, every row
+ * starting on a new byte ((w + 3) / 4 bytes). A .mci file is the same with a
+ * header: "MCI2", width and height (16 bit, little endian), then the rows.
+ * At most MC_GATE_IMAGE_MAX_W x MC_GATE_IMAGE_MAX_H. */
+#define MC_GATE_IMAGE_MAX_W 448 /* page width */
+#define MC_GATE_IMAGE_MAX_H 800
+#define MC_GATE_IMAGE_HEADER 8
+/* Replaces the picture of an MC_UI_IMAGE. */
+mc_err_t mc_gate_ui_set_image(mc_app_t *app, mc_ui_id_t id, int32_t w, int32_t h, const void *px, size_t len);
 /* Waits for the next event. MC_ERR_TIMEOUT if none came in time. */
 mc_err_t mc_gate_ui_next_event(mc_app_t *app, mc_ui_event_t *ev, uint32_t timeout_ms);
 

@@ -151,6 +151,10 @@ public:
 
     /* Flood scope (region) for everything sent by flood; "" none. */
     void setScope(const char *name);
+    /* Scope of a channel's floods: "" the node's, "*" none, else this region. */
+    void setChannelScope(uint8_t slot, const char *name);
+    /* Transport code of the last scoped flood, 0 if it had none (for tests). */
+    uint16_t lastTransportCode() const { return _last_code; }
     /* Takes another identity (64-byte private key). False if it is not a
      * valid MeshCore key. Contacts stay (their shared secrets are recomputed);
      * logins, ping and requests end. @p scratch holds saveContacts(). */
@@ -265,7 +269,8 @@ private:
     };
     static const int SESSIONS = 8;
 
-    /* A flood with the scope's transport code (none without a scope). */
+    /* A flood with the scope's transport code (none without a scope); while a
+     * channel message is sent, with that channel's scope. */
     void floodScoped(mesh::Packet *pkt, uint32_t delay_millis);
     void remoteStart(uint8_t kind, const uint8_t key[MC_MESH_KEY_LEN], uint32_t tag, uint32_t timeout);
     void remoteDone(uint8_t state);
@@ -294,6 +299,7 @@ private:
     uint32_t _seq = 0;
     bool _log_dirty = false;
     uint32_t _pending_channel_seq = 0; /* message whose flood packet is being sent */
+    int _pending_channel_slot = -1;    /* its channel */
     Pending _pending[8] = {};
     int32_t _lat = 0, _lon = 0;
     bool _share_pos = false;
@@ -304,6 +310,9 @@ private:
     Session _sessions[SESSIONS] = {};
     bool _scoped = false;
     uint8_t _scope_key[16] = {};
+    uint8_t _chan_scope[MC_MESH_CHANNELS] = {}; /* 0 the node's, 1 none, 2 own key below */
+    uint8_t _chan_scope_key[MC_MESH_CHANNELS][16] = {};
+    uint16_t _last_code = 0;
     mesh::Packet *selfAdvert();
 };
 

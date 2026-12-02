@@ -847,8 +847,10 @@ mc_err_t Node::sendChannel(uint8_t slot, const char *text)
     uint32_t ts = getRTCClock()->getCurrentTimeUnique();
     mc_mesh_message_t *m = logNew();
     _pending_channel_seq = m->seq;
+    _pending_channel_slot = slot;
     bool ok = sendGroupMessage(ts, d.channel, _name, text, (int)strlen(text));
     _pending_channel_seq = 0;
+    _pending_channel_slot = -1;
     if (!ok) {
         _log_count--;
         return MC_ERR_IO;
@@ -878,8 +880,10 @@ mc_err_t Node::resend(uint32_t seq)
             return MC_ERR_NOT_FOUND;
         }
         _pending_channel_seq = m->seq;
+        _pending_channel_slot = m->channel;
         bool ok = sendGroupMessage(m->time, d.channel, _name, m->text, (int)strlen(m->text));
         _pending_channel_seq = 0;
+        _pending_channel_slot = -1;
         return ok ? MC_OK : MC_ERR_IO;
     }
     if (m->state == MC_MESH_MSG_FAILED) {
@@ -970,6 +974,8 @@ static const uint8_t REQ_TELEMETRY = 0x03;  /* REQ_TYPE_GET_TELEMETRY_DATA */
 static const uint8_t PERM_BASE = 0x01;      /* TELEM_PERM_BASE: battery */
 static const uint8_t PERM_LOCATION = 0x02;  /* TELEM_PERM_LOCATION */
 static const uint8_t ANON_REGIONS = 0x01;   /* ANON_REQ_TYPE_REGIONS of a repeater */
+static const uint8_t REQ_ACCESS = 0x05;     /* REQ_TYPE_GET_ACCESS_LIST (admins) */
+static const uint8_t REQ_NEIGHBOURS = 0x06; /* REQ_TYPE_GET_NEIGHBOURS */
 static const uint8_t LOGIN_OK = 0x00;       /* RESP_SERVER_LOGIN_OK */
 static const uint8_t TXT_CLI = 0x01;        /* TXT_TYPE_CLI_DATA */
 
@@ -1137,35 +1143,61 @@ void Node::onTraceRecv(mesh::Packet *packet, uint32_t tag, uint32_t, uint8_t fla
 
 /* ---- scope, identity ------------------------------------------------------ */
 
-void Node::setScope(const char *name)
+/* The key of a region; false for none. As MeshCore's regions: the key of
+ * "name" is that of the hashtag "#name". */
+static bool scope_key(const char *name, uint8_t key[16])
 {
     char tag[MC_MESH_SCOPE_MAX + 1];
     const char *n = name && name[0] == '#' ? name + 1 : name;
-    _scoped = n && n[0];
-    if (!_scoped) {
-        memset(_scope_key, 0, sizeof(_scope_key));
+    memset(key, 0, 16);
+    if (!n || !n[0]) {
+        return false;
+    }
+    snprintf(tag, sizeof(tag), "#%s", n);
+    mesh::Utils::sha256(key, 16, (const uint8_t *)tag, (int)strlen(tag));
+    return true;
+}
+
+void Node::setScope(const char *name)
+{
+    _scoped = scope_key(name, _scope_key);
+}
+
+void Node::setChannelScope(uint8_t slot, const char *name)
+{
+    if (slot >= MC_MESH_CHANNELS) {
         return;
     }
-    /* as MeshCore's regions: the key of "name" is that of the hashtag "#name" */
-    snprintf(tag, sizeof(tag), "#%s", n);
-    mesh::Utils::sha256(_scope_key, sizeof(_scope_key), (const uint8_t *)tag, (int)strlen(tag));
+    if (name && strcmp(name, "*") == 0) {
+        _chan_scope[slot] = 1;
+        memset(_chan_scope_key[slot], 0, 16);
+    } else {
+        _chan_scope[slot] = scope_key(name, _chan_scope_key[slot]) ? 2 : 0;
+    }
 }
 
 /* The transport code of a packet in the scope (TransportKey::calcTransportCode). */
 void Node::floodScoped(mesh::Packet *pkt, uint32_t delay_millis)
 {
-    if (!_scoped) {
+    const uint8_t *key = _scoped ? _scope_key : nullptr;
+    if (_pending_channel_slot >= 0 && _pending_channel_slot < MC_MESH_CHANNELS) {
+        uint8_t how = _chan_scope[_pending_channel_slot];
+        key = how == 1 ? nullptr : how == 2 ? _chan_scope_key[_pending_channel_slot] : key;
+    }
+    _last_code = 0;
+    if (!key) {
         sendFlood(pkt, delay_millis);
         return;
     }
     uint16_t code = 0;
     SHA256 sha;
-    sha.resetHMAC(_scope_key, sizeof(_scope_key));
+    sha.resetHMAC(key, 16);
     uint8_t type = pkt->getPayloadType();
     sha.update(&type, 1);
     sha.update(pkt->payload, pkt->payload_len);
-    sha.finalizeHMAC(_scope_key, sizeof(_scope_key), &code, 2);
+    sha.finalizeHMAC(key, 16, &code, 2);
     code = code == 0 ? 1 : code == 0xFFFF ? 0xFFFE : code; /* 0000 and FFFF are reserved */
+    _last_code = code;
     uint16_t codes[2] = {code, 0};
     sendFlood(pkt, codes, delay_millis);
 }
@@ -1277,6 +1309,15 @@ mc_err_t Node::request(const uint8_t key[MC_MESH_KEY_LEN], uint8_t kind)
             memcpy(req + 2 + h * size, c->out_path + (hops - 1 - h) * size, size);
         }
         r = sendAnonReq(*c, req, (uint8_t)(2 + hops * size), tag, timeout);
+    } else if (kind == MC_MESH_REMOTE_ACCESS) {
+        uint8_t req[8] = {REQ_ACCESS, 0, 0, 0}; /* two reserved bytes must be 0 */
+        getRNG()->random(&req[4], 4);
+        r = sendRequest(*c, req, sizeof(req), tag, timeout);
+    } else if (kind == MC_MESH_REMOTE_NEIGHBOURS) {
+        /* version 0, count, offset (LE), newest first, key prefix length, random */
+        uint8_t req[11] = {REQ_NEIGHBOURS, 0, MC_MESH_PEERS_MAX, 0, 0, 0, MC_MESH_KEY_LEN};
+        getRNG()->random(&req[7], 4);
+        r = sendRequest(*c, req, sizeof(req), tag, timeout);
     } else {
         return MC_ERR_INVALID_ARG;
     }
@@ -1502,6 +1543,46 @@ void Node::onContactResponse(const ContactInfo &contact, const uint8_t *data, ui
         size_t e = strlen(_remote.text);
         while (e && _remote.text[e - 1] == ',') { /* the list ends with a comma */
             _remote.text[--e] = '\0';
+        }
+        remoteDone(MC_MESH_REMOTE_DONE);
+        return;
+    }
+    case MC_MESH_REMOTE_ACCESS: {
+        if (tag != _remote_tag) {
+            return;
+        }
+        /* entries of a key prefix (6 bytes) and the permissions; the cipher pads
+         * the answer with zeros, and the repeater leaves out entries without rights */
+        _remote.n_peers = 0;
+        for (size_t o = 4; o + 7 <= len && _remote.n_peers < MC_MESH_PEERS_MAX; o += 7) {
+            if ((data[o + 6] & 3) == 0) {
+                continue;
+            }
+            mc_mesh_peer_t *e = &_remote.peers[_remote.n_peers++];
+            *e = {};
+            memcpy(e->key, data + o, MC_MESH_KEY_LEN);
+            e->permissions = data[o + 6] & 3;
+        }
+        _remote.total = _remote.n_peers;
+        remoteDone(MC_MESH_REMOTE_DONE);
+        return;
+    }
+    case MC_MESH_REMOTE_NEIGHBOURS: {
+        if (tag != _remote_tag || len < 8) {
+            return;
+        }
+        /* total and count (LE), then key prefix, seconds since heard (LE), SNR */
+        _remote.total = get_le16(data + 4);
+        uint16_t count = get_le16(data + 6);
+        _remote.n_peers = 0;
+        for (size_t o = 8; o + MC_MESH_KEY_LEN + 5 <= len && _remote.n_peers < count &&
+                           _remote.n_peers < MC_MESH_PEERS_MAX;
+             o += MC_MESH_KEY_LEN + 5) {
+            mc_mesh_peer_t *e = &_remote.peers[_remote.n_peers++];
+            *e = {};
+            memcpy(e->key, data + o, MC_MESH_KEY_LEN);
+            e->heard_secs = get_le32(data + o + MC_MESH_KEY_LEN);
+            e->snr_x4 = (int8_t)data[o + MC_MESH_KEY_LEN + 4];
         }
         remoteDone(MC_MESH_REMOTE_DONE);
         return;

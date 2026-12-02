@@ -484,6 +484,7 @@ const mc_board_t *mc_board_papermono_init(void)
     s_board.catalog_keys = mc_catalog_keys;
     s_board.catalog_key_count = MC_CATALOG_KEY_COUNT;
 
+    mc_fs_mount_flash(); /* internal, needs no IO expander */
     if (s_has_ioe) {
         sd_init();
         s_has_touch = touch_init();

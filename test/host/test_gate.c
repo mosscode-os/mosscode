@@ -25,6 +25,11 @@ static mc_err_t app_read(const char *app_id, mc_fs_area_t area, const char *name
     return mc_fs_app_read(app_id, (int)area, name, offset, buf, size, got);
 }
 
+static mc_err_t app_size(const char *app_id, mc_fs_area_t area, const char *name, uint32_t *size)
+{
+    return mc_fs_app_size(app_id, (int)area, name, size);
+}
+
 static mc_err_t writer_open(const char *app_id, const char *name, void **writer)
 {
     return mc_fs_app_writer_open(app_id, name, (mc_fs_writer_t **)writer);
@@ -51,6 +56,7 @@ static mc_gate_ops_t s_ops = {
     .kv_set = mc_settings_set,
     .notify_post = fake_notify,
     .fs_read = app_read,
+    .fs_size = app_size,
     .fs_writer_open = writer_open,
     .fs_writer_append = writer_append,
     .fs_writer_close = writer_close,
@@ -237,9 +243,30 @@ void test_gate_fs_writer(void)
     CHECK_EQ(mc_gate_fs_read(app, MC_FS_AREA_DATA, "a.bin", 0, buf, sizeof(buf), &got), MC_ERR_NOT_FOUND);
     CHECK_EQ(mc_gate_fs_writer_open(app, "a.bin", &h1), MC_OK); /* the slots are free again */
     CHECK_EQ(mc_gate_fs_writer_close(app, h1, false), MC_OK);
+
+    /* gate ABI 0.21: a picture file is checked before the widget is made (this
+     * context has no page, so a good one ends at the shell) */
+    const uint8_t pic[] = {'M', 'C', 'I', '2', 5, 0, 2, 0, 0x1B, 0xC0, 0xFF, 0xC0};
+    CHECK_EQ(mc_fs_app_write("test.writer", "pic.mci", pic, sizeof(pic)), MC_OK);
+    CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:pic.mci", NULL), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(mc_fs_app_write("test.writer", "short.mci", pic, sizeof(pic) - 1), MC_OK);
+    CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:short.mci", NULL), MC_ERR_INVALID_ARG);
+    const uint8_t wide[] = {'M', 'C', 'I', '2', 0xC1, 0x01, 1, 0, 0}; /* 449 px */
+    CHECK_EQ(mc_fs_app_write("test.writer", "wide.mci", wide, sizeof(wide)), MC_OK);
+    CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:wide.mci", NULL), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_fs_app_write("test.writer", "png.mci", "\x89PNG\r\n\x1a\n\0\0\0", 11), MC_OK);
+    CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:png.mci", NULL), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:fehlt.mci", NULL), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "asset:pic.mci", NULL), MC_ERR_NOT_FOUND); /* no package */
+    CHECK_EQ(mc_gate_ui_set_image(app, 1, 5, 2, pic + 8, 4), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(mc_gate_ui_set_image(app, 1, 5, 2, pic + 8, 3), MC_ERR_INVALID_ARG); /* rows of 2 bytes */
+    CHECK_EQ(mc_gate_ui_set_image(app, 1, 0, 2, pic + 8, 4), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_gate_ui_set_image(app, 1, 5, MC_GATE_IMAGE_MAX_H + 1, pic + 8, 4), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_gate_ui_set_image(app, 1, 5, 2, NULL, 4), MC_ERR_INVALID_ARG);
     mc_gate_app_close(app);
     static const mc_app_manifest_t nosd = {.id = "test.nosd", .name = "N", .caps = 0, .psram_kib = 1};
     CHECK_EQ(mc_gate_app_open(&nosd, &app), MC_OK);
+    CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:pic.mci", NULL), MC_ERR_DENIED);
     CHECK_EQ(mc_gate_fs_writer_open(app, "x.bin", &h1), MC_ERR_DENIED);
     mc_gate_app_close(app);
     CHECK_EQ(mc_fs_remove_tree("/sd/data/test.writer"), MC_OK);

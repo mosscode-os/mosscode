@@ -1,11 +1,13 @@
 /*
- * File system service (L3), owner of the SD card (and later the flash
- * storage). OS paths start with a volume: "/sd/apps/de.example.app/app.spore".
+ * File system service (L3), owner of the SD card and the flash storage.
+ * OS paths start with a volume: "/sd/apps/de.example.app/app.spore",
+ * "/flash/...".
  * A path segment may hold any printable character (UTF-8 too) except
  * / \ : * ? " < > |, is neither "." nor "..", and does not start with a
  * space or end with a space or dot. So a path cannot leave its volume.
  * The device mounts the card as FAT
- * (long names); the host maps a volume to a directory.
+ * (long names) and the partition "storage" as LittleFS (power-loss safe,
+ * wear levelling); the host maps a volume to a directory.
  */
 #pragma once
 
@@ -33,6 +35,11 @@ bool mc_fs_mounted(const char *volume);
 /** Mounts the microSD card (SDMMC, 4 bit, FAT) as volume "sd". The board
  *  must have powered the card. */
 mc_err_t mc_fs_mount_sd(void);
+/** Mounts the flash partition "storage" (LittleFS) as volume "flash"; an
+ *  empty or unreadable partition is formatted first. */
+mc_err_t mc_fs_mount_flash(void);
+/** Size and use of the flash volume in bytes. */
+mc_err_t mc_fs_flash_info(size_t *total, size_t *used);
 #endif
 
 /** True if @p path is a well-formed OS path (volume need not be mounted). */

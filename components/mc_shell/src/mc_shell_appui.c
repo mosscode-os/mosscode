@@ -37,6 +37,7 @@ typedef struct {
     lv_obj_t *count; /* count at the end of a row, created on demand */
     lv_obj_t *bubble;
     lv_obj_t *qr;    /* MC_UI_QR: the code, centered in obj */
+    lv_obj_t *img;   /* MC_UI_IMAGE: the picture, centered in obj */
     mc_ui_kind_t kind;
     mc_ui_id_t parent;
     int32_t value;   /* MC_UI_PAGE: bytes shown; CHOICE: chosen; BUBBLE: own */
@@ -158,7 +159,8 @@ static void widget_event(lv_event_t *ev)
         if (!w->obj) {
             continue;
         }
-        bool part = (w->kind == MC_UI_CHOICE || w->kind == MC_UI_CHIPS) && lv_obj_get_parent(target) == w->obj;
+        bool part = (w->kind == MC_UI_CHOICE || w->kind == MC_UI_TABS || w->kind == MC_UI_CHIPS) &&
+                    lv_obj_get_parent(target) == w->obj;
         if (w->obj != target && w->input != target && w->bubble != target && !part) {
             continue;
         }
@@ -175,7 +177,7 @@ static void widget_event(lv_event_t *ev)
             mc_shell_push_event(e, MC_UI_EV_CHANGE, id, lv_obj_has_state(w->input, LV_STATE_CHECKED));
         } else if (code == LV_EVENT_RELEASED && w->kind == MC_UI_SLIDER) {
             mc_shell_push_event(e, MC_UI_EV_CHANGE, id, lv_slider_get_value(w->input));
-        } else if (code == LV_EVENT_CLICKED && w->kind == MC_UI_CHOICE && part) {
+        } else if (code == LV_EVENT_CLICKED && (w->kind == MC_UI_CHOICE || w->kind == MC_UI_TABS) && part) {
             int32_t i = (int32_t)lv_obj_get_index(target);
             for (uint32_t k = 0; k < lv_obj_get_child_count(w->obj); k++) {
                 lv_obj_set_state(lv_obj_get_child(w->obj, (int32_t)k), LV_STATE_CHECKED, (int32_t)k == i);
@@ -371,6 +373,28 @@ static void set_options(widget_t *w, const char *text, mc_shell_entry_t *e, lv_e
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
             lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
             lv_label_set_text(l, part);
+        } else if (w->kind == MC_UI_TABS) {
+            /* the open tab: black text on a thick line, the others gray */
+            o = box(w->obj);
+            lv_obj_set_height(o, LV_SIZE_CONTENT);
+            lv_obj_set_flex_grow(o, 1);
+            lv_obj_set_style_pad_top(o, 8, 0);
+            lv_obj_set_style_pad_bottom(o, 10, 0);
+            lv_obj_set_style_text_color(o, DARK, 0);
+            lv_obj_set_style_text_color(o, INK, LV_STATE_CHECKED);
+            lv_obj_set_style_border_side(o, LV_BORDER_SIDE_BOTTOM, 0);
+            lv_obj_set_style_border_color(o, INK, 0);
+            lv_obj_set_style_border_width(o, 0, 0);
+            lv_obj_set_style_border_width(o, 4, LV_STATE_CHECKED);
+            lv_obj_set_style_bg_color(o, LIGHT, LV_STATE_PRESSED);
+            lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_STATE_PRESSED);
+            lv_obj_set_clickable(o, true);
+            lv_obj_set_state(o, LV_STATE_CHECKED, i == w->value);
+            lv_obj_t *l = lv_label_create(o);
+            lv_obj_set_width(l, LV_PCT(100));
+            lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+            lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+            lv_label_set_text(l, part);
         } else {
             o = lv_button_create(w->obj);
             lv_obj_set_style_pad_ver(o, 6, 0);
@@ -381,6 +405,71 @@ static void set_options(widget_t *w, const char *text, mc_shell_entry_t *e, lv_e
         i++;
         p = bar ? bar + 1 : NULL;
     } while (p);
+}
+
+/* ---- pictures (gate ABI 0.21) ---------------------------------------------------------- */
+
+/* The picture of an image widget lives in the LVGL heap as an 8-bit grey
+ * image (drawn without decoding), freed with its object. */
+typedef struct {
+    lv_image_dsc_t dsc;
+    uint8_t px[];
+} picture_t;
+
+static void image_deleted(lv_event_t *ev)
+{
+    lv_obj_t *img = lv_event_get_current_target(ev);
+    picture_t *pic = lv_obj_get_user_data(img);
+    if (pic) {
+        lv_obj_set_user_data(img, NULL);
+        lv_free(pic);
+    }
+}
+
+static mc_err_t ui_set_image(const char *app_id, mc_ui_id_t id, int32_t w, int32_t h, const uint8_t *px)
+{
+    mc_shell_entry_t *e = running_entry(app_id);
+    if (!e) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    static const uint8_t GREY[4] = {0x00, 0x55, 0xAA, 0xFF}; /* MC_GATE_CANVAS_BLACK .. WHITE */
+    size_t stride = (size_t)(w + 3) / 4;
+    mc_display_ui_lock(); /* LVGL's heap and objects */
+    picture_t *pic = lv_malloc(sizeof(*pic) + (size_t)w * (size_t)h);
+    if (!pic) {
+        mc_display_ui_unlock();
+        return MC_ERR_NO_MEM;
+    }
+    for (int32_t y = 0; y < h; y++) {
+        const uint8_t *row = px + (size_t)y * stride;
+        uint8_t *out = pic->px + (size_t)y * (size_t)w;
+        for (int32_t x = 0; x < w; x++) {
+            out[x] = GREY[(row[x / 4] >> (6 - 2 * (x % 4))) & 3];
+        }
+    }
+    pic->dsc = (lv_image_dsc_t){
+        .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_L8, .w = (uint32_t)w, .h = (uint32_t)h,
+                   .stride = (uint32_t)w},
+        .data_size = (uint32_t)(w * h),
+        .data = pic->px,
+    };
+    mc_err_t err = MC_OK;
+    widget_t *wd = widget(e->ui, id);
+    if (!wd) {
+        err = MC_ERR_NOT_FOUND;
+    } else if (wd->kind != MC_UI_IMAGE || !wd->img) {
+        err = MC_ERR_INVALID_ARG; /* the moss picture is built in */
+    } else {
+        picture_t *old = lv_obj_get_user_data(wd->img);
+        lv_image_set_src(wd->img, &pic->dsc);
+        lv_obj_set_user_data(wd->img, pic);
+        pic = old; /* freed below, now that the image shows the new one */
+    }
+    if (pic) {
+        lv_free(pic);
+    }
+    mc_display_ui_unlock();
+    return err;
 }
 
 /* ---- creating widgets ------------------------------------------------------------- */
@@ -623,6 +712,17 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         w->kind = kind;
         set_options(w, t, e, widget_event);
         break;
+    case MC_UI_TABS:
+        w->obj = box(parent);
+        lv_obj_set_size(w->obj, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_border_side(w->obj, LV_BORDER_SIDE_BOTTOM, 0);
+        lv_obj_set_style_border_width(w->obj, 2, 0);
+        lv_obj_set_style_border_color(w->obj, LIGHT, 0);
+        lv_obj_set_style_text_font(w->obj, &mc_font_20, 0);
+        lv_obj_set_flex_flow(w->obj, LV_FLEX_FLOW_ROW);
+        w->kind = kind;
+        set_options(w, t, e, widget_event);
+        break;
     case MC_UI_CHIPS:
         w->obj = box(parent);
         lv_obj_set_size(w->obj, LV_PCT(100), LV_SIZE_CONTENT);
@@ -637,11 +737,21 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         make_divider(w, parent, t);
         break;
     case MC_UI_IMAGE:
-        if (strcmp(t, "moos") != 0) {
+        if (strcmp(t, "moos") == 0) {
+            w->obj = lv_image_create(parent);
+            lv_image_set_src(w->obj, &mc_art_moss_edge);
+            break;
+        }
+        if (t[0]) {
             return MC_ERR_NOT_FOUND;
         }
-        w->obj = lv_image_create(parent);
-        lv_image_set_src(w->obj, &mc_art_moss_edge);
+        /* empty until mc_gate_ui_set_image (or the gate's file loading) fills it */
+        w->obj = box(parent);
+        lv_obj_set_size(w->obj, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(w->obj, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(w->obj, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        w->img = lv_image_create(w->obj);
+        lv_obj_add_event_cb(w->img, image_deleted, LV_EVENT_DELETE, NULL);
         break;
     case MC_UI_QR:
         if (!t[0]) {
@@ -678,7 +788,7 @@ static mc_err_t ui_add(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind,
     if (!mc_display_ready() || !mc_shell_app_area()) {
         return MC_ERR_NOT_SUPPORTED;
     }
-    if (kind < MC_UI_TEXT || kind > MC_UI_TEXTAREA) {
+    if (kind < MC_UI_TEXT || kind > MC_UI_TABS) {
         return MC_ERR_INVALID_ARG;
     }
 
@@ -760,6 +870,7 @@ static mc_err_t ui_set_text(const char *app_id, mc_ui_id_t id, const char *text)
             set_lines(w, text);
             break;
         case MC_UI_CHOICE:
+        case MC_UI_TABS:
         case MC_UI_CHIPS:
             set_options(w, text, e, widget_event);
             break;
@@ -808,7 +919,7 @@ static mc_err_t ui_set_value(const char *app_id, mc_ui_id_t id, int32_t value)
         set_count(w, value);
     } else if (w->kind == MC_UI_BUBBLE) {
         bubble_side(w, value != 0);
-    } else if (w->kind == MC_UI_CHOICE) {
+    } else if (w->kind == MC_UI_CHOICE || w->kind == MC_UI_TABS) {
         w->value = value;
         for (uint32_t k = 0; k < lv_obj_get_child_count(w->obj); k++) {
             lv_obj_set_state(lv_obj_get_child(w->obj, (int32_t)k), LV_STATE_CHECKED, (int32_t)k == value);
@@ -837,7 +948,7 @@ static mc_err_t ui_get_value(const char *app_id, mc_ui_id_t id, int32_t *out)
         *out = lv_bar_get_value(w->input);
     } else if (w->kind == MC_UI_SLIDER) {
         *out = lv_slider_get_value(w->input);
-    } else if (w->kind == MC_UI_PAGE || w->kind == MC_UI_CHOICE || w->kind == MC_UI_BUBBLE) {
+    } else if (w->kind == MC_UI_PAGE || w->kind == MC_UI_CHOICE || w->kind == MC_UI_TABS || w->kind == MC_UI_BUBBLE) {
         *out = w->value;
     } else {
         err = MC_ERR_INVALID_ARG;
@@ -1008,5 +1119,6 @@ void mc_shell_appui_fill_ops(mc_gate_ops_t *ops)
     ops->ui_remove = ui_remove;
     ops->ui_next_event = ui_next_event;
     ops->ui_set_icon = ui_set_icon;
+    ops->ui_set_image = ui_set_image;
     ops->app_closed = app_closed;
 }

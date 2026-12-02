@@ -50,6 +50,35 @@ static char s_owner[MC_APP_ID_MAX];
 static mc_mesh_listener_t s_listener;
 static void *s_listener_ctx;
 static mc_mesh_channel_prefs_t s_chprefs[MC_MESH_CHANNELS];
+static bool scope_ok(const char *s);
+
+/* Channel settings are stored as before (notify and keep_days, two bytes per
+ * channel, "chprefs") and the scopes beside them ("chscope"). */
+static void save_chprefs(void)
+{
+    uint8_t raw[MC_MESH_CHANNELS][2];
+    char scopes[MC_MESH_CHANNELS][MC_MESH_SCOPE_MAX];
+    for (int i = 0; i < MC_MESH_CHANNELS; i++) {
+        raw[i][0] = s_chprefs[i].notify;
+        raw[i][1] = s_chprefs[i].keep_days;
+        memcpy(scopes[i], s_chprefs[i].scope, MC_MESH_SCOPE_MAX);
+    }
+    mc_settings_set(OWNER, "chprefs", raw, sizeof(raw));
+    mc_settings_set(OWNER, "chscope", scopes, sizeof(scopes));
+}
+
+/* Under s_mutex: the node floods each channel in its scope. */
+static void apply_channel_scopes(void)
+{
+    for (uint8_t i = 0; i < MC_MESH_CHANNELS; i++) {
+        s_node->setChannelScope(i, s_chprefs[i].scope);
+    }
+}
+
+static bool channel_scope_ok(const char *s)
+{
+    return !s[0] || strcmp(s, "*") == 0 || scope_ok(s);
+}
 static const mc_mesh_prefs_t DEFAULT_PREFS = {
     .notify_new_contacts = true, .share_position = false, .lat_e6 = 0, .lon_e6 = 0, .advert_hours = 0, .scope = ""};
 static mc_mesh_prefs_t s_prefs = DEFAULT_PREFS;
@@ -438,10 +467,26 @@ static mc_err_t start_node(void)
     if (mc_settings_get(OWNER, "channels", chans, &clen) == MC_OK) {
         s_node->loadChannels(chans, clen);
     }
-    size_t plen = sizeof(s_chprefs);
-    if (mc_settings_get(OWNER, "chprefs", s_chprefs, &plen) != MC_OK || plen != sizeof(s_chprefs)) {
-        memset(s_chprefs, 0, sizeof(s_chprefs));
+    memset(s_chprefs, 0, sizeof(s_chprefs));
+    uint8_t raw[MC_MESH_CHANNELS][2];
+    size_t plen = sizeof(raw);
+    if (mc_settings_get(OWNER, "chprefs", raw, &plen) == MC_OK && plen == sizeof(raw)) {
+        for (int i = 0; i < MC_MESH_CHANNELS; i++) {
+            s_chprefs[i].notify = raw[i][0] <= MC_MESH_NOTIFY_NONE ? raw[i][0] : (uint8_t)MC_MESH_NOTIFY_ALL;
+            s_chprefs[i].keep_days = raw[i][1];
+        }
     }
+    char scopes[MC_MESH_CHANNELS][MC_MESH_SCOPE_MAX];
+    plen = sizeof(scopes);
+    if (mc_settings_get(OWNER, "chscope", scopes, &plen) == MC_OK && plen == sizeof(scopes)) {
+        for (int i = 0; i < MC_MESH_CHANNELS; i++) {
+            scopes[i][MC_MESH_SCOPE_MAX - 1] = '\0';
+            if (channel_scope_ok(scopes[i])) {
+                memcpy(s_chprefs[i].scope, scopes[i], MC_MESH_SCOPE_MAX);
+            }
+        }
+    }
+    apply_channel_scopes();
     /* older versions stored a shorter struct: what is missing keeps its default */
     uint8_t pbuf[sizeof(s_prefs) + 16];
     plen = sizeof(pbuf);
@@ -534,6 +579,7 @@ extern "C" mc_err_t mc_mesh_restart(void)
         s_contacts_dirty = false;
         s_blocked_count = 0;
         memset(s_chprefs, 0, sizeof(s_chprefs));
+        apply_channel_scopes();
         s_prefs = DEFAULT_PREFS;
         s_node->setPosition(0, 0, false); /* the scope went with resetState() */
         char name[MC_MESH_NAME_MAX];
@@ -697,9 +743,14 @@ extern "C" mc_err_t mc_mesh_channel_remove(uint8_t slot)
     }
     mc_mutex_lock(&s_mutex);
     mc_err_t err = s_node->channelRemove(slot);
+    if (err == MC_OK) { /* a new channel in this slot starts with the defaults */
+        memset(&s_chprefs[slot], 0, sizeof(s_chprefs[slot]));
+        s_node->setChannelScope(slot, "");
+    }
     mc_mutex_unlock(&s_mutex);
     if (err == MC_OK) {
         save_channels();
+        save_chprefs();
     }
     return err;
 }
@@ -830,11 +881,16 @@ extern "C" mc_err_t mc_mesh_channel_prefs(uint8_t slot, mc_mesh_channel_prefs_t 
 
 extern "C" mc_err_t mc_mesh_channel_set_prefs(uint8_t slot, const mc_mesh_channel_prefs_t *prefs)
 {
-    if (slot >= MC_MESH_CHANNELS || !prefs || prefs->notify > MC_MESH_NOTIFY_NONE) {
+    if (slot >= MC_MESH_CHANNELS || !prefs || prefs->notify > MC_MESH_NOTIFY_NONE ||
+        strnlen(prefs->scope, MC_MESH_SCOPE_MAX) >= MC_MESH_SCOPE_MAX || !channel_scope_ok(prefs->scope)) {
         return MC_ERR_INVALID_ARG;
     }
-    WITH_NODE(s_chprefs[slot] = *prefs);
-    return mc_settings_set(OWNER, "chprefs", s_chprefs, sizeof(s_chprefs));
+    WITH_NODE({
+        s_chprefs[slot] = *prefs;
+        s_node->setChannelScope(slot, prefs->scope);
+    });
+    save_chprefs();
+    return MC_OK;
 }
 
 extern "C" mc_err_t mc_mesh_block(const char *name, bool blocked)
@@ -1236,7 +1292,10 @@ extern "C" mc_err_t mc_mesh_export(char *buf, size_t size, size_t *len)
         o.put(", \"psk\": ");
         o.str(ch.psk);
         o.fmt(", \"notify\": %ld", (long)s_chprefs[slot].notify);
-        o.fmt(", \"keep_days\": %ld}", (long)s_chprefs[slot].keep_days);
+        o.fmt(", \"keep_days\": %ld", (long)s_chprefs[slot].keep_days);
+        o.put(", \"scope\": ");
+        o.str(s_chprefs[slot].scope);
+        o.put("}");
     }
     o.put(first ? "],\n  \"contacts\": [" : "\n  ],\n  \"contacts\": [");
     first = true;
@@ -1430,6 +1489,11 @@ extern "C" mc_err_t mc_mesh_import(const char *text, size_t len, mc_mesh_import_
         if (e == MC_OK) {
             json_num(&doc, c, "notify", 0, MC_MESH_NOTIFY_NONE, &s_chprefs[slot].notify);
             json_num(&doc, c, "keep_days", 0, 255, &s_chprefs[slot].keep_days);
+            char cscope[MC_MESH_SCOPE_MAX];
+            if (mc_json_get_string(&doc, c, "scope", cscope, sizeof(cscope)) == MC_OK && channel_scope_ok(cscope)) {
+                memcpy(s_chprefs[slot].scope, cscope, sizeof(cscope));
+                s_node->setChannelScope(slot, cscope);
+            }
             chprefs_changed = true;
         }
         mc_mutex_unlock(&s_mutex);
@@ -1441,7 +1505,7 @@ extern "C" mc_err_t mc_mesh_import(const char *text, size_t len, mc_mesh_import_
     }
     save_channels();
     if (chprefs_changed) {
-        mc_settings_set(OWNER, "chprefs", s_chprefs, sizeof(s_chprefs));
+        save_chprefs();
     }
 
     int cts = mc_json_get(&doc, 0, "contacts");

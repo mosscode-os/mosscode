@@ -58,12 +58,13 @@ typedef struct {
     uint32_t heard;       /* our clock: last advert or path update */
 } mc_mesh_contact_info_t;
 
-/* Per channel: notifications and how long its messages stay. */
+/* Per channel: notifications, how long its messages stay, its flood scope. */
 typedef enum { MC_MESH_NOTIFY_ALL = 0, MC_MESH_NOTIFY_MENTIONS, MC_MESH_NOTIFY_NONE } mc_mesh_notify_t;
 
 typedef struct {
     uint8_t notify;        /* mc_mesh_notify_t */
     uint8_t keep_days;     /* 0 = keep */
+    char scope[MC_MESH_SCOPE_MAX]; /* "" = the node's scope, "*" = none, else this region */
 } mc_mesh_channel_prefs_t;
 
 typedef struct {
@@ -87,6 +88,8 @@ typedef enum {
     MC_MESH_REMOTE_STATUS,    /* statistics of a repeater or room */
     MC_MESH_REMOTE_TELEMETRY, /* sensors (Cayenne LPP) */
     MC_MESH_REMOTE_REGIONS,   /* regions a repeater passes floods for (needs a known path) */
+    MC_MESH_REMOTE_ACCESS,    /* access list of a repeater or room (admins only) */
+    MC_MESH_REMOTE_NEIGHBOURS,/* repeaters a repeater hears directly, newest first */
 } mc_mesh_remote_kind_t;
 typedef enum {
     MC_MESH_REMOTE_IDLE = 0,
@@ -105,6 +108,15 @@ typedef struct {
     uint8_t n;        /* values in v[] */
     int32_t v[3];
 } mc_mesh_reading_t;
+
+/* An entry of an access list or a neighbour list. */
+#define MC_MESH_PEERS_MAX 24
+typedef struct {
+    uint8_t key[MC_MESH_KEY_LEN]; /* first bytes of its public key */
+    uint8_t permissions;    /* access list: 1 read only, 2 read/write, 3 admin (as login) */
+    int8_t snr_x4;          /* neighbours: SNR it was last heard with, 1/4 dB */
+    uint32_t heard_secs;    /* neighbours: seconds since it was last heard */
+} mc_mesh_peer_t;
 
 /* Statistics of a repeater or room server (their RepeaterStats/ServerStats). */
 typedef struct {
@@ -141,6 +153,10 @@ typedef struct {
     mc_mesh_reading_t readings[MC_MESH_READINGS_MAX];
     /* regions: names separated by commas ("*" = also unscoped floods) */
     char text[MC_MESH_TEXT_MAX + 1];
+    /* access list, neighbours */
+    uint16_t total;         /* neighbours it knows (may be more than came) */
+    uint8_t n_peers;
+    mc_mesh_peer_t peers[MC_MESH_PEERS_MAX];
 } mc_mesh_remote_t;
 
 /* A login that succeeded (until logout or a new identity). */
@@ -303,8 +319,9 @@ mc_err_t mc_mesh_login(const uint8_t key[MC_MESH_KEY_LEN], const char *password)
 mc_err_t mc_mesh_logout(const uint8_t key[MC_MESH_KEY_LEN]);
 /** MC_ERR_NOT_FOUND if not logged in to @p key. */
 mc_err_t mc_mesh_session(const uint8_t key[MC_MESH_KEY_LEN], mc_mesh_session_t *out);
-/** Asks for status, telemetry or regions (mc_mesh_remote_kind_t). Regions
- *  need a known path: MC_ERR_INVALID_STATE without. */
+/** Asks for status, telemetry, regions, the access list or the neighbours
+ *  (mc_mesh_remote_kind_t). Regions need a known path: MC_ERR_INVALID_STATE
+ *  without. The access list is only given to admins (no answer otherwise). */
 mc_err_t mc_mesh_request(const uint8_t key[MC_MESH_KEY_LEN], uint8_t kind);
 /** State and answer of the last login or request. */
 mc_err_t mc_mesh_remote(mc_mesh_remote_t *out);

@@ -135,6 +135,7 @@ static void fill_from_catalog(const mc_spore_catalog_entry_t *e, mc_store_entry_
     if (p) {
         snprintf(out->installed, sizeof(out->installed), "%s", p->sm.version);
         out->verified = p->verified;
+        out->has_prev = p->has_prev;
     }
 }
 
@@ -192,6 +193,7 @@ mc_err_t mc_pkg_store_installed(uint32_t i, mc_store_entry_t *out)
         out->size_kib = (p->pkg_size + 1023) / 1024;
         out->state = p->state == MC_PKG_READY ? MC_STORE_INSTALLED : MC_STORE_NEEDS_OS;
         out->verified = p->verified;
+        out->has_prev = p->has_prev;
         out->is_lang = p->sm.type == MC_SPORE_TYPE_LANG;
         out->is_keyboard = p->sm.type == MC_SPORE_TYPE_KEYBOARD;
         snprintf(out->lang, sizeof(out->lang), "%s", p->sm.lang);
@@ -368,7 +370,7 @@ static mc_err_t swap_in(const char *id)
     pkg_path(a, id, "new.sig");
     pkg_path(b, id, "app.sig");
     if (err == MC_OK) {
-        err = copy_file(a, b);
+        err = file_exists(a) ? copy_file(a, b) : mc_fs_remove_tree(b); /* a rollback to an unsigned one */
     }
     if (err == MC_OK) {
         pkg_path(a, id, ".update");
@@ -515,6 +517,73 @@ out:
     pkg_free(tmp);
     if (err != MC_OK) {
         MC_LOGE(TAG, "%s: not installed: %s", id, mc_err_name(err));
+    }
+    return err;
+}
+
+mc_err_t mc_pkg_store_rollback(const char *id)
+{
+    if (!g_pkg.ready || !mc_app_id_valid(id) || strncmp(id, "os.", 3) == 0) {
+        return g_pkg.ready ? MC_ERR_INVALID_ARG : MC_ERR_INVALID_STATE;
+    }
+    char src[MC_FS_PATH_MAX], dst[MC_FS_PATH_MAX];
+    pkg_t *tmp = pkg_alloc(sizeof(*tmp));
+    if (!tmp) {
+        return MC_ERR_NO_MEM;
+    }
+    mc_mutex_lock(&g_pkg.mutex);
+    pkg_t *cur = pkg_find_locked(id);
+    mc_err_t err = !cur ? MC_ERR_NOT_FOUND : !cur->has_prev ? MC_ERR_INVALID_STATE : MC_OK;
+    uint8_t type = cur ? cur->sm.type : 0;
+    if (err == MC_OK) {
+        err = pkg_deactivate_locked(cur); /* MC_ERR_INVALID_STATE while it runs */
+    }
+    if (err == MC_ERR_INVALID_STATE || err == MC_ERR_NOT_FOUND) {
+        goto out;
+    }
+    /* the previous package becomes the new one; it must still be this app */
+    pkg_path(src, id, ".prev/app.spore");
+    pkg_path(dst, id, "new.spore");
+    if (err == MC_OK) {
+        err = copy_file(src, dst);
+    }
+    pkg_path(src, id, ".prev/app.sig");
+    pkg_path(dst, id, "new.sig");
+    if (err == MC_OK && file_exists(src)) {
+        err = copy_file(src, dst);
+    }
+    if (err == MC_OK) {
+        pkg_path(dst, id, "new.spore");
+        err = pkg_check_spore(tmp, dst, false);
+    }
+    if (err == MC_OK && (strcmp(tmp->sm.id, id) != 0 || tmp->sm.type != type)) {
+        MC_LOGE(TAG, "%s: the previous package is another app", id);
+        err = MC_ERR_INVALID_ARG;
+    }
+    if (err == MC_OK) {
+        err = swap_in(id);
+    }
+    pkg_path(dst, id, "new.spore");
+    mc_fs_remove_tree(dst);
+    pkg_path(dst, id, "new.sig");
+    mc_fs_remove_tree(dst);
+    /* The previous version, or the current one again after an error; its
+     * signature is checked here as at every start. */
+    mc_err_t aerr = activate_dir_locked(id);
+    if (err == MC_OK) {
+        err = aerr;
+    }
+    if (err == MC_OK) {
+        MC_LOGI(TAG, "%s rolled back", id);
+    }
+out:
+    pkg_sync_langs_locked();
+    mc_mutex_unlock(&g_pkg.mutex);
+    mc_lang_restore();
+    mc_kbd_restore();
+    pkg_free(tmp);
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "%s: no rollback: %s", id, mc_err_name(err));
     }
     return err;
 }

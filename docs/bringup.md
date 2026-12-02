@@ -4,6 +4,42 @@ Die Treiber für L1/L2 sind ohne Gerät geschrieben: aus der M5Stack-Doku (PinMa
 
 Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (MIT), die auf dem PaperMono läuft (ab 2.9, Darstellung und Touch dort auf dem Gerät behoben): Pins, M5IOE1-Belegung (EPD-Strom/-Reset, Touch-Strom/-Reset, SD-Strom), SD 4 Bit, Touch 0x38/GPIO 4 und Tasten 2/3 stimmen mit unseren überein; die SSD1677-Register (Booster, Gate-Zeilen, Border, `0x22` = `0xF7` voll / `0xFF` teilweise) auch. Übernommen (v0.25.0): M5IOE1-I2C-Schlaf aus, M5PM1-Watchdog aus, LDO-Haltung an, Laden/DC-DC/LDO an, „lädt“ über die Stromquelle (USB), Frontlicht 5 kHz mit Gamma 2, Ausschalten über den M5PM1. Aus Launchers Panel-Treiber (DisplayDrivers, GPL-3.0, von GxEPD2 abgeleitet) ist ab v0.26.0 der Teil-Refresh im Fenster samt Abgleich von RAM 2 übernommen (das OS steht seitdem unter GPL-3.0).
 
+## Ablauf ab dem 16.12.
+
+Reihenfolge nach Risiko: Was das Namensschild am 40C3 (27.–30.12.) trägt, kommt zuerst. **Muss** = muss bis zum Kongress gehen. **Kann** = darf warten oder ausfallen. Die Abschnittsnummern verweisen auf die Listen unten. Läuft ein Tag schlecht, rutscht alles Spätere nach hinten; der Puffer am Ende (24.–26.12.) ist dafür da.
+
+| Tag | Thema | Abschnitte | Muss / Kann |
+| --- | --- | --- | --- |
+| 16.12. | Auspacken, **Sicherung des Werks-Flash** (`tools/device.sh backup`), erster Start, Log, I2C-Bus, PSRAM | Vorher, 1, 2 | Muss |
+| 17.–18.12. | **Anzeige** (größtes Risiko): Start weiß, Ausrichtung, 4 Graustufen, Teil-Refresh, Schlieren, Zeiten. Bei Problemen „Plan B“ und Refresh-Art „Ganz“/„Nur voll“ | 3, Plan B | Muss: Bild lesbar und ausgerichtet, Namensschild sauber. Kann: Teil-Refresh im Fenster, Grau im Teil-Refresh |
+| 18.12. | Touch (Achsen, Ränder), Gerätetest durchlaufen | 4 | Muss |
+| 19.12. | Strom, Ruhezustand, Akku, Tasten, Ausschalten, Frontlicht; erste Strommessung | 5, 8 | Muss: Akku-Anzeige, Ruhezustand, Ausschalten mit stehendem Schild. Kann: Frontlicht-Feinheiten, Messwerte |
+| 20.12. | microSD, Flash-Speicher (LittleFS), RTC | 6, 7, 12 | Muss: SD (Katalog, Namensschild laden), Uhrzeit hält. Kann: Stromausfalltest |
+| 21.12. | Neue Widgets auf dem echten Panel (Textfeld, Tab-Leiste, Bilder), Store inkl. Rollback | 13, 15 | Kann (Textfeld für Chat-Eingabe: Muss, falls Funk getestet wird) |
+| 22.–23.12. | **Funk**: MeshCore (Kontakte, Kanäle, Repeater, Bereich), Meshtastic, Strom im Empfang | 10, 14 | Muss: MeshCore Senden/Empfangen. Kann: Repeater-Verwaltung, Meshtastic, Bereich |
+| 23.12. | Wecker und Summer | 9 | Kann |
+| 24.12. | NFC (Chip, Karten lesen/schreiben, Emulation) | 11 | Kann |
+| 25.12. | **40C3-Namensschild** auf dem Gerät: App laden, Name eingeben, Editor, Schild im Ruhezustand, Ausschalten, Akkulaufzeit über einen Tag hochrechnen | 16 | Muss |
+| 26.12. | Puffer: offene Fehler, Neu-Flashen aus sauberem Zustand üben, Gerät vollladen, Sicherung der Einstellungen (MeshCore-Export), Gerät einpacken | alle | Muss: Gerät kongressfertig und geladen |
+
+Entscheidungspunkte: Ist die Anzeige am 18.12. nicht brauchbar, entscheidet sich dort, ob das Namensschild mit „Nur voll“ (jede Änderung blinkt) fährt; Plan B kostet dann die Tage 19.–20.12. Funk und NFC dürfen nur wandern, nicht das Namensschild.
+
+## Was mitnehmen / vorbereiten
+
+Vor dem 16.12. bereitlegen:
+
+- [ ] USB-C-Datenkabel (kein reines Ladekabel) und ein Rechner mit ESP-IDF und `tools/device.sh`; Zugriff auf den seriellen Port (Gruppe `uucp`/`dialout`) vorab prüfen.
+- [ ] Zweites USB-Kabel und Netzteil bzw. Powerbank (geladen), zum Laden und Messen.
+- [ ] USB-Strommesser oder Multimeter für die Strommessungen (Ruhezustand, Betrieb, Funk, NFC-Feld).
+- [ ] microSD-Karte (FAT32) und Kartenleser; darauf `spores/dist/` als `/store/` (signierter Katalog) und, für den Leser, ein Buch in `/books/`. Eine zweite Karte zum Gegenprüfen.
+- [ ] Zweites LoRa-Gerät oder ein Repeater (MeshCore, EU-868-Voreinstellung wie im Netz am Kongress); für Meshtastic ein Gerät mit Meshtastic-Firmware (LongFast).
+- [ ] Telefon mit den Apps MeshCore und Meshtastic (zum Gegenprüfen von Nachrichten, Kanal-Links, QR-Codes).
+- [ ] NFC-Karten der genannten Typen: NTAG (213/215), MIFARE Classic 1K, ISO 15693 (ICODE/Bibliotheksetikett), eine leere NTAG; Android- und iPhone-Telefon für die Emulation.
+- [ ] Persönliche Daten fürs Namensschild (Name, Bilder) und die Sicherung der MeshCore-Identität an einem Ort, der nicht im Repo liegt.
+- [ ] Offline verfügbare Unterlagen: Schaltplan V0.6.2, PinMap, diese Liste, Link zur Werksfirmware (M5Burner).
+- [ ] Werkzeug für einen Notfall: Pinzette oder Draht für GPIO 0 (Download-Modus), falls das Flashen sonst nicht klappt.
+- [ ] Ersatz für den Kongress: Lanyard bzw. Hülle für das Gerät, Ladekabel, kleine Powerbank.
+
 ## Vorher
 
 - [ ] MeshCore-Identität sichern, falls schon eine andere Firmware drauf war (`/backup/` auf SD).
@@ -11,7 +47,7 @@ Abgeglichen mit der Firmware [Launcher](https://github.com/bmorcelli/Launcher) (
 - [ ] **Vor dem ersten Flashen** den ganzen Flash sichern: `tools/device.sh backup [PORT]` schreibt 16 MB nach `build-device/backup/<Zeit>.bin` (Werksfirmware samt ihren Einstellungen; nicht ins Repo, `build-*/` ist ignoriert). Zurück mit `tools/device.sh restore DATEI [PORT]`. Weg zurück im Notfall: Abschnitt „Wenn etwas schiefgeht“ unten.
 - [ ] `tools/device.sh run [PORT]`: baut, flasht und schneidet den seriellen Log mit (`build-device/logs/`). Nach einem Absturz: `tools/device.sh coredump`.
 
-Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Gerätetest** durch den Rest: Uhrzeit, Akku, SD-Karte und Funk prüft sie sofort; Anzeige (Ausrichtung, Graustufen), Schlieren nach Teil-Refreshs, Touch (drei Kreuze, erkennt gespiegelte oder vertauschte Achsen), Frontlicht und Summer fragt sie ab. Das **Akku-Protokoll** darin schreibt jede Minute Laufzeit, Spannung und Laden nach `akku.csv` im Datenordner der App – für die Strommessung (Schritt 8).
+Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Gerätetest** durch den Rest: Uhrzeit, Akku, SD-Karte, Funk und NFC (Chip bereit) prüft sie sofort; Anzeige (Ausrichtung, Graustufen), Schlieren nach Teil-Refreshs, Touch (drei Kreuze, erkennt gespiegelte oder vertauschte Achsen), Frontlicht und Summer fragt sie ab. Das **Akku-Protokoll** darin schreibt jede Minute Laufzeit, Spannung und Laden nach `akku.csv` im Datenordner der App – für die Strommessung (Schritt 8).
 
 ## 1. Start und Speicher
 
@@ -87,6 +123,13 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 - [ ] Hashtag-Kanal (z. B. `#test`) mit der MeshCore-App: Nachrichten in beide Richtungen (prüft die Schlüsselableitung).
 - [ ] Neustart: Name, Schlüssel, Kontakte und Kanäle bleiben.
 - [ ] Stromaufnahme im Empfang messen (Entscheidung, ob MeshCore im Ruhezustand weiterläuft).
+- [ ] Längere Nachrichten: Kanalnachrichten sind auf 160 Byte abzüglich „Name: “ begrenzt. Eine Nachricht nahe der Grenze senden und mit der MeshCore-App auf dem Telefon vergleichen (kommt vollständig an, UTF-8 mit Umlauten nicht mitten im Zeichen abgeschnitten?). Eine zu lange Eingabe wird abgelehnt oder gekürzt, nicht halb gesendet.
+- [ ] Mit einem **echten Repeater**: Anmelden (Passwort, als Gast), Status, Telemetrie, Regionen, Konsole. Bisher nur gegen den Test-Server geprüft. Falsches Passwort heißt „falsches Passwort oder nicht erreichbar“ (Server antworten dann nicht).
+- [ ] Nachbarn und Zugriffsliste eines Repeaters (Konsole): Antwort kommt an und ist lesbar.
+- [ ] Bereich (Region) je Kanal: Einstellung setzen, Nachricht senden; ein Repeater mit gleicher Region leitet sie weiter, einer ohne die Region nicht.
+- [ ] Regionen verwalten (Befehle `region put`, `region remove`, `region save` über die Konsole am Repeater): Region anlegen, entfernen, speichern; danach „Regionen“ abfragen und die Änderung sehen.
+- [ ] Trace über echte Repeater (1-Byte-Weg-Hashes): Ergebnis mit SNR je Sprung; Ping findet den Weg.
+- [ ] Eingabe in der MeshCore-App: Chat-Eingabefeld ist das mehrzeilige Textfeld (siehe Abschnitt 13).
 
 ## 11. NFC (`mc_drv_st25r3916`, `mc_nfc`, Details `nfc.md`)
 
@@ -96,6 +139,61 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 - [ ] Schreiben: Text, Link, Kontakt auf eine NTAG215; das Telefon liest sie. Leere NTAG formatiert sich beim ersten Schreiben.
 - [ ] Karte nachahmen: Link und Kontakt, Android und iPhone lesen sie; „gelesen“ zählt hoch. Danach wieder lesen (Umschalten Emulation → Leser).
 - [ ] Stromaufnahme: Suchen (Feld an) und Emulation messen; im Ruhezustand ist das Feld aus.
+- [ ] Textfeld im Formular „Text“: langen Text (mehrere Zeilen, bis zur Grenze einer NTAG215, rund 490 Byte) eintippen, schreiben, mit dem Telefon lesen.
+- [ ] Geschützte Blöcke (UID, Lock-Bytes, Sector Trailer) lassen sich nicht überschreiben.
+
+## 12. Flash-Speicher (`mc_fs`, LittleFS auf der Partition „storage“)
+
+Neu und bisher nur im Simulator bzw. mit Host-Tests geprüft.
+
+- [ ] Beim Start steht im Log `flash storage … KiB used`; das Volume `/flash` ist eingehängt, kein Fehler beim ersten Start (leere Partition wird formatiert).
+- [ ] Datei schreiben, Gerät neu starten (auch mit Aus- und Einschalten): Datei und Inhalt sind noch da.
+- [ ] Stromausfall beim Schreiben: während einer größeren Schreibaktion Akku bzw. USB trennen (bei USB: Ein-Taste lang, Kabel ziehen). Nach dem Neustart hängt das Volume ein, die alte oder die neue Datei ist vollständig da, keine halbe. Mehrfach wiederholen.
+- [ ] Voll laufen lassen: Belegung im Log gegen die Partitionsgröße (8000 KiB) prüfen; bei vollem Volume kommt ein Fehler, kein Absturz.
+- [ ] Zeiten: Schreiben und Lesen einer größeren Datei messen; kein Einfrieren der Anzeige währenddessen.
+- [ ] Verhältnis zur SD-Karte: Ohne Karte geht `/flash` trotzdem; mit Karte stören sich beide nicht.
+
+## 13. Neue Widgets auf dem echten Panel
+
+Im Simulator sehen sie gut aus; auf dem Panel zählen Lesbarkeit, Graustufen und Teil-Refresh.
+
+- [ ] **Mehrzeiliges Textfeld** (`MC_UI_TEXTAREA`; NFC-Formular, Chat-Eingabe von MeshCore und Meshtastic): Tippen mit der Bildschirmtastatur, Umbruch, Wachsen bis fünf Zeilen, danach Scrollen im Feld. Das Wachsen des Feldes löst keinen Voll-Refresh aus und hinterlässt keine Schatten; 16-px-Schrift gut lesbar. Grenze 500 Zeichen wird eingehalten. Bestätigen löst das Ereignis aus, Zeilenumbrüche tippt die Tastatur nicht.
+- [ ] **Tab-Leiste** (`MC_UI_TABS`): Antippen wechselt den Inhalt, aktiver Reiter ist klar erkennbar (Kontrast auch ohne Farbe), Teil-Refresh betrifft nur Leiste und Inhalt. Tippfläche groß genug für den Finger.
+- [ ] **Bilder aus Dateien** (`MC_UI_IMAGE` mit einer `.mci`-Datei, 4 Graustufen): ein Bild aus Paket oder Datenordner laden; alle 4 Graustufen sind unterscheidbar, keine Streifen, richtige Lage (nicht gespiegelt). Teil-Refresh: Grau erscheint als Punktraster, nach einem Voll-Refresh sauber. Ladezeit eines großen Bildes messen.
+- [ ] Hellgraue Flächen (Symbolkreise, Auswahlleisten) im Teil-Refresh: Raster erträglich, keine Schlieren (siehe Plan B, Nr. 2).
+- [ ] Lesbarkeit der 16-px-Schrift und Länge der übersetzten Texte (Englisch, später FR/PL) prüfen.
+
+## 14. Meshtastic (`mc_mtastic`, Details `meshtastic.md`)
+
+Läuft statt MeshCore (Installieren im Store unter „Eingebaut“ tauscht die Apps; Daten bleiben).
+
+- [ ] Wechsel MeshCore → Meshtastic und zurück: Funkmodul wird frei, MeshCore ist danach unverändert; Einstellungen zeigen „Den Funk stellt gerade die Meshtastic-App ein“.
+- [ ] Im Log: Frequenz (LongFast, EU_868: 869,525 MHz), Sync-Word 0x2B. Ein Meshtastic-Gerät in der Nähe sieht den Knoten, Knoteninfo kommt an.
+- [ ] Nachricht im Hauptkanal in beide Richtungen; Zustand „weitergegeben“, wenn ein Router mithört.
+- [ ] Direktnachricht (PKI) an ein Telefon bzw. Gerät: „zugestellt“, Antwort kommt zurück. Ohne bekannten Schlüssel fragt der Dienst die Knoteninfo an.
+- [ ] **Längere Nachrichten bis 200 Byte**: Nachricht nahe der Grenze senden und empfangen; Umlaute und Emoji nicht zerstört; Verhalten über der Grenze (abgelehnt, nicht abgeschnitten).
+- [ ] Kanal-Link: QR-Code des eigenen Kanals in der Meshtastic-App auf dem Telefon einlesen; umgekehrt ein Link über `clipboard.txt` auf der SD-Karte übernehmen.
+- [ ] Traceroute über fremde Router (Hin- und Rückweg mit SNR).
+- [ ] Weiterleiten (Rolle CLIENT) ein- und ausschalten; Sendezeit der letzten Stunde bleibt plausibel (unter 10 %).
+- [ ] Neustart: Identität, Kanäle, Knoten und Nachrichten bleiben (SD-Karte unter `/sd/mtastic/`).
+- [ ] Stromaufnahme im Empfang messen und mit MeshCore vergleichen.
+
+## 15. Store (`app_store`, `mc_pkg`)
+
+- [ ] Katalog von der SD-Karte (`/store/`): Liste, Details, Rechte-Dialog (kritische Rechte zuerst). Signatur des Katalogs gilt, ein älterer Katalog wird abgelehnt.
+- [ ] **Suche**: Suchbegriff eintippen, Treffer erscheinen; leere Suche zeigt wieder alles. **Kategorien**: Filter wechseln, Seitenblättern (6 Apps je Seite) arbeitet mit dem Filter.
+- [ ] Installieren, Starten, Entfernen (mit und ohne „Daten behalten“) auf echter Karte; Dauer des Prüfens (Hash, Signatur) messen.
+- [ ] **Rollback**: eine App einmal aktualisieren (neue Version im Katalog, alte liegt danach in `.prev/`), dann „Vorherige Version wiederherstellen“: die alte Version läuft wieder, Daten bleiben. Danach erneut aktualisieren.
+- [ ] Stromausfall während Installieren und Aktualisieren: nach dem Neustart stellt das OS den vorigen Zustand her (kein halbes Paket, keine halbe Markierung).
+- [ ] Karte im Betrieb ziehen und wieder einstecken (bisher nur Boot, TF_DET): Verhalten notieren.
+
+## 16. 40C3-Namensschild (App „40C3_Namebadge“, Muss)
+
+- [ ] Aus dem Katalog installieren, Name eingeben, Editor bedienen (Teile wechseln, jedes auch „nichts“); Teil-Refresh im Editor ohne Schlieren, sonst Refresh-Art „Ganz“/„Nur voll“.
+- [ ] Schild anzeigen: 4 Graustufen sauber, richtige Lage, lesbar aus einem Meter Abstand, auch bei schwachem Licht (Frontlicht).
+- [ ] Langes Drücken verlässt das Schild; Ruhezustand und Ausschalten lassen das Schild stehen (Voll-Refresh, keine Schlieren). Nach einigen Stunden unverändert.
+- [ ] Akku: Akku-Protokoll (Gerätetest) über Stunden mit Schild; Laufzeit auf einen Kongresstag hochrechnen, Ladepausen planen.
+- [ ] Gesamt-Probelauf wie am Kongress: aufladen, Schild an, Funk (MeshCore bzw. Meshtastic) im Hintergrund, Nachrichten empfangen, Tasche/Lanyard, ein halber Tag.
 
 ## Wenn etwas schiefgeht
 

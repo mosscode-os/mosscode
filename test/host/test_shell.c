@@ -158,7 +158,7 @@ static mc_err_t ui_main(mc_app_t *app)
              strlen(long_out) <= MC_UI_TEXTAREA_MAX_CHARS && strlen(long_out) > MC_UI_INPUT_MAX_CHARS);
     UI_CHECK(mc_gate_ui_set_value(app, area, 1) == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_remove(app, area) == MC_OK);
-    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, (mc_ui_kind_t)(MC_UI_TEXTAREA + 1), "", NULL) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, (mc_ui_kind_t)(MC_UI_TABS + 1), "", NULL) == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_set_text(app, item, "y") == MC_OK);
     UI_CHECK(mc_gate_ui_set_text(app, bar, "y") == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_remove(app, list) == MC_OK);
@@ -217,6 +217,25 @@ static mc_err_t ui_main(mc_app_t *app)
     UI_CHECK(mc_gate_ui_get_text(app, div, line, sizeof(line)) == MC_OK && strcmp(line, "Heute") == 0);
     UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "moos", &img) == MC_OK);
     UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "gibt es nicht", NULL) == MC_ERR_NOT_FOUND);
+    /* gate ABI 0.21: drawn pictures and a tab bar */
+    static uint8_t px[(MC_GATE_IMAGE_MAX_W / 4) * 40];
+    memset(px, 0x1B, sizeof(px)); /* black, dark, light, white */
+    mc_ui_id_t pic = 0, tabs = 0;
+    UI_CHECK(mc_gate_ui_set_image(app, img, 4, 1, px, 1) == MC_ERR_INVALID_ARG); /* the moss is built in */
+    UI_CHECK(mc_gate_ui_add(app, card, MC_UI_IMAGE, "", &pic) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_image(app, pic, MC_GATE_IMAGE_MAX_W, 40, px, sizeof(px)) == MC_OK);
+    UI_CHECK(mc_gate_ui_set_image(app, pic, 7, 3, px, 6) == MC_OK); /* replaced */
+    UI_CHECK(mc_gate_ui_set_image(app, pic, 7, 3, px, 5) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_set_image(app, pic, MC_GATE_IMAGE_MAX_W + 1, 1, px, sizeof(px)) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_set_image(app, text, 4, 1, px, 1) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_set_image(app, 999, 4, 1, px, 1) == MC_ERR_NOT_FOUND);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:bild.mci", NULL) == MC_ERR_DENIED); /* no SD */
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TABS, "Chats|Kontakte|Karte", &tabs) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, tabs, &v) == MC_OK && v == 0);
+    UI_CHECK(mc_gate_ui_set_value(app, tabs, 2) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_value(app, tabs, &v) == MC_OK && v == 2);
+    UI_CHECK(mc_gate_ui_set_text(app, tabs, "Heute|Woche") == MC_OK);
+    UI_CHECK(mc_gate_ui_remove(app, tabs) == MC_OK);
     mc_ui_id_t qr = 0;
     UI_CHECK(mc_gate_ui_add(app, card, MC_UI_QR, "meshcore://contact/add?name=Moos&type=1", &qr) == MC_OK);
     UI_CHECK(mc_gate_ui_set_text(app, qr, "meshcore://channel/add?name=%23moos") == MC_OK);
