@@ -1,7 +1,7 @@
 /* Device test: checks the hardware step by step for the bring-up of a new
  * device. Clock, battery, microSD and radio are checked at once; display,
- * ghosting of partial refreshes, touch, frontlight and buzzer ask the person
- * in front of it. A battery log
+ * ghosting of partial refreshes, touch, NFC (a card at the back), frontlight
+ * and buzzer ask the person in front of it. A battery log
  * writes a line a minute to akku.csv (for measuring how long it lasts). */
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +17,7 @@ const mc_app_manifest_t app_diag_manifest = {
     .name = "Gerätetest",
     .version = "0.1.0",
     .caps = MC_CAP_SYSTEM | MC_CAP_FRONTLIGHT | MC_CAP_NOTIFY | MC_CAP_SD | MC_CAP_CANVAS | MC_CAP_BACKGROUND |
-            MC_CAP_EPD_REFRESH,
+            MC_CAP_EPD_REFRESH | MC_CAP_NFC,
     .psram_kib = 16,
     .stack_kib = 8,
     .icon = MC_ICON_INFO,
@@ -25,13 +25,13 @@ const mc_app_manifest_t app_diag_manifest = {
     .name_text = T_TITLE,
 };
 
-enum { C_DISPLAY, C_GHOST, C_TOUCH, C_CLOCK, C_BATTERY, C_SD, C_RADIO, C_LIGHT, C_BUZZER, C_COUNT };
+enum { C_DISPLAY, C_GHOST, C_TOUCH, C_CLOCK, C_BATTERY, C_SD, C_RADIO, C_NFC, C_LIGHT, C_BUZZER, C_COUNT };
 enum { OPEN = 0, PASS, FAIL };
 enum { LOG_LINES = 240, LOG_LINE = 40, LOG_EVERY_MS = 60000 };
 
 static const unsigned NAMES[C_COUNT] = {T_CHECK_DISPLAY, T_CHECK_GHOST, T_CHECK_TOUCH, T_CHECK_CLOCK,
-                                        T_CHECK_BATTERY, T_CHECK_SD,    T_CHECK_RADIO, T_CHECK_LIGHT,
-                                        T_CHECK_BUZZER};
+                                        T_CHECK_BATTERY, T_CHECK_SD,    T_CHECK_RADIO, T_CHECK_NFC,
+                                        T_CHECK_LIGHT,   T_CHECK_BUZZER};
 
 typedef struct {
     mc_ui_id_t summary, rows[C_COUNT], system, log, log_info;
@@ -138,6 +138,42 @@ static void check_radio(diag_t *d)
     num(tx, sizeof(tx), (long)r.tx);
     mc_text_fmt(t, sizeof(t), T(RADIO_VALUE), mhz, rx, tx);
     set_result(d, C_RADIO, true, t);
+}
+
+/* Without a tap: is the chip there at all? */
+static void check_nfc_ready(diag_t *d)
+{
+    mc_gate_nfc_status_t st;
+    if (mc_gate_nfc_status(s_app, &st) != MC_OK || !st.ready) {
+        set_result(d, C_NFC, false, T(NFC_FAIL));
+    }
+}
+
+/* Tapped: waits up to 5 s for a card and shows its type and UID. */
+static void test_nfc(diag_t *d)
+{
+    check_nfc_ready(d);
+    if (d->result[C_NFC] == FAIL && strcmp(d->detail[C_NFC], T(NFC_FAIL)) == 0) {
+        return;
+    }
+    char t[160];
+    snprintf(t, sizeof(t), "%s\n%s", T(CHECK_NFC), T(NFC_HOLD));
+    mc_gate_ui_set_text(s_app, d->rows[C_NFC], t);
+    mc_gate_nfc_tag_t tag;
+    mc_err_t err = mc_gate_nfc_scan(s_app, 5000, &tag);
+    if (err != MC_OK) {
+        d->result[C_NFC] = OPEN; /* no card is no fault of the chip */
+        snprintf(d->detail[C_NFC], sizeof(d->detail[C_NFC]), "%s", T(NFC_NONE));
+        snprintf(t, sizeof(t), "%s\n%s", T(CHECK_NFC), T(NFC_NONE));
+        mc_gate_ui_set_text(s_app, d->rows[C_NFC], t);
+        return;
+    }
+    char uid[32] = "";
+    for (unsigned i = 0, o = 0; i < tag.uid_len && o + 3 < sizeof(uid); i++) {
+        o += (unsigned)snprintf(uid + o, sizeof(uid) - o, "%02X", tag.uid[i]);
+    }
+    mc_text_fmt(t, sizeof(t), T(NFC_VALUE), tag.name, uid);
+    set_result(d, C_NFC, true, t);
 }
 
 /* ---- interaction ------------------------------------------------------------ */
@@ -469,6 +505,7 @@ mc_err_t app_diag_main(mc_app_t *app)
     check_battery(&d);
     check_sd(&d);
     check_radio(&d);
+    check_nfc_ready(&d);
     show(&d);
     show_system(&d);
 
@@ -529,6 +566,11 @@ mc_err_t app_diag_main(mc_app_t *app)
                 check_sd(&d);
             } else if (ev.id == d.rows[C_RADIO]) {
                 check_radio(&d);
+            } else if (ev.id == d.rows[C_NFC]) {
+                test_nfc(&d);
+                if (d.result[C_NFC] == OPEN) {
+                    break; /* keep the hint in the row */
+                }
             }
             show(&d);
             break;

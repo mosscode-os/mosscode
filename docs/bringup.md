@@ -86,6 +86,15 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 - [ ] Neustart: Name, Schlüssel, Kontakte und Kanäle bleiben.
 - [ ] Stromaufnahme im Empfang messen (Entscheidung, ob MeshCore im Ruhezustand weiterläuft).
 
+## 11. NFC (`mc_drv_st25r3916`, `mc_nfc`, Details `nfc.md`)
+
+- [ ] Log `st25r3916: ready (IRQ 6)`. Sonst „not found at 0x50“: Enable/Reset (IOE PYG4, `MC_IOE_NFC_EN`) muss high sein, Adresse 0x50 mit einem I2C-Scan prüfen.
+- [ ] Gerätetest → NFC: eine NTAG-Karte an die Rückseite, Typ und UID erscheinen. Reichweite und beste Stelle notieren.
+- [ ] App NFC → Karte lesen: NTAG mit NDEF (z. B. mit einer Telefon-App beschrieben), MIFARE Classic (Speicher mit Standardschlüssel), eine ISO-15693-Karte (Bibliotheksetikett, ICODE).
+- [ ] Schreiben: Text, Link, Kontakt auf eine NTAG215; das Telefon liest sie. Leere NTAG formatiert sich beim ersten Schreiben.
+- [ ] Karte nachahmen: Link und Kontakt, Android und iPhone lesen sie; „gelesen“ zählt hoch. Danach wieder lesen (Umschalten Emulation → Leser).
+- [ ] Stromaufnahme: Suchen (Feld an) und Emulation messen; im Ruhezustand ist das Feld aus.
+
 ## Wenn etwas schiefgeht
 
 - **Anzeige fehlerhaft, aber bedienbar** (verschobene Ausschnitte, Schlieren, Reste): Einstellungen → „Aktualisieren“ → „Ganz“ oder „Nur voll“. Ist die Anzeige gar nicht bedienbar: `partial_window = false` in `main/board_papermono.c` und neu flashen.
@@ -169,3 +178,4 @@ Dateien (Repo-Pfade): `Ssd1683Driver.cpp/.h` = FI `libs/display/FreeInkDisplay/s
 | SX1262 TCXO | 1,6 V an DIO3 wie bei MeshCore, sonst ohne TCXO | MeshCore-Standard, Schaltplan prüfen |
 | SX1262 Antennenpfad | DIO2 schaltet TX/RX, IOE PYG2 (LORA_ANT_SW) high | Annahme, Schaltplan prüfen |
 | SX1262 Strom | PM1-GPIO2 (LORA_EN) high schaltet das Modul ein | PinMap |
+| ST25R3916 | I2C 0x50, IRQ GPIO 6 steigende Flanke, Enable/Reset M5IOE1 PYG4 high, 3,3 V | M5-Doku PaperMono NFC, PinMap |

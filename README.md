@@ -8,13 +8,13 @@ Sieben Schichten, Aufrufe nur nach unten. Apps sprechen nur mit dem Gate, jede R
 
 | Schicht | Komponenten | Inhalt |
 | --- | --- | --- |
-| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_meshcore`, `apps/app_notes`, `apps/app_settings`, `apps/app_store` | Uhr, Beispiel-App, MeshCore, Notizen, Einstellungen, Store (C, nutzen nur `mc_gate.h`); WebAssembly-Apps kommen von der SD-Karte |
+| L6 Apps | `apps/app_clock`, `apps/app_hello`, `apps/app_meshcore`, `apps/app_notes`, `apps/app_settings`, `apps/app_store`, `apps/app_nfc` | Uhr, Beispiel-App, MeshCore, Notizen, Einstellungen, Store, NFC (C, nutzen nur `mc_gate.h`, dazu reine Bibliotheken wie `mc_ndef`); WebAssembly-Apps kommen von der SD-Karte |
 | L5 Shell, WASM, Pakete | `mc_shell`, `mc_wasm`, `mc_pkg` | eingebaute Apps starten und beenden, Vordergrund-Wechsel, Statusleiste, Startbildschirm, App-Seiten (UI-Ops des Gates); `mc_wasm` führt WebAssembly-Apps in WAMR aus und bildet ihre Importe auf das Gate ab; `mc_pkg` findet, prüft und meldet signierte Apps von der SD-Karte an |
 | L4 Gate | `mc_gate` | Capabilities, App-Kontext, Quoten, Ops-Tabelle, App-UI als Widget-Baum mit Ereignissen, Voll-Refresh nur mit `EPD_REFRESH` |
-| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_power`, `mc_alarm`, `mc_radio`, `mc_mesh`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Ruhezustand und Akku, Wecker und Timer, LoRa-Funk (Einstellungen, Sendezeit) und MeshCore-Knoten (Identität, Kontakte, Nachrichten), Absturzbuch und abgesicherter Modus |
-| L2 Treiber | `mc_drv_ssd1677`, `mc_drv_ft6336`, `mc_drv_rx8130`, `mc_drv_ioe`, `mc_drv_pm1`, `mc_drv_sx1262` | E-Paper (OTP-Waveforms), Touch, RTC, IO-Expander, Power-IC, LoRa-Funk (RadioLib 7.8.1); nur Gerät, ungetestet |
+| L3 Dienste | `mc_mem`, `mc_tasks`, `mc_settings`, `mc_fs`, `mc_display`, `mc_notify`, `mc_clock`, `mc_frontlight`, `mc_power`, `mc_alarm`, `mc_radio`, `mc_mesh`, `mc_nfc`, `mc_crash` | Owner von `heap_caps_*`, `xTaskCreate*`, `nvs_open*`, Dateien (microSD), Framebuffer, LVGL und E-Paper-Refresh; Mitteilungen, Uhrzeit, Frontlicht, Ruhezustand und Akku, Wecker und Timer, LoRa-Funk (Einstellungen, Sendezeit) und MeshCore-Knoten (Identität, Kontakte, Nachrichten), NFC (Karten lesen und beschreiben, Kartenemulation, siehe [docs/nfc.md](docs/nfc.md)), Absturzbuch und abgesicherter Modus |
+| L2 Treiber | `mc_drv_ssd1677`, `mc_drv_ft6336`, `mc_drv_rx8130`, `mc_drv_ioe`, `mc_drv_pm1`, `mc_drv_sx1262`, `mc_drv_st25r3916` | E-Paper (OTP-Waveforms), Touch, RTC, IO-Expander, Power-IC, LoRa-Funk (RadioLib 7.8.1), NFC (ST25R3916 über M5Unit-NFC); nur Gerät, ungetestet |
 | L1 Board | `mc_board` | Pins und Adressen des PaperMono, System-I2C-Bus (Owner) |
-| L0 | `mc_base`, `mc_fonts`, `mc_crypto`, `mc_spore`, `mc_meshcore`, ESP-IDF, LVGL, WAMR, Monocypher | Typen, Log, Locks, JSON-Leser, Zufall; Schriften (IBM Plex) mit Umlauten; SHA-256 und Ed25519; Paketformat `.spore`; MeshCore-Bibliothek ohne Arduino-Kern; LVGL 9.6, WAMR 2.4.6, Monocypher 4.0.2, MeshCore 1.18.0, RadioLib 7.8.1, Crypto (rweather) und base64 als Submodule in `third_party/` |
+| L0 | `mc_base`, `mc_fonts`, `mc_crypto`, `mc_spore`, `mc_meshcore`, `mc_ndef`, ESP-IDF, LVGL, WAMR, Monocypher | Typen, Log, Locks, JSON-Leser, Zufall; Schriften (IBM Plex) mit Umlauten; SHA-256 und Ed25519; Paketformat `.spore`; MeshCore-Bibliothek ohne Arduino-Kern; NDEF-Nachrichten; LVGL 9.6, WAMR 2.4.6, Monocypher 4.0.2, MeshCore 1.18.0, RadioLib 7.8.1, Crypto (rweather), base64, M5Unit-NFC, M5UnitUnified, M5Utility und M5HAL als Submodule in `third_party/` |
 
 `main/` ist der Boot; `main/board_papermono.c` verbindet auf dem Gerät die Treiber mit den Diensten (Checkliste: [docs/bringup.md](docs/bringup.md)). Der Boot startet die Dienste, füllt und versiegelt das Gate, meldet die eingebauten Apps bei der Shell an und startet die Shell.
 
@@ -22,7 +22,7 @@ Die Regeln stehen in [layers.conf](layers.conf). [tools/check_layers.py](tools/c
 
 ## Klonen
 
-LVGL, WAMR, Monocypher, MeshCore, RadioLib, Crypto und base64 sind Git-Submodule, ebenso die eingebaute MeshCore-App (`apps/app_meshcore`, Repo [mosscode-os/meshcore-app](https://github.com/mosscode-os/meshcore-app)):
+LVGL, WAMR, Monocypher, MeshCore, RadioLib, Crypto, base64 und die NFC-Bibliotheken von M5Stack sind Git-Submodule, ebenso die eingebaute MeshCore-App (`apps/app_meshcore`, Repo [mosscode-os/meshcore-app](https://github.com/mosscode-os/meshcore-app)):
 
 ```sh
 git clone --recurse-submodules https://github.com/mosscode-os/mosscode.git
@@ -112,7 +112,8 @@ MeshCore ist für Arduino geschrieben. Statt des Arduino-Kerns bringt `component
 `mc_sim` startet den Boot am PC mit einem SDL2-Fenster (480 × 800, 4 Graustufen) als E-Paper und der Maus als Touch. Die Oberfläche zeichnet LVGL. Das Frontlicht erscheint als warmer Schimmer. Ein farbiger Rahmen zeigt, welchen Refresh der Planer gewählt hat: grün = schneller Teil-Refresh, blau = Teil-Refresh mit Graustufen, rot = Voll-Refresh (mit Flackern). Diese Rahmen gibt es nur im Simulator; Taste `r` schaltet sie aus.
 
 ```sh
-./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Uhr, f Voll-Refresh, r Refresh-Rahmen, s Ruhezustand, q Ende
+./build-host/mc_sim            # Maus tippt; Pfeil oben links = zurück; Tasten: 1 Uhr, f Voll-Refresh, r Refresh-Rahmen, s Ruhezustand,
+                               # n nächste simulierte NFC-Karte, p simuliertes Telefon liest die nachgeahmte Karte, q Ende
 ./build-host/mc_sim --demo --sd build-host/demo-sd --catalog-key build-host/demo-catalog.key.pub
                                # vorgegebener Ablauf mit simulierten Taps, installiert den Zähler aus dem Demo-Katalog
 ./build-host/mc_sim --real-size                  # echte Größe (3,97", 235 ppi)
@@ -145,4 +146,4 @@ Grund: Der E-Paper-Treiber übernimmt Teile von [GxEPD2](https://github.com/Zing
 
 Store-Apps (WebAssembly) dürfen jede Lizenz haben: Eine Zusatzerlaubnis nach Abschnitt 7 der GPL nimmt Apps aus, die Mosscode nur über die Importe aus `mosscode.h` nutzen, siehe [LICENSE-EXCEPTION](LICENSE-EXCEPTION). Das [SDK](https://github.com/mosscode-os/sdk) bleibt unter MIT. Eingebaute Apps sind Teil der Firmware; die MeshCore-App ([meshcore-app](https://github.com/mosscode-os/meshcore-app)) steht unter MIT und darf so in die GPL-Firmware.
 
-Fremder Code behält seine Lizenz und seinen Copyright-Hinweis: LVGL, MeshCore, RadioLib, base64, Crypto (rweather) MIT; WAMR Apache-2.0 (mit GPL-3.0 verträglich); Monocypher BSD-2-Clause oder CC0; Registerangaben und Abläufe aus den MIT-Projekten von M5Stack; Schriften und ihre Lizenzen in [tools/fonts/src](tools/fonts/src/README.md).
+Fremder Code behält seine Lizenz und seinen Copyright-Hinweis: LVGL, MeshCore, RadioLib, base64, Crypto (rweather), M5Unit-NFC, M5UnitUnified, M5Utility, M5HAL (M5Stack) MIT; WAMR Apache-2.0 (mit GPL-3.0 verträglich); Monocypher BSD-2-Clause oder CC0; Registerangaben und Abläufe aus den MIT-Projekten von M5Stack; Schriften und ihre Lizenzen in [tools/fonts/src](tools/fonts/src/README.md). STs NFC-Bibliothek RFAL ist bewusst nicht dabei: Ihre Lizenz (SLA0052) verbietet die Weitergabe unter GPL.

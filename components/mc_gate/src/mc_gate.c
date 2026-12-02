@@ -143,6 +143,14 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_MT_CHAT_CLEAR] = {"mt_chat_clear", MC_CAP_LORA_TX},
     [MC_OP_MT_RESEND] = {"mt_resend", MC_CAP_LORA_TX},
     [MC_OP_MT_CHANNEL_NEW] = {"mt_channel_new", MC_CAP_LORA_TX},
+    [MC_OP_NFC_STATUS] = {"nfc_status", MC_CAP_NFC},
+    [MC_OP_NFC_SCAN] = {"nfc_scan", MC_CAP_NFC},
+    [MC_OP_NFC_NDEF_READ] = {"nfc_ndef_read", MC_CAP_NFC},
+    [MC_OP_NFC_NDEF_WRITE] = {"nfc_ndef_write", MC_CAP_NFC},
+    [MC_OP_NFC_BLOCK_READ] = {"nfc_block_read", MC_CAP_NFC},
+    [MC_OP_NFC_BLOCK_WRITE] = {"nfc_block_write", MC_CAP_NFC},
+    [MC_OP_NFC_EMULATE] = {"nfc_emulate", MC_CAP_NFC},
+    [MC_OP_NFC_EMULATE_STOP] = {"nfc_emulate_stop", MC_CAP_NFC},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -219,6 +227,9 @@ void mc_gate_app_close(mc_app_t *app)
     }
     if (s_ops.app_closed) {
         s_ops.app_closed(app->manifest->id);
+    }
+    if (s_ops.nfc_release) {
+        s_ops.nfc_release(app->manifest->id);
     }
     for (size_t i = 0; i < MC_GATE_FS_WRITERS; i++) {
         if (app->writers[i] && s_ops.fs_writer_close) {
@@ -1432,4 +1443,86 @@ mc_err_t mc_gate_mt_resend(mc_app_t *app, uint32_t seq)
 {
     ENTER(app, MC_OP_MT_RESEND);
     return MT_CALL(op, mt_resend, seq);
+}
+
+/* ---- NFC (gate ABI 0.19) ------------------------------------------------- */
+
+mc_err_t mc_gate_nfc_status(mc_app_t *app, mc_gate_nfc_status_t *out)
+{
+    ENTER(app, MC_OP_NFC_STATUS);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    return s_ops.nfc_status ? s_ops.nfc_status(app->manifest->id, out) : MC_OK; /* ready = 0 */
+}
+
+mc_err_t mc_gate_nfc_scan(mc_app_t *app, uint32_t timeout_ms, mc_gate_nfc_tag_t *out)
+{
+    ENTER(app, MC_OP_NFC_SCAN);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    if (timeout_ms > MC_GATE_NFC_SCAN_MAX_MS) {
+        timeout_ms = MC_GATE_NFC_SCAN_MAX_MS;
+    }
+    return s_ops.nfc_scan ? s_ops.nfc_scan(app->manifest->id, timeout_ms, out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_nfc_ndef_read(mc_app_t *app, uint8_t *buf, size_t size, size_t *len)
+{
+    ENTER(app, MC_OP_NFC_NDEF_READ);
+    if ((!buf && size) || !len) {
+        return MC_ERR_INVALID_ARG;
+    }
+    *len = 0;
+    return s_ops.nfc_ndef_read ? s_ops.nfc_ndef_read(app->manifest->id, buf, size, len) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_nfc_ndef_write(mc_app_t *app, const uint8_t *msg, size_t len)
+{
+    ENTER(app, MC_OP_NFC_NDEF_WRITE);
+    if (!msg || len == 0 || len > MC_GATE_NFC_NDEF_MAX) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.nfc_ndef_write ? s_ops.nfc_ndef_write(app->manifest->id, msg, len) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_nfc_block_read(mc_app_t *app, uint32_t block, const mc_gate_nfc_key_t *key, uint8_t *buf,
+                                size_t size, size_t *got)
+{
+    ENTER(app, MC_OP_NFC_BLOCK_READ);
+    if (!buf || !got || block > UINT16_MAX) {
+        return MC_ERR_INVALID_ARG;
+    }
+    *got = 0;
+    return s_ops.nfc_block_read ? s_ops.nfc_block_read(app->manifest->id, block, key, buf, size, got)
+                                : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_nfc_block_write(mc_app_t *app, uint32_t block, const mc_gate_nfc_key_t *key, const uint8_t *data,
+                                 size_t len)
+{
+    ENTER(app, MC_OP_NFC_BLOCK_WRITE);
+    if (!data || block > UINT16_MAX) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.nfc_block_write ? s_ops.nfc_block_write(app->manifest->id, block, key, data, len)
+                                 : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_nfc_emulate(mc_app_t *app, const uint8_t *ndef, size_t len)
+{
+    ENTER(app, MC_OP_NFC_EMULATE);
+    if (!ndef || len == 0 || len > MC_GATE_NFC_EMU_MAX) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.nfc_emulate ? s_ops.nfc_emulate(app->manifest->id, ndef, len) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_nfc_emulate_stop(mc_app_t *app)
+{
+    ENTER(app, MC_OP_NFC_EMULATE_STOP);
+    return s_ops.nfc_emulate_stop ? s_ops.nfc_emulate_stop(app->manifest->id) : MC_ERR_NOT_SUPPORTED;
 }

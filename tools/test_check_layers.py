@@ -114,6 +114,22 @@ class CheckLayersTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("requires:app_x->esp_timer", out)
 
+    def test_app_may_use_component_listed_as_app_lib(self):
+        self.repo.comp("components/lib", requires=[], header="lib.h")
+        conf = CONF.replace("base = 0\n", "base = 0\nlib = 0\n")
+        (self.repo.root / "layers.conf").write_text(conf)
+        self.repo.comp("apps/app_x", requires=["gate", "lib"], header="app_x.h",
+                       src='#include "gate.h"\n#include "lib.h"\n')
+        code, out = self.repo.run()
+        self.assertEqual(code, 1)
+        self.assertIn("requires:app_x->lib", out)
+        self.assertIn("include:apps/app_x/x.c:lib.h", out)
+        conf = conf.replace("app_headers = gate.h base.h\n",
+                            "app_headers = gate.h base.h\napp_libs = lib=components/lib/include\n")
+        (self.repo.root / "layers.conf").write_text(conf)
+        code, out = self.repo.run()
+        self.assertEqual(code, 0, out)
+
     def test_unlisted_component_is_violation(self):
         self.repo.comp("components/extra", requires=[])
         code, out = self.repo.run()

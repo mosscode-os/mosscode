@@ -62,6 +62,7 @@ extern "C" {
 #define MC_IOE_TF_DET      0  /* PYG1: microSD inserted (low) */
 #define MC_IOE_LORA_ANT_SW 1  /* PYG2 */
 #define MC_IOE_EPD_PWR     2  /* PYG3: e-paper 3.3 V */
+#define MC_IOE_NFC_EN      3  /* PYG4: NFC (ST25R3916) on, high (M5 PaperMono NFC docs) */
 #define MC_IOE_EPD_RST     4  /* PYG5 */
 #define MC_IOE_TP_RST      5  /* PYG6 */
 #define MC_IOE_LED_G       7  /* PYG8 */

@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 18 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 19 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -33,7 +33,8 @@ extern "C" {
                                0.15: keyboard layouts (C apps);
                                0.16: display info and refresh mode (C apps);
                                0.17: writing files in pieces, canvas page mode (C apps);
-                               0.18: Meshtastic (C apps), radio set by another app */
+                               0.18: Meshtastic (C apps), radio set by another app;
+                               0.19: NFC: reading and writing tags, emulating one */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
@@ -721,6 +722,69 @@ typedef struct {
 
 mc_err_t mc_gate_radio_get(mc_app_t *app, mc_gate_radio_t *out);
 mc_err_t mc_gate_radio_set(mc_app_t *app, const mc_gate_radio_t *cfg);
+
+/* ---- NFC (gate ABI 0.19) ---------------------------------------------------
+ * All calls need NFC. A scan keeps the tag it finds as the app's current
+ * tag; the other reader calls work on it (MC_ERR_INVALID_STATE without one,
+ * MC_ERR_IO if it left the field). Calls block while the reader talks to the
+ * tag. NDEF messages are plain records without TLV (mc_ndef.h builds and
+ * reads them). While an app emulates a tag, nobody can read tags. */
+#define MC_GATE_NFC_NDEF_MAX 1024  /* largest NDEF message to read or write */
+#define MC_GATE_NFC_EMU_MAX 491    /* largest NDEF message of an emulated tag */
+#define MC_GATE_NFC_SCAN_MAX_MS 5000
+#define MC_GATE_NFC_BLOCK_MAX 32    /* largest block of any tag */
+
+typedef struct {
+    uint8_t tech;        /* 1 NFC-A, 2 NFC-B, 3 FeliCa, 4 NFC-V (ISO 15693) */
+    uint8_t family;      /* 0 other, 1 NTAG/Ultralight, 2 MIFARE Classic, 3 ISO-DEP, 4 ISO 15693, 5 FeliCa */
+    uint8_t uid_len;
+    uint8_t sak;         /* NFC-A */
+    uint8_t uid[10];
+    uint16_t atqa;       /* NFC-A */
+    uint16_t block_size; /* bytes per block; 0: no block access */
+    uint16_t blocks;
+    uint16_t user_bytes; /* user memory (roughly the room for NDEF) */
+    uint16_t reserved;
+    char name[24];       /* "NTAG215", "MIFARE Classic 1K", ... */
+} mc_gate_nfc_tag_t;
+
+/* MIFARE Classic key; NULL in the calls is key A FF FF FF FF FF FF. */
+typedef struct {
+    uint8_t key[6];
+    uint8_t key_b; /* 1: key B */
+    uint8_t reserved;
+} mc_gate_nfc_key_t;
+
+typedef struct {
+    uint8_t ready;      /* the device has NFC */
+    uint8_t emu_state;  /* 0 off, 1 waiting for a reader, 2 a reader is reading */
+    uint8_t emu_mine;   /* the calling app emulates */
+    uint8_t reserved;
+    uint32_t emu_reads; /* readers that picked the tag since the start */
+} mc_gate_nfc_status_t;
+
+mc_err_t mc_gate_nfc_status(mc_app_t *app, mc_gate_nfc_status_t *out);
+/* Looks for a tag for up to timeout_ms (at most MC_GATE_NFC_SCAN_MAX_MS).
+ * MC_ERR_NOT_FOUND if none came. */
+mc_err_t mc_gate_nfc_scan(mc_app_t *app, uint32_t timeout_ms, mc_gate_nfc_tag_t *out);
+/* NDEF message of the current tag. MC_ERR_NOT_FOUND: the tag holds none;
+ * MC_ERR_BUF_TOO_SMALL: *len says how large it is. */
+mc_err_t mc_gate_nfc_ndef_read(mc_app_t *app, uint8_t *buf, size_t size, size_t *len);
+/* Writes an NDEF message (formats a blank NTAG/Ultralight). MC_ERR_FULL if
+ * it does not fit on the tag. */
+mc_err_t mc_gate_nfc_ndef_write(mc_app_t *app, const uint8_t *msg, size_t len);
+/* One block (block_size bytes). Writing refuses blocks that could lock or
+ * break the tag (UID, lock and configuration pages, sector trailers) with
+ * MC_ERR_INVALID_ARG; a wrong MIFARE Classic key gives MC_ERR_DENIED. */
+mc_err_t mc_gate_nfc_block_read(mc_app_t *app, uint32_t block, const mc_gate_nfc_key_t *key, uint8_t *buf,
+                                size_t size, size_t *got);
+mc_err_t mc_gate_nfc_block_write(mc_app_t *app, uint32_t block, const mc_gate_nfc_key_t *key, const uint8_t *data,
+                                 size_t len);
+/* Emulates an NTAG215 holding the NDEF message (a phone reads it as a tag)
+ * until the app stops it or ends; a second call replaces the message.
+ * MC_ERR_INVALID_STATE while another app emulates. */
+mc_err_t mc_gate_nfc_emulate(mc_app_t *app, const uint8_t *ndef, size_t len);
+mc_err_t mc_gate_nfc_emulate_stop(mc_app_t *app);
 
 /* Power: battery and standby. Reading needs no capability. */
 typedef struct {

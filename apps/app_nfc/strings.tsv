@@ -1,0 +1,69 @@
+# owner: os.mosscode.nfc
+# table: nfc_texts
+title	NFC	NFC
+intro	Karten und Anhänger lesen und beschreiben, oder selbst eine Karte sein.	Read and write cards and tags, or act as a card yourself.
+none	Dieses Gerät hat kein NFC.	This device has no NFC.
+busy	NFC ist belegt: Eine andere App ahmt gerade eine Karte nach.	NFC is busy: another app is emulating a card.
+menu.read	Karte lesen\nUID, Typ und Inhalt	Read a card\nUID, type and content
+menu.write	Auf Karte schreiben\nText, Link oder Kontakt	Write to a card\nText, link or contact
+menu.emulate	Karte nachahmen\nEin Telefon liest das Gerät wie eine Karte	Emulate a card\nA phone reads the device like a card
+back	Zurück	Back
+read.title	Karte lesen	Read a card
+read.hint	Halte eine Karte oder einen Anhänger an die Rückseite des Geräts.	Hold a card or tag against the back of the device.
+tag.uid	UID {1}	UID {1}
+tag.memory	{1} Byte frei, {2} Blöcke zu {3} Byte	{1} bytes free, {2} blocks of {3} bytes
+tag.content	Inhalt	Content
+tag.no_ndef	Keine NDEF-Daten auf der Karte.	No NDEF data on the card.
+tag.no_ndef_support	Das Gerät kann den Inhalt dieser Karte nicht lesen.	The device cannot read the content of this card.
+tag.memory_button	Speicher ansehen	Show memory
+tag.again	Andere Karte lesen	Read another card
+rec.text	Text ({1})	Text ({1})
+rec.uri	Link	Link
+rec.vcard	Kontakt	Contact
+rec.mime	Daten ({1}, {2} Byte)	Data ({1}, {2} bytes)
+rec.other	Eintrag ({1} Byte)	Record ({1} bytes)
+rec.empty	Leerer Eintrag	Empty record
+qr.hint	Mit der Kamera eines Telefons öffnen.	Open with the camera of a phone.
+mem.title	Speicher	Memory
+mem.key	Schlüssel, 12 Hex-Zeichen (leer: FFFFFFFFFFFF)	Key, 12 hex digits (empty: FFFFFFFFFFFF)
+mem.key_ab	Schlüssel A|Schlüssel B	Key A|Key B
+mem.range	Blöcke {1} bis {2} von {3}. Antippen zum Schreiben.	Blocks {1} to {2} of {3}. Tap to write.
+mem.pages	← Vorige|Nächste →	← Previous|Next →
+mem.reload	Neu lesen	Read again
+mem.block	Block {1}	Block {1}
+mem.denied	kein Zugriff mit diesem Schlüssel	no access with this key
+mem.error	nicht lesbar	not readable
+mem.protected	geschützt	protected
+mem.protected_hint	Block {1} ist geschützt: Schreiben könnte die Karte sperren oder unbrauchbar machen.	Block {1} is protected: writing could lock or break the card.
+mem.edit_title	Block {1} schreiben	Write block {1}
+mem.edit_hint	{1} Byte als Hex-Zeichen. Die Karte bleibt dabei am Gerät.	{1} bytes as hex digits. Keep the card at the device.
+mem.edit_bad	Bitte genau {1} Hex-Zeichen eingeben.	Please enter exactly {1} hex digits.
+mem.written	Block {1} geschrieben.	Block {1} written.
+write.title	Auf Karte schreiben	Write to a card
+form.kind	Text|Link|Kontakt	Text|Link|Contact
+form.text	Text eingeben	Enter a text
+form.link	https://…	https://…
+form.name	Name	Name
+form.phone	Telefon	Phone
+form.mail	E-Mail	E-mail
+form.empty	Bitte erst etwas eingeben.	Please enter something first.
+form.too_long	Zu lang: {1} Byte, höchstens {2}.	Too long: {1} bytes, at most {2}.
+write.go	Schreiben	Write
+write.erase	Karte leeren	Erase card
+write.wait	Halte jetzt die Karte an das Gerät …	Now hold the card against the device …
+write.done	Geschrieben auf {1}.	Written to {1}.
+write.erased	{1} ist jetzt leer.	{1} is empty now.
+confirm	Sicher? Noch einmal tippen.	Sure? Tap again.
+emu.title	Karte nachahmen	Emulate a card
+emu.hint	Das Gerät gibt sich als NFC-Anhänger aus. Halte ein Telefon an die Rückseite, es zeigt den Inhalt an.	The device acts as an NFC tag. Hold a phone against its back and it shows the content.
+emu.start	Starten	Start
+emu.stop	Beenden	Stop
+emu.waiting	Wartet auf ein Telefon …	Waiting for a phone …
+emu.active	Wird gerade gelesen	Being read right now
+emu.reads	{1}-mal gelesen	Read {1} times
+emu.ends	Endet, wenn du die App schließt.	Ends when you close the app.
+err.gone	Die Karte war zu schnell weg. Bitte ruhig halten und noch einmal.	The card left too early. Hold it still and try again.
+err.full	Passt nicht auf die Karte: {1} Byte, Platz für {2}.	Does not fit on the card: {1} bytes, room for {2}.
+err.unsupported	Diese Karte kann das nicht.	This card cannot do that.
+err.denied	Falscher Schlüssel.	Wrong key.
+err.other	Fehler: {1}	Error: {1}

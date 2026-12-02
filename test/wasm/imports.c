@@ -34,6 +34,15 @@ IMPORT(mc_canvas_flush) int32_t mc_canvas_flush(void);
 /* gate ABI 0.14 */
 IMPORT(mc_lang_get) int32_t mc_lang_get(char *buf, uint32_t size);
 IMPORT(mc_text) int32_t mc_text(const char *key, char *buf, uint32_t size);
+/* gate ABI 0.19 */
+IMPORT(mc_nfc_status) int32_t mc_nfc_status(void *out);
+IMPORT(mc_nfc_scan) int32_t mc_nfc_scan(uint32_t timeout_ms, void *out);
+IMPORT(mc_nfc_ndef_read) int32_t mc_nfc_ndef_read(void *buf, uint32_t size);
+IMPORT(mc_nfc_ndef_write) int32_t mc_nfc_ndef_write(const void *msg, uint32_t len);
+IMPORT(mc_nfc_block_read) int32_t mc_nfc_block_read(uint32_t block, const void *key, void *buf, uint32_t size);
+IMPORT(mc_nfc_block_write) int32_t mc_nfc_block_write(uint32_t block, const void *key, const void *data, uint32_t len);
+IMPORT(mc_nfc_emulate) int32_t mc_nfc_emulate(const void *ndef, uint32_t len);
+IMPORT(mc_nfc_emulate_stop) int32_t mc_nfc_emulate_stop(void);
 
 #define BAD ((void *)0x20000) /* past the 64 KiB memory */
 #define INVALID (-1)
@@ -59,6 +68,9 @@ APP_MAIN
     if (mc_mesh_contact_remove(BAD) != INVALID) return 11;
     if (mc_mesh_channel_add("#a", "", BAD) != INVALID) return 12;
     if (mc_radio_get(BAD) != INVALID) return 13;
+    if (mc_nfc_status(BAD) != INVALID) return 15;
+    if (mc_nfc_scan(10, BAD) != INVALID) return 16;
+    if (mc_nfc_block_read(4, BAD, buf, 16) != INVALID) return 17;
     /* a struct that ends past the memory */
     if (mc_mesh_message(0, (void *)(0x10000 - 100)) != INVALID) return 14;
 
@@ -88,6 +100,15 @@ APP_MAIN
     if (mc_canvas_draw(0, 0, 4, 1, buf, 1) != DENIED) return 51;
     if (mc_canvas_fill(0, 0, 1, 1, 0) != DENIED) return 52;
     if (mc_canvas_flush() != DENIED) return 53;
+    if (mc_nfc_status(buf) != DENIED) return 60;
+    if (mc_nfc_scan(10, buf) != DENIED) return 61;
+    if (mc_nfc_ndef_read(buf, sizeof(buf)) != DENIED) return 62;
+    buf[0] = 0xD0; buf[1] = 0; buf[2] = 0; /* an empty record */
+    if (mc_nfc_ndef_write(buf, 3) != DENIED) return 63;
+    if (mc_nfc_block_read(4, 0, buf, 16) != DENIED) return 64;
+    if (mc_nfc_block_write(4, key, buf, 4) != DENIED) return 65;
+    if (mc_nfc_emulate(buf, 3) != DENIED) return 66;
+    if (mc_nfc_emulate_stop() != DENIED) return 67;
     /* files of the package need no capability; a test module has none */
     if (mc_asset_size("a.bin") != -6) return 54; /* MC_ERR_NOT_FOUND */
     if (mc_asset_read("a.bin", 0, buf, 16) != -6) return 55;

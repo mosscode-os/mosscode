@@ -9,7 +9,7 @@ right.install	Darf Apps installieren und entfernen	May install and remove apps
 right.net	Darf ins Internet (WLAN)	May use the internet (Wi-Fi)
 right.lora_rx	Darf Funknachrichten empfangen	May receive radio messages
 right.bt	Darf Bluetooth nutzen	May use Bluetooth
-right.nfc	Darf NFC-Karten lesen	May read NFC cards
+right.nfc	Darf NFC-Karten lesen, beschreiben und nachahmen	May read, write and emulate NFC cards
 right.sd	Darf eigene Dateien auf der SD-Karte speichern	May store its own files on the SD card
 right.notify	Darf Mitteilungen anzeigen	May show notices
 right.sensors	Darf Lage- und Zeitsensoren lesen	May read motion and time sensors

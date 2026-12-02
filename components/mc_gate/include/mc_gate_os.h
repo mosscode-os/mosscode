@@ -110,6 +110,19 @@ typedef struct {
     mc_err_t (*fs_writer_open)(const char *app_id, const char *name, void **writer);
     mc_err_t (*fs_writer_append)(void *writer, const void *data, size_t len);
     mc_err_t (*fs_writer_close)(void *writer, bool commit);
+    /* NFC (gate ABI 0.19). */
+    mc_err_t (*nfc_status)(const char *app_id, mc_gate_nfc_status_t *out);
+    mc_err_t (*nfc_scan)(const char *app_id, uint32_t timeout_ms, mc_gate_nfc_tag_t *out);
+    mc_err_t (*nfc_ndef_read)(const char *app_id, uint8_t *buf, size_t size, size_t *len);
+    mc_err_t (*nfc_ndef_write)(const char *app_id, const uint8_t *msg, size_t len);
+    mc_err_t (*nfc_block_read)(const char *app_id, uint32_t block, const mc_gate_nfc_key_t *key, uint8_t *buf,
+                               size_t size, size_t *got);
+    mc_err_t (*nfc_block_write)(const char *app_id, uint32_t block, const mc_gate_nfc_key_t *key,
+                                const uint8_t *data, size_t len);
+    mc_err_t (*nfc_emulate)(const char *app_id, const uint8_t *ndef, size_t len);
+    mc_err_t (*nfc_emulate_stop)(const char *app_id);
+    /* An app ended: its current tag and emulation go (called by mc_gate_app_close). */
+    void (*nfc_release)(const char *app_id);
     /* Meshtastic (gate ABI 0.18). */
     mc_err_t (*mt_info)(mc_gate_mt_info_t *out);
     mc_err_t (*mt_prefs)(mc_gate_mt_prefs_t *out);
@@ -286,6 +299,14 @@ typedef enum {
     MC_OP_MT_CHAT_CLEAR,
     MC_OP_MT_RESEND,
     MC_OP_MT_CHANNEL_NEW,
+    MC_OP_NFC_STATUS,
+    MC_OP_NFC_SCAN,
+    MC_OP_NFC_NDEF_READ,
+    MC_OP_NFC_NDEF_WRITE,
+    MC_OP_NFC_BLOCK_READ,
+    MC_OP_NFC_BLOCK_WRITE,
+    MC_OP_NFC_EMULATE,
+    MC_OP_NFC_EMULATE_STOP,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

@@ -32,3 +32,19 @@
 [submodule "apps/app_meshtastic"]
 	path = apps/app_meshtastic
 	url = https://github.com/mosscode-os/meshtastic-app.git
+[submodule "third_party/m5unit-nfc"]
+	path = third_party/m5unit-nfc
+	url = https://github.com/m5stack/M5Unit-NFC.git
+	shallow = true
+[submodule "third_party/m5unitunified"]
+	path = third_party/m5unitunified
+	url = https://github.com/m5stack/M5UnitUnified.git
+	shallow = true
+[submodule "third_party/m5utility"]
+	path = third_party/m5utility
+	url = https://github.com/m5stack/M5Utility.git
+	shallow = true
+[submodule "third_party/m5hal"]
+	path = third_party/m5hal
+	url = https://github.com/m5stack/M5HAL.git
+	shallow = true

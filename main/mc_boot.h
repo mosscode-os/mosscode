@@ -4,6 +4,7 @@
 #include "mc_alarm.h"
 #include "mc_frontlight.h"
 #include "mc_power.h"
+#include "mc_nfc.h"
 #include "mc_radio.h"
 
 /** Hardware the boot plugs into the services; NULL entries = not present.
@@ -14,6 +15,7 @@ typedef struct {
     const mc_power_backend_t *power; /* sleep and battery */
     const mc_alarm_backend_t *alarm; /* buzzer */
     const mc_radio_backend_t *radio; /* LoRa */
+    const mc_nfc_backend_t *nfc;     /* NFC reader and card emulation */
     /* Ed25519 keys of the trusted app catalogs (32 bytes each). */
     const uint8_t (*catalog_keys)[32];
     size_t catalog_key_count;

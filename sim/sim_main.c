@@ -6,6 +6,8 @@
  * Mouse: tap apps, the bell (marks notifications read) and the arrow in the
  * status bar (back home). Keys: 1 = open the clock, f = full refresh,
  * r = colored refresh frames on/off, s = standby (a click wakes it up),
+ * n = the next simulated NFC tag into the field (NTAG215, MIFARE Classic,
+ * ICODE SLIX, none), p = a simulated phone reads the emulated tag,
  * q/Esc = quit.
  *
  * Options: --scale P  window size in percent of 480x800 (default 100)
@@ -48,6 +50,7 @@
 #include "mc_tasks.h"
 #include "lvgl.h"
 #include "sdl_panel.h"
+#include "sim_nfc.h"
 #include "sim_radio.h"
 
 static sim_panel_t s_panel;
@@ -533,6 +536,18 @@ static void clipboard_links(void)
     }
 }
 
+/* @p s somewhere in the first @p n bytes of @p buf. */
+static bool has_bytes(const uint8_t *buf, int n, const char *s)
+{
+    size_t l = strlen(s);
+    for (int i = 0; i + (int)l <= n; i++) {
+        if (memcmp(buf + i, s, l) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void run_demo(bool headless)
 {
     (void)headless;
@@ -922,7 +937,7 @@ static void run_demo(bool headless)
     printf("keyboard: Polish typed\n");
 
     /* Device test: clock, battery, card and radio at once; the display,
-     * ghosting, touch (three crosses), frontlight and buzzer asked step by step. */
+     * ghosting, touch (three crosses), frontlight, buzzer and NFC asked step by step. */
     tap_text("Gerätetest");
     wait_text("Uhrzeit", 3000, false);
     tap_text("Anzeige");
@@ -965,7 +980,12 @@ static void run_demo(bool headless)
     pump(800); /* the shell shows the notice (top layer) with its next UI tick */
     tap(240, 400); /* the ringing notice away */
     tap_text("Ja");
-    wait_text("9 von 9 geprüft, 0 mit Fehler", 3000, true);
+    sim_nfc_place(SIM_NFC_NTAG215); /* NFC: a card at the back */
+    scroll_to("NFC");
+    tap_text("NFC");
+    wait_contains("NTAG215 · UID 04A1B2C3D4E5F6", 6000);
+    sim_nfc_place(SIM_NFC_NONE);
+    wait_text("10 von 10 geprüft, 0 mit Fehler", 3000, true);
     shot(); /* 60 device test: all checked */
     /* Taps as a panel with a mirrored X axis would report them. */
     scroll_to("Touch");
@@ -1062,6 +1082,88 @@ static void run_demo(bool headless)
     tap_text("LongFast");
     back_home();
     printf("meshtastic: done\n");
+    /* NFC: the simulated NTAG215 (a text and a link, the link as a QR code)
+     * and its memory, a MIFARE Classic whose last sector has another key; a
+     * text written to an ICODE SLIX and read back; a contact emulated as a tag
+     * that a simulated phone reads. */
+    sim_nfc_place(SIM_NFC_NTAG215);
+    tap_text("NFC");
+    shot(); /* 72 NFC: start */
+    tap_text("Karte lesen");
+    wait_text("NTAG215", 5000, false);
+    wait_contains("Hallo aus dem Moos", 3000);
+    shot(); /* 73 a card with a text and a link */
+    tap_text("Link");
+    wait_text("Mit der Kamera", 3000, false);
+    shot(); /* 74 the link as a QR code */
+    tap_text("Zurück");
+    tap_text("Speicher ansehen");
+    wait_text("Block 4", 3000, false);
+    shot(); /* 75 memory of the NTAG215 */
+    tap_text("Block 2"); /* lock bytes: protected */
+    wait_contains("ist geschützt", 3000);
+    tap_text("Zurück");
+    sim_nfc_place(SIM_NFC_CLASSIC_1K);
+    tap_text("Andere Karte lesen");
+    wait_text("MIFARE Classic 1K", 5000, false);
+    tap_text("Speicher ansehen");
+    wait_contains("Moos-Mitglied 42", 3000);
+    for (int i = 0; i < 3; i++) {
+        tap_text("Nächste →");
+    }
+    wait_contains("kein Zugriff", 3000);
+    scroll_to("Block 60");
+    shot(); /* 76 MIFARE Classic: the last sector needs another key */
+    tap_text("Zurück");
+    tap_text("Zurück");
+    sim_nfc_place(SIM_NFC_ICODE_SLIX);
+    tap_text("Auf Karte schreiben");
+    tap_text("Text eingeben");
+    type("moos auf dem stein\n");
+    shot(); /* 77 writing a text */
+    tap_text("Schreiben");
+    wait_text("Geschrieben auf ICODE SLIX.", 5000, false);
+    shot(); /* 78 written */
+    {
+        uint8_t m[128];
+        int n = sim_nfc_tag_ndef(SIM_NFC_ICODE_SLIX, m, sizeof(m));
+        if (n < 0 || !has_bytes(m, n, "moos auf dem stein")) {
+            fprintf(stderr, "demo: the text is not on the tag\n");
+            s_demo_failed = true;
+        }
+    }
+    tap_text("Zurück");
+    tap_text("Zurück");
+    tap_text("Karte lesen");
+    wait_contains("moos auf dem stein", 5000);
+    tap_text("Zurück");
+    sim_nfc_place(SIM_NFC_NONE);
+    tap_text("Karte nachahmen");
+    tap_text("Kontakt");
+    tap_text("Name");
+    type("flechte\n");
+    shot(); /* 79 emulating a contact: the form */
+    tap_text("Starten");
+    wait_text("Wartet auf ein Telefon", 3000, false);
+    {
+        uint8_t m[MC_NFC_EMU_NDEF_MAX];
+        int n = sim_nfc_phone_read(m, sizeof(m));
+        if (n < 0 || !has_bytes(m, n, "FN:flechte")) {
+            fprintf(stderr, "demo: the phone did not read the contact\n");
+            s_demo_failed = true;
+        }
+    }
+    wait_contains("1-mal gelesen", 5000);
+    shot(); /* 80 emulating, read once */
+    tap_text("Beenden");
+    mc_nfc_emu_status_t es;
+    mc_nfc_emulate_status(&es);
+    if (es.state != MC_NFC_EMU_OFF) {
+        fprintf(stderr, "demo: the emulation did not stop\n");
+        s_demo_failed = true;
+    }
+    back_home();
+    printf("nfc: done\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }
@@ -1071,7 +1173,7 @@ static void run_tour(void)
 {
     static const char *const apps[] = {"os.mosscode.settings", "os.mosscode.clock", "os.mosscode.hello",
                                        "os.mosscode.notes",    "os.mosscode.store", "os.mosscode.meshcore",
-                                       "os.mosscode.reader"};
+                                       "os.mosscode.reader",   "os.mosscode.nfc"};
     settle();
     shot();
     for (size_t i = 0; i < sizeof(apps) / sizeof(apps[0]); i++) {
@@ -1134,6 +1236,15 @@ static void run_interactive(void)
                 } else if (ev.key.keysym.sym == SDLK_r) {
                     s_panel.frames = !s_panel.frames;
                     sim_panel_present(&s_panel);
+                } else if (ev.key.keysym.sym == SDLK_n) {
+                    sim_nfc_next();
+                    static const char *const names[] = {"NTAG215", "MIFARE Classic 1K", "ICODE SLIX"};
+                    int t = sim_nfc_placed();
+                    printf("NFC: %s\n", t == SIM_NFC_NONE ? "no tag" : names[t]);
+                } else if (ev.key.keysym.sym == SDLK_p) {
+                    uint8_t msg[MC_NFC_EMU_NDEF_MAX];
+                    int n = sim_nfc_phone_read(msg, sizeof(msg));
+                    printf("NFC: phone %s\n", n < 0 ? "finds nothing" : "read the emulated tag");
                 } else if (ev.key.keysym.sym == SDLK_f) {
                     mc_display_ui_lock();
                     mc_display_flush(true, NULL);
@@ -1254,11 +1365,14 @@ int main(int argc, char **argv)
     const mc_alarm_backend_t buzzer = {.ring = sim_ring};
     static mc_radio_backend_t radio;
     bool have_radio = sim_radio_backend(&radio);
+    static mc_nfc_backend_t nfc;
+    sim_nfc_backend(&nfc);
     const mc_board_t board = {.panel = &panel,
                               .frontlight = &light,
                               .power = &power,
                               .alarm = &buzzer,
                               .radio = have_radio ? &radio : NULL,
+                              .nfc = &nfc,
                               .catalog_keys = key,
                               .catalog_key_count = key_count};
     mc_boot(&board);

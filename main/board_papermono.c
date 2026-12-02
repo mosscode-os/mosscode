@@ -2,6 +2,8 @@
  * PaperMono board glue: wires the L2 drivers to the OS services. Not yet
  * checked on hardware (wave 1).
  */
+#include <string.h>
+
 #include "board_papermono.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -22,6 +24,7 @@
 #include "mc_pm1.h"
 #include "mc_rx8130.h"
 #include "mc_ssd1677.h"
+#include "mc_st25r3916.h"
 #include "mc_sx1262.h"
 #include "mc_tasks.h"
 
@@ -51,6 +54,7 @@ static mc_frontlight_backend_t s_light;
 static mc_power_backend_t s_power;
 static mc_alarm_backend_t s_buzzer;
 static mc_radio_backend_t s_lora;
+static mc_nfc_backend_t s_nfc;
 static mc_board_t s_board;
 
 /* ---- E-paper ------------------------------------------------------------- */
@@ -286,6 +290,104 @@ static void lora_init(void)
     s_board.radio = &s_lora;
 }
 
+/* ---- NFC (ST25R3916) ------------------------------------------------------ */
+
+static mc_err_t nfc_detect(void *ctx, uint32_t timeout_ms, mc_nfc_tag_t *out)
+{
+    (void)ctx;
+    mc_st25r3916_tag_t t;
+    mc_err_t err = mc_st25r3916_detect(timeout_ms, &t);
+    if (err != MC_OK) {
+        return err;
+    }
+    *out = (mc_nfc_tag_t){
+        .tech = (mc_nfc_tech_t)t.tech,
+        .family = (mc_nfc_family_t)t.family,
+        .uid_len = t.uid_len,
+        .sak = t.sak,
+        .atqa = t.atqa,
+        .block_size = t.block_size,
+        .blocks = t.blocks,
+        .user_bytes = t.user_bytes,
+    };
+    memcpy(out->uid, t.uid, sizeof(out->uid));
+    memcpy(out->name, t.name, sizeof(out->name));
+    return MC_OK;
+}
+
+static mc_err_t nfc_ndef_read(void *ctx, uint8_t *buf, size_t size, size_t *len)
+{
+    (void)ctx;
+    return mc_st25r3916_ndef_read(buf, size, len);
+}
+
+static mc_err_t nfc_ndef_write(void *ctx, const uint8_t *msg, size_t len)
+{
+    (void)ctx;
+    return mc_st25r3916_ndef_write(msg, len);
+}
+
+static mc_err_t nfc_block_read(void *ctx, uint16_t block, const mc_nfc_key_t *key, uint8_t *out)
+{
+    (void)ctx;
+    return mc_st25r3916_block_read(block, key->bytes, key->key_b, out);
+}
+
+static mc_err_t nfc_block_write(void *ctx, uint16_t block, const mc_nfc_key_t *key, const uint8_t *data)
+{
+    (void)ctx;
+    return mc_st25r3916_block_write(block, key->bytes, key->key_b, data);
+}
+
+static void nfc_field_off(void *ctx)
+{
+    (void)ctx;
+    mc_st25r3916_field_off();
+}
+
+static mc_err_t nfc_emulate_start(void *ctx, const uint8_t uid[7], uint8_t *mem, size_t size)
+{
+    (void)ctx;
+    return mc_st25r3916_emulate_start(uid, mem, size);
+}
+
+static int nfc_emulate_run(void *ctx, uint32_t ms)
+{
+    (void)ctx;
+    return mc_st25r3916_emulate_run(ms);
+}
+
+static void nfc_emulate_stop(void *ctx)
+{
+    (void)ctx;
+    mc_st25r3916_emulate_stop();
+}
+
+/* Chip on through the IO expander, then the driver checks it. */
+static void nfc_init(void)
+{
+    mc_ioe_output(&s_ioe, MC_IOE_NFC_EN, true);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    mc_st25r3916_config_t cfg = {.bus = mc_board_i2c_bus(), .addr = MC_BOARD_ADDR_NFC, .pin_irq = MC_BOARD_NFC_IRQ};
+    if (mc_st25r3916_init(&cfg) != MC_OK) {
+        MC_LOGE(TAG, "no NFC");
+        mc_ioe_output(&s_ioe, MC_IOE_NFC_EN, false);
+        return;
+    }
+    s_nfc = (mc_nfc_backend_t){
+        .detect = nfc_detect,
+        .ndef_read = nfc_ndef_read,
+        .ndef_write = nfc_ndef_write,
+        .block_read = nfc_block_read,
+        .block_write = nfc_block_write,
+        .field_off = nfc_field_off,
+        .emulate_start = nfc_emulate_start,
+        .emulate_run = nfc_emulate_run,
+        .emulate_stop = nfc_emulate_stop,
+    };
+    s_board.nfc = &s_nfc;
+}
+
 /* ---- buzzer ------------------------------------------------------------- */
 
 #define BUZZER_HZ 2700 /* typical resonance of small piezo buzzers */
@@ -412,6 +514,9 @@ const mc_board_t *mc_board_papermono_init(void)
         lora_init();
     } else {
         MC_LOGE(TAG, "no LoRa: it needs the IO expander and the power IC");
+    }
+    if (s_has_ioe) {
+        nfc_init();
     }
     return &s_board;
 }

@@ -12,6 +12,7 @@ check.clock	Uhrzeit (RTC)	Clock (RTC)
 check.battery	Akku	Battery
 check.sd	SD-Karte	SD card
 check.radio	Funk (LoRa)	Radio (LoRa)
+check.nfc	NFC	NFC
 check.light	Frontlicht	Frontlight
 check.buzzer	Summer	Buzzer
 yes	Ja	Yes
@@ -40,6 +41,10 @@ battery.charging	{1} V · {2} % · lädt	{1} V · {2} % · charging
 sd.fail	Schreiben oder Lesen ging nicht: {1}	writing or reading failed: {1}
 radio.fail	Das LoRa-Modul antwortet nicht.	The LoRa module does not respond.
 radio.value	{1} MHz · empfangen {2}, gesendet {3}	{1} MHz · received {2}, sent {3}
+nfc.fail	Der NFC-Chip antwortet nicht.	The NFC chip does not respond.
+nfc.hold	Halte eine Karte an die Rückseite …	Hold a card against the back …
+nfc.none	Keine Karte erkannt (5 s). Antippen und noch einmal.	No card detected (5 s). Tap to try again.
+nfc.value	{1} · UID {2}	{1} · UID {2}
 light.ask	Ging das Frontlicht an und wurde es dann dunkler?	Did the frontlight come on and then get dimmer?
 light.wrong	Licht falsch: LED-Treiber und PWM prüfen	Light wrong: check LED driver and PWM
 buzzer.hint	Gleich klingelt der Summer. Hinweis wegtippen.	The buzzer rings in a moment. Tap the notice away.

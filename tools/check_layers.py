@@ -177,7 +177,8 @@ class Checker:
         if ld == BOOT or ls is None or ld is None:
             return False
         if self.is_app(src):
-            return dst in self.app_allowed
+            # a pure library listed in app_libs, also one of our components (L0)
+            return dst in self.app_allowed or (dst in self.cfg.app_libs and ld < ls)
         return ld < ls or (ld == ls and ls in self.cfg.same_layer)
 
     def rel(self, p: Path) -> str:

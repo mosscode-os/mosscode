@@ -26,6 +26,9 @@ int main(void)
     RUN(test_display_lvgl);
     RUN(test_lang_font);
     RUN(test_gate);
+    RUN(test_gate_nfc);
+    RUN(test_ndef);
+    RUN(test_nfc);
     RUN(test_app_hello);
 #ifdef MC_TEST_WASM
     RUN(test_wasm);

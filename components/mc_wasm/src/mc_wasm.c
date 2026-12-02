@@ -470,6 +470,92 @@ static int32_t n_canvas_flush(wasm_exec_env_t env)
     return mc_gate_canvas_flush(app_of(env));
 }
 
+/* ---- gate ABI 0.19: NFC ---------------------------------------------------
+ * Reading returns the byte count (>= 0) or an error (< 0). A key offset of 0
+ * means no key (MIFARE Classic default key A). */
+_Static_assert(sizeof(mc_gate_nfc_tag_t) == 48, "ABI: mc_nfc_tag_t");
+_Static_assert(sizeof(mc_gate_nfc_status_t) == 8, "ABI: mc_nfc_status_t");
+_Static_assert(sizeof(mc_gate_nfc_key_t) == 8, "ABI: mc_nfc_key_t");
+
+OUT_IMPORT(n_nfc_status, mc_gate_nfc_status_t, mc_gate_nfc_status)
+
+static int32_t n_nfc_scan(wasm_exec_env_t env, uint32_t timeout_ms, uint32_t off)
+{
+    void *out = app_ptr(env, off, sizeof(mc_gate_nfc_tag_t));
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_gate_nfc_tag_t tag;
+    mc_err_t err = mc_gate_nfc_scan(app_of(env), timeout_ms, &tag);
+    if (err == MC_OK) {
+        memcpy(out, &tag, sizeof(tag));
+    }
+    return err;
+}
+
+static int32_t n_nfc_ndef_read(wasm_exec_env_t env, uint8_t *buf, uint32_t size)
+{
+    size_t len = 0;
+    mc_err_t err = mc_gate_nfc_ndef_read(app_of(env), buf, size, &len);
+    return err == MC_OK ? (int32_t)len : err;
+}
+
+static int32_t n_nfc_ndef_write(wasm_exec_env_t env, const uint8_t *msg, uint32_t len)
+{
+    return mc_gate_nfc_ndef_write(app_of(env), msg, len);
+}
+
+/* The key of the app, copied; NULL for offset 0 or a bad pointer (*bad). */
+static const mc_gate_nfc_key_t *nfc_key(wasm_exec_env_t env, uint32_t off, mc_gate_nfc_key_t *copy, bool *bad)
+{
+    *bad = false;
+    if (off == 0) {
+        return NULL;
+    }
+    const void *k = app_ptr(env, off, sizeof(*copy));
+    if (!k) {
+        *bad = true;
+        return NULL;
+    }
+    memcpy(copy, k, sizeof(*copy));
+    return copy;
+}
+
+static int32_t n_nfc_block_read(wasm_exec_env_t env, uint32_t block, uint32_t key_off, uint8_t *buf, uint32_t size)
+{
+    mc_gate_nfc_key_t k;
+    bool bad;
+    const mc_gate_nfc_key_t *key = nfc_key(env, key_off, &k, &bad);
+    if (bad) {
+        return MC_ERR_INVALID_ARG;
+    }
+    size_t got = 0;
+    mc_err_t err = mc_gate_nfc_block_read(app_of(env), block, key, buf, size, &got);
+    return err == MC_OK ? (int32_t)got : err;
+}
+
+static int32_t n_nfc_block_write(wasm_exec_env_t env, uint32_t block, uint32_t key_off, const uint8_t *data,
+                                 uint32_t len)
+{
+    mc_gate_nfc_key_t k;
+    bool bad;
+    const mc_gate_nfc_key_t *key = nfc_key(env, key_off, &k, &bad);
+    if (bad) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return mc_gate_nfc_block_write(app_of(env), block, key, data, len);
+}
+
+static int32_t n_nfc_emulate(wasm_exec_env_t env, const uint8_t *ndef, uint32_t len)
+{
+    return mc_gate_nfc_emulate(app_of(env), ndef, len);
+}
+
+static int32_t n_nfc_emulate_stop(wasm_exec_env_t env)
+{
+    return mc_gate_nfc_emulate_stop(app_of(env));
+}
+
 /* Signatures: i = i32, I = i64, $ = string (checked), * ~ = buffer + length (checked). */
 static NativeSymbol s_natives[] = {
     {"mc_log", (void *)n_log, "($)", NULL},
@@ -521,6 +607,14 @@ static NativeSymbol s_natives[] = {
     {"mc_canvas_flush", (void *)n_canvas_flush, "()i", NULL},
     {"mc_lang_get", (void *)n_lang_get, "(*~)i", NULL},
     {"mc_text", (void *)n_text, "($*~)i", NULL},
+    {"mc_nfc_status", (void *)n_nfc_status, "(i)i", NULL},
+    {"mc_nfc_scan", (void *)n_nfc_scan, "(ii)i", NULL},
+    {"mc_nfc_ndef_read", (void *)n_nfc_ndef_read, "(*~)i", NULL},
+    {"mc_nfc_ndef_write", (void *)n_nfc_ndef_write, "(*~)i", NULL},
+    {"mc_nfc_block_read", (void *)n_nfc_block_read, "(ii*~)i", NULL},
+    {"mc_nfc_block_write", (void *)n_nfc_block_write, "(ii*~)i", NULL},
+    {"mc_nfc_emulate", (void *)n_nfc_emulate, "(*~)i", NULL},
+    {"mc_nfc_emulate_stop", (void *)n_nfc_emulate_stop, "()i", NULL},
 };
 
 /* ---- runtime and apps ---------------------------------------------------- */

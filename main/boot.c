@@ -9,6 +9,7 @@
 #include "app_hello.h"
 #include "app_meshcore.h"
 #include "app_meshtastic.h"
+#include "app_nfc.h"
 #include "app_notes.h"
 #include "app_settings.h"
 #include "app_store.h"
@@ -705,6 +706,69 @@ static mc_err_t radio_set(const mc_gate_radio_t *in)
     return mc_radio_set_config(&c);
 }
 
+/* ---- NFC: gate types to the service ------------------------------------- */
+
+static mc_err_t nfc_status(const char *app_id, mc_gate_nfc_status_t *out)
+{
+    mc_nfc_emu_status_t st;
+    mc_nfc_emulate_status(&st);
+    *out = (mc_gate_nfc_status_t){
+        .ready = mc_nfc_ready(),
+        .emu_state = (uint8_t)st.state,
+        .emu_mine = st.state != MC_NFC_EMU_OFF && strcmp(st.owner, app_id) == 0,
+        .emu_reads = st.reads,
+    };
+    return MC_OK;
+}
+
+static mc_err_t nfc_scan(const char *app_id, uint32_t timeout_ms, mc_gate_nfc_tag_t *out)
+{
+    mc_nfc_tag_t t;
+    mc_err_t err = mc_nfc_scan(app_id, timeout_ms, &t);
+    if (err != MC_OK) {
+        return err;
+    }
+    *out = (mc_gate_nfc_tag_t){
+        .tech = (uint8_t)t.tech,
+        .family = (uint8_t)t.family,
+        .uid_len = t.uid_len,
+        .sak = t.sak,
+        .atqa = t.atqa,
+        .block_size = t.block_size,
+        .blocks = t.blocks,
+        .user_bytes = t.user_bytes,
+    };
+    memcpy(out->uid, t.uid, sizeof(out->uid));
+    mc_text_copy(out->name, sizeof(out->name), t.name);
+    return MC_OK;
+}
+
+static void nfc_key(const mc_gate_nfc_key_t *in, mc_nfc_key_t *out)
+{
+    memcpy(out->bytes, in->key, sizeof(out->bytes));
+    out->key_b = in->key_b != 0;
+}
+
+static mc_err_t nfc_block_read(const char *app_id, uint32_t block, const mc_gate_nfc_key_t *key, uint8_t *buf,
+                               size_t size, size_t *got)
+{
+    mc_nfc_key_t k;
+    if (key) {
+        nfc_key(key, &k);
+    }
+    return mc_nfc_block_read(app_id, (uint16_t)block, key ? &k : NULL, buf, size, got);
+}
+
+static mc_err_t nfc_block_write(const char *app_id, uint32_t block, const mc_gate_nfc_key_t *key,
+                                const uint8_t *data, size_t len)
+{
+    mc_nfc_key_t k;
+    if (key) {
+        nfc_key(key, &k);
+    }
+    return mc_nfc_block_write(app_id, (uint16_t)block, key ? &k : NULL, data, len);
+}
+
 static mc_err_t power_info(mc_power_info_t *out)
 {
     mc_power_battery_t b;
@@ -755,6 +819,7 @@ static const mc_shell_app_t s_builtin_apps[] = {
     {.manifest = &app_store_manifest, .main = app_store_main},
     {.manifest = &app_diag_manifest, .main = app_diag_main},
     {.manifest = &app_reader_manifest, .main = app_reader_main},
+    {.manifest = &app_nfc_manifest, .main = app_nfc_main},
 };
 
 /* ---- optional built-in apps -------------------------------------------------
@@ -1218,6 +1283,10 @@ void mc_boot(const mc_board_t *board)
     if (err != MC_OK) {
         MC_LOGE(TAG, "radio: %s", mc_err_name(err));
     }
+    err = mc_nfc_init(board ? board->nfc : NULL);
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "NFC: %s", mc_err_name(err));
+    }
     for (size_t i = 0; i < OPTIONAL_N; i++) {
         const optional_app_t *o = &s_optional[i];
         if (installed(o) && o->start && (err = o->start()) != MC_OK) {
@@ -1342,6 +1411,15 @@ void mc_boot(const mc_board_t *board)
         .mt_message_delete = mc_mt_message_delete,
         .mt_chat_clear = mc_mt_chat_clear,
         .mt_resend = mc_mt_resend,
+        .nfc_status = nfc_status,
+        .nfc_scan = nfc_scan,
+        .nfc_ndef_read = mc_nfc_ndef_read,
+        .nfc_ndef_write = mc_nfc_ndef_write,
+        .nfc_block_read = nfc_block_read,
+        .nfc_block_write = nfc_block_write,
+        .nfc_emulate = mc_nfc_emulate_start,
+        .nfc_emulate_stop = mc_nfc_emulate_stop,
+        .nfc_release = mc_nfc_release,
     };
     mc_shell_fill_gate_ops(&ops); /* UI ops: callbacks of the shell (L5) */
     if (mc_gate_init(&ops) != MC_OK) {
