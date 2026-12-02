@@ -21,6 +21,8 @@ static mc_lock_t s_lock = MC_LOCK_INIT;
 static mc_alarm_t s_alarms[MC_ALARM_MAX];
 static int64_t s_fired_at[MC_ALARM_MAX]; /* uptime of the last ring, so a minute rings once */
 static int64_t s_timer_end;              /* uptime ms, 0 = no timer */
+static int64_t s_snooze_end;             /* uptime ms, 0 = nothing snoozed */
+static char s_ring_text[48];             /* what rings (again after snoozing) */
 static bool s_ringing;
 static bool s_ring_pending; /* due event claimed, callbacks not yet run */
 static int64_t s_ring_until;
@@ -30,17 +32,24 @@ static void *s_listener_ctx;
 static char s_owner[MC_APP_ID_MAX] = "os.alarm";
 static bool s_ready;
 
+/* Days an alarm rings on; once (no day) means the next occurrence, any day. */
+static uint8_t days_of(const mc_alarm_t *a)
+{
+    return (a->days & MC_ALARM_DAILY) ? (a->days & MC_ALARM_DAILY) : MC_ALARM_DAILY;
+}
+
 uint32_t mc_alarm_ms_until(const mc_datetime_t *now, const mc_alarm_t *a)
 {
-    if (!now || !a || !a->used || !a->on || !(a->days & MC_ALARM_DAILY)) {
+    if (!now || !a || !a->used || !a->on) {
         return UINT32_MAX;
     }
+    uint8_t days = days_of(a);
     int now_min = now->hour * 60 + now->minute;
     int at_min = a->hour * 60 + a->minute;
     for (int d = 0; d <= 7; d++) {
         int day = (now->weekday + d) % 7;
         int minutes = d * 1440 + at_min - now_min;
-        if (!(a->days & (1 << day)) || minutes < 0 || (minutes == 0 && d == 0 && now->second > 0)) {
+        if (!(days & (1 << day)) || minutes < 0 || (minutes == 0 && d == 0 && now->second > 0)) {
             continue;
         }
         int64_t ms = (int64_t)minutes * 60000 - (int64_t)now->second * 1000;
@@ -51,9 +60,10 @@ uint32_t mc_alarm_ms_until(const mc_datetime_t *now, const mc_alarm_t *a)
 
 uint32_t mc_alarm_ms_until_epoch(uint32_t epoch, const mc_alarm_t *a)
 {
-    if (!a || !a->used || !a->on || !(a->days & MC_ALARM_DAILY)) {
+    if (!a || !a->used || !a->on) {
         return UINT32_MAX;
     }
+    uint8_t days = days_of(a);
     time_t now = (time_t)epoch;
     struct tm today;
     if (!localtime_r(&now, &today)) {
@@ -67,7 +77,7 @@ uint32_t mc_alarm_ms_until_epoch(uint32_t epoch, const mc_alarm_t *a)
         day.tm_hour = 12;
         day.tm_min = day.tm_sec = 0;
         day.tm_isdst = -1;
-        if (mktime(&day) == (time_t)-1 || !(a->days & (1 << ((day.tm_wday + 6) % 7)))) {
+        if (mktime(&day) == (time_t)-1 || !(days & (1 << ((day.tm_wday + 6) % 7)))) {
             continue;
         }
         /* Check both occurrences of a repeated autumn hour. Reject normalized
@@ -171,8 +181,12 @@ uint32_t mc_alarm_ms_until_next(void)
             best = ms;
         }
     }
-    if (s_timer_end) {
-        int64_t left = s_timer_end - up;
+    int64_t ends[2] = {s_timer_end, s_snooze_end};
+    for (int i = 0; i < 2; i++) {
+        if (!ends[i]) {
+            continue;
+        }
+        int64_t left = ends[i] - up;
         uint32_t ms = left <= 0 ? 0 : left > UINT32_MAX - 1 ? UINT32_MAX - 1 : (uint32_t)left;
         if (ms < best) {
             best = ms;
@@ -197,6 +211,7 @@ static void ring(const char *text, int64_t up)
     s_ringing = true;
     s_ring_pending = false;
     s_ring_until = up + MC_ALARM_RING_S * 1000;
+    mc_text_copy(s_ring_text, sizeof(s_ring_text), text);
     mc_alarm_backend_t b = s_backend;
     mc_alarm_listener_t l = s_listener;
     void *ctx = s_listener_ctx;
@@ -233,6 +248,30 @@ void mc_alarm_dismiss(void)
     }
 }
 
+bool mc_alarm_snooze(void)
+{
+    int64_t up = mc_clock_uptime_ms();
+    mc_lock(&s_lock);
+    bool ringing = s_ringing;
+    if (ringing) {
+        s_snooze_end = up + MC_ALARM_SNOOZE_MIN * 60000LL;
+    }
+    mc_unlock(&s_lock);
+    if (ringing) {
+        mc_alarm_dismiss();
+    }
+    return ringing;
+}
+
+uint32_t mc_alarm_snooze_left_s(void)
+{
+    int64_t now = mc_clock_uptime_ms();
+    mc_lock(&s_lock);
+    int64_t end = s_snooze_end;
+    mc_unlock(&s_lock);
+    return end && end > now ? (uint32_t)((end - now + 999) / 1000) : 0;
+}
+
 bool mc_alarm_ringing(void)
 {
     mc_lock(&s_lock);
@@ -244,27 +283,41 @@ bool mc_alarm_ringing(void)
 bool mc_alarm_poll_at(const mc_datetime_t *now, int64_t up)
 {
     char text[48] = "";
+    bool save = false;
+    mc_alarm_t copy[MC_ALARM_MAX];
     mc_lock(&s_lock);
     bool stop = s_ringing && up >= s_ring_until;
     if (s_timer_end && up >= s_timer_end) {
         s_timer_end = 0;
         mc_text_copy(text, sizeof(text), mc_lang_text(&alarm_texts, T_TIMER_DONE));
     }
+    if (!text[0] && s_snooze_end && up >= s_snooze_end) {
+        s_snooze_end = 0;
+        mc_text_copy(text, sizeof(text), s_ring_text);
+    }
     for (int i = 0; now && !text[0] && i < MC_ALARM_MAX; i++) {
-        const mc_alarm_t *a = &s_alarms[i];
-        bool due = a->used && a->on && (a->days & (1 << (now->weekday % 7))) && a->hour == now->hour &&
+        mc_alarm_t *a = &s_alarms[i];
+        bool due = a->used && a->on && (days_of(a) & (1 << (now->weekday % 7))) && a->hour == now->hour &&
                    a->minute == now->minute;
         if (due && (!s_fired_at[i] || up - s_fired_at[i] > 61000)) {
             s_fired_at[i] = up;
             char at[8];
             snprintf(at, sizeof(at), "%02d:%02d", a->hour % 24, a->minute % 60);
             mc_text_fmt(text, sizeof(text), mc_lang_text(&alarm_texts, T_ALARM), at);
+            if (!(a->days & MC_ALARM_DAILY)) {
+                a->on = false; /* once: done */
+                save = true;
+                save_locked(copy);
+            }
         }
     }
     if (text[0]) {
         s_ring_pending = true;
     }
     mc_unlock(&s_lock);
+    if (save) {
+        mc_settings_set(OWNER, "list", copy, sizeof(copy));
+    }
     if (text[0]) {
         ring(text, up);
         return true;

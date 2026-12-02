@@ -7,10 +7,12 @@ home.no_notifications	Keine Mitteilungen	No notifications
 home.more	{1} weitere	{1} more
 clock.no_alarm	Kein Wecker	No alarm
 clock.alarm	Wecker {1}	Alarm {1}
+clock.snoozed	Schlummert bis {1}	Snoozing until {1}
 clock.timer_until	Timer bis {1}	Timer until {1}
 clock.timer_off	Timer aus	Timer off
 clock.not_set	Uhrzeit nicht gestellt	Time not set
 ring.hint	Zum Beenden tippen	Tap to stop
+ring.snooze	Schlummern, {1} min	Snooze, {1} min
 standby.unread.one	{1} neue Mitteilung	{1} new notification
 standby.unread.other	{1} neue Mitteilungen	{1} new notifications
 standby.battery	Akku {1} %	Battery {1} %

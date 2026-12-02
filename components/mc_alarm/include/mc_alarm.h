@@ -1,9 +1,10 @@
 /*
- * Alarm service (L3): daily alarms by local time and one countdown timer.
- * When one is due it rings: the listener (the shell) shows it, the backend
- * (buzzer) sounds, a notification stays. Ringing stops when dismissed or
- * after MC_ALARM_RING_S seconds. The power service asks how long it may
- * sleep and wakes the device for a due alarm.
+ * Alarm service (L3): alarms by local time (on chosen weekdays or once) and
+ * one countdown timer. When one is due it rings: the listener (the shell)
+ * shows it, the backend (buzzer) sounds, a notification stays. Ringing stops
+ * when dismissed or after MC_ALARM_RING_S seconds; snoozing rings again after
+ * MC_ALARM_SNOOZE_MIN minutes. The power service asks how long it may sleep
+ * and wakes the device for a due alarm.
  */
 #pragma once
 
@@ -16,6 +17,8 @@ extern "C" {
 #define MC_ALARM_MAX 4
 #define MC_ALARM_RING_S 60
 #define MC_ALARM_DAILY 0x7F /* days: bit 0 = Monday .. bit 6 = Sunday */
+#define MC_ALARM_ONCE 0     /* no day: rings at the next occurrence, then switches itself off */
+#define MC_ALARM_SNOOZE_MIN 10
 
 typedef struct {
     bool used;
@@ -68,6 +71,11 @@ uint32_t mc_alarm_ms_until_epoch(uint32_t epoch, const mc_alarm_t *alarm);
 
 bool mc_alarm_ringing(void);
 void mc_alarm_dismiss(void);
+/** Stops the ringing; it rings again with the same text in MC_ALARM_SNOOZE_MIN
+ * minutes. False if nothing rings. */
+bool mc_alarm_snooze(void);
+/** Seconds until a snoozed ring comes back, 0 if none. */
+uint32_t mc_alarm_snooze_left_s(void);
 
 #ifdef __cplusplus
 }

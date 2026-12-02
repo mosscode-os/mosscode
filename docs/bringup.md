@@ -72,6 +72,8 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 
 - [ ] Uhr → Timer 1 Minute, Gerät in den Ruhezustand: nach einer Minute wacht es auf, der Hinweis erscheint, der Summer piept im 0,4-s-Takt.
 - [ ] Antippen beendet das Klingeln; ohne Antippen hört es nach 60 s auf.
+- [ ] „Schlummern, 10 min“ und ein kurzer Tastendruck während des Klingelns: Ruhe, die Uhrkarte zeigt „Schlummert bis …“, nach 10 min klingelt es wieder (auch aus dem Ruhezustand). Der Tastendruck schickt das Gerät dabei nicht in den Ruhezustand.
+- [ ] Wecker mit Tagen (z. B. Mo–Fr) und „Einmalig“: klingelt nur an den gewählten Tagen; der einmalige schaltet sich danach aus.
 - [ ] Lautstärke und Ton prüfen (2,7 kHz, 50 % Tastgrad); ggf. Frequenz anpassen.
 
 ## 10. LoRa und MeshCore (`mc_drv_sx1262`, `mc_radio`, `mc_mesh`)

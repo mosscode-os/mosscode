@@ -111,6 +111,16 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, const char *text
     return l;
 }
 
+static lv_obj_t *pill(lv_obj_t *parent)
+{
+    lv_obj_t *p = box(parent);
+    lv_obj_set_size(p, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_style_radius(p, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_ver(p, 3, 0);
+    lv_obj_set_style_pad_hor(p, 12, 0);
+    return p;
+}
+
 /* Icon of an app: its symbol, or the first letter of its name (a whole UTF-8 character). */
 static lv_obj_t *app_icon(lv_obj_t *parent, const mc_app_manifest_t *m, bool big)
 {
@@ -581,9 +591,19 @@ static void update_notifications(void)
 
 /* ---- clock: status bar and home card ---------------------------------------- */
 
-/* The next alarm ("Wecker 7:30", or "Kein Wecker"); true if there is one. */
+/* The next alarm ("Wecker 7:30", "Schlummert bis 7:40" or "Kein Wecker");
+ * true if there is one. */
 static bool alarm_next(const mc_datetime_t *now, char *out, size_t size)
 {
+    uint32_t snooze = mc_alarm_snooze_left_s();
+    if (snooze) {
+        /* the minute in which it rings again */
+        int end = (now->hour * 60 + now->minute + (int)((snooze + now->second) / 60)) % (24 * 60);
+        char at[8];
+        snprintf(at, sizeof(at), "%d:%02d", end / 60, end % 60);
+        mc_text_fmt(out, size, T(CLOCK_SNOOZED), at);
+        return true;
+    }
     uint32_t best = UINT32_MAX;
     mc_alarm_t next = {0};
     for (int i = 0; i < MC_ALARM_MAX; i++) {
@@ -692,6 +712,16 @@ static void ring_clicked(lv_event_t *ev)
     mc_alarm_dismiss(); /* its listener only sets a flag */
 }
 
+static void snooze_clicked(lv_event_t *ev)
+{
+    (void)ev;
+    if (s_ringing) {
+        lv_obj_delete(s_ringing);
+        s_ringing = NULL;
+    }
+    mc_alarm_snooze();
+}
+
 static void ring_show_locked(const char *text)
 {
     if (s_ringing) {
@@ -723,6 +753,20 @@ static void ring_show_locked(const char *text)
     lv_label_set_text(lv_label_create(s_ringing), text);
     lv_obj_t *hint = label(s_ringing, &mc_font_20, T(RING_HINT));
     lv_obj_set_style_text_color(hint, LIGHT, 0);
+
+    /* Snooze: a paper pill of its own; its tap does not reach the notice. */
+    lv_obj_t *snooze = pill(s_ringing);
+    lv_obj_set_style_pad_ver(snooze, 14, 0);
+    lv_obj_set_style_pad_hor(snooze, 28, 0);
+    lv_obj_set_style_bg_color(snooze, PAPER, 0);
+    lv_obj_set_style_bg_opa(snooze, LV_OPA_COVER, 0);
+    lv_obj_set_clickable(snooze, true);
+    lv_obj_add_event_cb(snooze, snooze_clicked, LV_EVENT_CLICKED, NULL);
+    char min[8], snooze_text[48];
+    snprintf(min, sizeof(min), "%d", MC_ALARM_SNOOZE_MIN);
+    mc_text_fmt(snooze_text, sizeof(snooze_text), T(RING_SNOOZE), min);
+    lv_obj_t *l = label(snooze, &mc_font_20, snooze_text);
+    lv_obj_set_style_text_color(l, INK, 0);
 }
 
 /* Alarm listener (alarm or power task): only notes the change. */
@@ -826,16 +870,6 @@ static void title_clicked(lv_event_t *ev)
 {
     (void)ev;
     mc_shell_leave_locked();
-}
-
-static lv_obj_t *pill(lv_obj_t *parent)
-{
-    lv_obj_t *p = box(parent);
-    lv_obj_set_size(p, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(p, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_pad_ver(p, 3, 0);
-    lv_obj_set_style_pad_hor(p, 12, 0);
-    return p;
 }
 
 static void build_status_bar(lv_obj_t *scr)

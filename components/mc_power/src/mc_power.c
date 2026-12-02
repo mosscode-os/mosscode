@@ -161,7 +161,8 @@ static void notify(bool sleeping)
     }
 }
 
-/* Keys while awake: a short press asks for standby, a long one switches off.
+/* Keys while awake: a short press asks for standby (or snoozes a ringing
+ * alarm), a long one switches off.
  * A key held when the device wakes (it woke it) counts only once released. */
 static bool s_key_held, s_key_ignore;
 static int64_t s_key_since;
@@ -175,7 +176,8 @@ static void poll_key(const mc_power_backend_t *b, int64_t now)
         mc_power_activity();
     } else if (!down && s_key_held) {
         s_key_held = false;
-        if (!s_key_ignore && now - s_key_since < MC_POWER_KEY_OFF_MS) {
+        /* A short press snoozes a ringing alarm, otherwise it asks for standby. */
+        if (!s_key_ignore && now - s_key_since < MC_POWER_KEY_OFF_MS && !mc_alarm_snooze()) {
             mc_lock(&s_lock);
             s_sleep_req = true;
             mc_unlock(&s_lock);

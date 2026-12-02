@@ -18,12 +18,29 @@ timer.until	Läuft bis {1}	Ends at {1}
 timer.left	Läuft noch {1} min	{1} min left
 timer.stop	Timer stoppen	Stop timer
 alarm	Wecker	Alarm
-alarm.item	{1}:{2}\ntäglich · {3}	{1}:{2}\ndaily · {3}
+alarm.row	{1}:{2}\n{3} · {4}	{1}:{2}\n{3} · {4}
 alarm.on	an	on
 alarm.off	aus	off
-alarm.hint	Antippen schaltet ein oder aus.	Tap to switch on or off.
+alarm.tap	Antippen zum Bearbeiten.	Tap to edit.
 alarm.none	Noch kein Wecker gestellt.	No alarm set yet.
 alarm.input	Neue Weckzeit, z. B. 7:30	New alarm time, e.g. 7:30
 alarm.invalid	Bitte als Uhrzeit eingeben, z. B. 7:30.	Please enter a time, e.g. 7:30.
 alarm.full	Mehr als vier Wecker gehen nicht.	No more than four alarms.
 alarm.clean	Ausgeschaltete löschen	Delete switched-off
+days.daily	täglich	daily
+days.weekdays	Mo–Fr	Mon–Fri
+days.weekend	Sa und So	Sat and Sun
+days.once	einmalig	once
+day.mon	Mo	Mon
+day.tue	Di	Tue
+day.wed	Mi	Wed
+day.thu	Do	Thu
+day.fri	Fr	Fri
+day.sat	Sa	Sat
+day.sun	So	Sun
+edit.on	Eingeschaltet	Switched on
+edit.days	Klingelt: {1}	Rings: {1}
+edit.presets	Täglich|Mo–Fr|Wochenende|Einmalig	Daily|Mon–Fri|Weekend|Once
+edit.time	Andere Uhrzeit, z. B. 6:45	Other time, e.g. 6:45
+edit.delete	Wecker löschen	Delete alarm
+edit.done	Fertig	Done

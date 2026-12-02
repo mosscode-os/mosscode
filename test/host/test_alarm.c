@@ -114,6 +114,45 @@ void test_alarm(void)
     mc_alarm_timer_stop();
     CHECK_EQ(mc_alarm_timer_left_s(), 0);
     CHECK_EQ(mc_alarm_ms_until_next(), UINT32_MAX); /* no alarm on, no timer */
+
+    /* once: rings at the next occurrence on any day, then switches itself off */
+    mc_alarm_t once = {.used = true, .on = true, .hour = 7, .minute = 30, .days = MC_ALARM_ONCE};
+    mon_0700.second = 0;
+    CHECK_EQ(mc_alarm_ms_until(&mon_0700, &once), 30 * 60000);
+    sun.hour = 7;
+    sun.minute = 30;
+    sun.second = 0;
+    CHECK_EQ(mc_alarm_set(2, &once), MC_OK);
+    up += 30 * 86400000LL;
+    CHECK(mc_alarm_poll_at(&sun, up));
+    CHECK_STR(s_text, "Wecker 07:30");
+    CHECK_EQ(mc_alarm_get(2, &got), MC_OK);
+    CHECK(got.used && !got.on);
+    mc_alarm_dismiss();
+    CHECK(!mc_alarm_poll_at(&sun, up + 7 * 86400000LL)); /* a week later: off */
+
+    /* snooze: rings again with the same text after MC_ALARM_SNOOZE_MIN */
+    CHECK(!mc_alarm_snooze()); /* nothing rings */
+    CHECK_EQ(mc_alarm_snooze_left_s(), 0);
+    once.on = true;
+    CHECK_EQ(mc_alarm_set(2, &once), MC_OK);
+    now = mc_clock_uptime_ms();
+    CHECK(mc_alarm_poll_at(&sun, now));
+    int stops = s_stops;
+    CHECK(mc_alarm_snooze());
+    CHECK(!mc_alarm_ringing());
+    CHECK_EQ(s_stops, stops + 1);
+    uint32_t left = mc_alarm_snooze_left_s();
+    CHECK(left > MC_ALARM_SNOOZE_MIN * 60 - 5 && left <= MC_ALARM_SNOOZE_MIN * 60);
+    CHECK(mc_alarm_ms_until_next() <= MC_ALARM_SNOOZE_MIN * 60000u);
+    s_text[0] = '\0';
+    CHECK(!mc_alarm_poll_at(NULL, now + 60000));
+    CHECK(mc_alarm_poll_at(NULL, now + MC_ALARM_SNOOZE_MIN * 60000LL + 5000));
+    CHECK_STR(s_text, "Wecker 07:30");
+    CHECK_EQ(mc_alarm_snooze_left_s(), 0);
+    mc_alarm_dismiss();
+    once.used = false;
+    CHECK_EQ(mc_alarm_set(2, &once), MC_OK);
     mc_alarm_set_listener(NULL, NULL);
     (void)s_sound;
 }

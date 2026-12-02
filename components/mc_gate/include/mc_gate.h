@@ -217,6 +217,7 @@ mc_err_t mc_gate_kbd_set_active(mc_app_t *app, const char *code, bool on);
  */
 #define MC_GATE_ALARM_MAX 4
 #define MC_GATE_ALARM_DAILY 0x7F /* days: bit 0 = Monday .. bit 6 = Sunday */
+#define MC_GATE_ALARM_ONCE 0     /* no day: rings at the next occurrence, then switches itself off */
 
 typedef struct {
     bool used;

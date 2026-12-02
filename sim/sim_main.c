@@ -1164,6 +1164,40 @@ static void run_demo(bool headless)
     }
     back_home();
     printf("nfc: done\n");
+
+    /* Alarms: weekdays in the editor, snoozing a ringing one. */
+    tap_text("Uhr");
+    tap_text("Neue Weckzeit");
+    kb_press("1#"); /* digits are on the symbol layer */
+    kb_press("6");
+    kb_press("4");
+    kb_press("5");
+    kb_press(LV_SYMBOL_OK);
+    tap_text("6:45");
+    tap_text("Mo–Fr");
+    shot(); /* 81 alarm editor, Monday to Friday */
+    mc_alarm_t a;
+    if (mc_alarm_get(0, &a) != MC_OK || !a.used || a.hour != 6 || a.minute != 45 || a.days != 0x1F) {
+        fprintf(stderr, "demo: alarm not set to 6:45 Mon-Fri\n");
+        s_demo_failed = true;
+    }
+    tap_text("Fertig");
+    shot(); /* 82 list of alarms */
+    back_home();
+    mc_alarm_timer_start(1);
+    for (int i = 0; i < 300 && !mc_alarm_ringing(); i++) {
+        SDL_Delay(10);
+    }
+    pump(600);
+    shot(); /* 83 it rings, with snooze */
+    tap_text("Schlummern");
+    settle();
+    if (mc_alarm_ringing() || !mc_alarm_snooze_left_s()) {
+        fprintf(stderr, "demo: not snoozed\n");
+        s_demo_failed = true;
+    }
+    shot(); /* 84 home: snoozing */
+    printf("alarm: done\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
 }
