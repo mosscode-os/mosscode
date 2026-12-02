@@ -162,7 +162,7 @@ static void widget_event(lv_event_t *ev)
         if (w->obj != target && w->input != target && w->bubble != target && !part) {
             continue;
         }
-        if (w->kind == MC_UI_INPUT) {
+        if (w->kind == MC_UI_INPUT || w->kind == MC_UI_TEXTAREA) {
             if (code == LV_EVENT_CLICKED) {
                 mc_shell_keyboard_show_locked(w->obj);
             } else if (code == LV_EVENT_READY) {
@@ -566,6 +566,18 @@ static mc_err_t create_widget(mc_shell_entry_t *e, widget_t *w, lv_obj_t *parent
         lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_READY, e);
         lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_CANCEL, e);
         break;
+    case MC_UI_TEXTAREA:
+        /* grows with its text up to five lines, then scrolls inside */
+        w->obj = lv_textarea_create(parent);
+        lv_textarea_set_max_length(w->obj, MC_UI_TEXTAREA_MAX_CHARS);
+        lv_textarea_set_placeholder_text(w->obj, t);
+        lv_obj_set_width(w->obj, LV_PCT(100));
+        lv_obj_set_height(w->obj, LV_SIZE_CONTENT);
+        lv_obj_set_style_max_height(w->obj, 5 * lv_font_get_line_height(lv_obj_get_style_text_font(w->obj, 0)) + 32, 0);
+        lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_CLICKED, e);
+        lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_READY, e);
+        lv_obj_add_event_cb(w->obj, widget_event, LV_EVENT_CANCEL, e);
+        break;
     case MC_UI_BIG:
         w->obj = w->label = wrapped_label(parent, t);
         lv_obj_set_style_text_font(w->obj, &mc_font_mono_48, 0);
@@ -666,7 +678,7 @@ static mc_err_t ui_add(const char *app_id, mc_ui_id_t parent, mc_ui_kind_t kind,
     if (!mc_display_ready() || !mc_shell_app_area()) {
         return MC_ERR_NOT_SUPPORTED;
     }
-    if (kind < MC_UI_TEXT || kind > MC_UI_QR) {
+    if (kind < MC_UI_TEXT || kind > MC_UI_TEXTAREA) {
         return MC_ERR_INVALID_ARG;
     }
 
@@ -752,6 +764,7 @@ static mc_err_t ui_set_text(const char *app_id, mc_ui_id_t id, const char *text)
             set_options(w, text, e, widget_event);
             break;
         case MC_UI_INPUT:
+        case MC_UI_TEXTAREA:
             lv_textarea_set_text(w->obj, text);
             break;
         case MC_UI_PAGE:
@@ -849,6 +862,7 @@ static mc_err_t ui_get_text(const char *app_id, mc_ui_id_t id, char *buf, size_t
     } else {
         switch (w->kind) {
         case MC_UI_INPUT:
+        case MC_UI_TEXTAREA:
             text = lv_textarea_get_text(w->obj);
             break;
         case MC_UI_TEXT:

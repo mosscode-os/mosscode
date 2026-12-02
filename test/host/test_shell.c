@@ -144,6 +144,21 @@ static mc_err_t ui_main(mc_app_t *app)
     UI_CHECK(mc_gate_ui_get_text(app, big, buf, sizeof(buf)) == MC_OK && strcmp(buf, "12:01") == 0);
     UI_CHECK(mc_gate_ui_get_text(app, slider, buf, sizeof(buf)) == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_set_value(app, input, 1) == MC_ERR_INVALID_ARG);
+    /* gate ABI 0.20: text area, several lines, at most MC_UI_TEXTAREA_MAX_CHARS */
+    mc_ui_id_t area;
+    static char long_in[MC_UI_TEXTAREA_MAX_CHARS + 40], long_out[MC_UI_TEXTAREA_BUF];
+    memset(long_in, 'm', sizeof(long_in) - 1);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXTAREA, "Nachricht", &area) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_text(app, area, buf, sizeof(buf)) == MC_OK && buf[0] == '\0');
+    UI_CHECK(mc_gate_ui_set_text(app, area, "Grüße aus dem Moos") == MC_OK);
+    UI_CHECK(mc_gate_ui_get_text(app, area, long_out, sizeof(long_out)) == MC_OK &&
+             strcmp(long_out, "Grüße aus dem Moos") == 0);
+    UI_CHECK(mc_gate_ui_set_text(app, area, long_in) == MC_OK);
+    UI_CHECK(mc_gate_ui_get_text(app, area, long_out, sizeof(long_out)) == MC_OK &&
+             strlen(long_out) <= MC_UI_TEXTAREA_MAX_CHARS && strlen(long_out) > MC_UI_INPUT_MAX_CHARS);
+    UI_CHECK(mc_gate_ui_set_value(app, area, 1) == MC_ERR_INVALID_ARG);
+    UI_CHECK(mc_gate_ui_remove(app, area) == MC_OK);
+    UI_CHECK(mc_gate_ui_add(app, MC_UI_ROOT, (mc_ui_kind_t)(MC_UI_TEXTAREA + 1), "", NULL) == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_set_text(app, item, "y") == MC_OK);
     UI_CHECK(mc_gate_ui_set_text(app, bar, "y") == MC_ERR_INVALID_ARG);
     UI_CHECK(mc_gate_ui_remove(app, list) == MC_OK);

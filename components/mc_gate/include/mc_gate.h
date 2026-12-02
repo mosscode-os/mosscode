@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 19 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 20 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -34,7 +34,8 @@ extern "C" {
                                0.16: display info and refresh mode (C apps);
                                0.17: writing files in pieces, canvas page mode (C apps);
                                0.18: Meshtastic (C apps), radio set by another app;
-                               0.19: NFC: reading and writing tags, emulating one */
+                               0.19: NFC: reading and writing tags, emulating one;
+                               0.20: widget text area (input over several lines) */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
@@ -926,6 +927,10 @@ typedef enum {
     MC_UI_DIVIDER,    /* line with a small centered text (may be empty) */
     MC_UI_IMAGE,      /* built-in picture by name: "moos" (moss cushion, page width) */
     MC_UI_QR,         /* QR code of the text (a link to share), 240 px square */
+    /* since gate ABI 0.20 */
+    MC_UI_TEXTAREA,   /* text input over several lines (up to MC_UI_TEXTAREA_MAX_CHARS; the
+                         text wraps, longer texts scroll inside it); otherwise like
+                         MC_UI_INPUT: text = placeholder, MC_UI_EV_CHANGE when confirmed */
 } mc_ui_kind_t;
 
 /*
@@ -938,6 +943,8 @@ typedef enum {
 /* Buffer for the text of an input: every character of the OS fonts takes at
  * most 3 bytes in UTF-8, plus the NUL. */
 #define MC_UI_INPUT_BUF (MC_UI_INPUT_MAX_CHARS * 3 + 1)
+#define MC_UI_TEXTAREA_MAX_CHARS 500 /* characters in a text area (gate ABI 0.20) */
+#define MC_UI_TEXTAREA_BUF (MC_UI_TEXTAREA_MAX_CHARS * 3 + 1)
 
 typedef enum {
     MC_UI_EV_CLICK = 1,   /* id = widget */

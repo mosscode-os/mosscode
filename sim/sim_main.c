@@ -1119,7 +1119,7 @@ static void run_demo(bool headless)
     sim_nfc_place(SIM_NFC_ICODE_SLIX);
     tap_text("Auf Karte schreiben");
     tap_text("Text eingeben");
-    type("moos auf dem stein\n");
+    type("moos auf dem stein und flechten an der rinde der alten eiche\n"); /* wraps: a text area */
     shot(); /* 77 writing a text */
     tap_text("Schreiben");
     wait_text("Geschrieben auf ICODE SLIX.", 5000, false);
@@ -1127,7 +1127,7 @@ static void run_demo(bool headless)
     {
         uint8_t m[128];
         int n = sim_nfc_tag_ndef(SIM_NFC_ICODE_SLIX, m, sizeof(m));
-        if (n < 0 || !has_bytes(m, n, "moos auf dem stein")) {
+        if (n < 0 || !has_bytes(m, n, "moos auf dem stein und flechten an der rinde der alten eiche")) {
             fprintf(stderr, "demo: the text is not on the tag\n");
             s_demo_failed = true;
         }

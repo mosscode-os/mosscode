@@ -15,7 +15,7 @@ static mc_app_t *s_app;
 const mc_app_manifest_t app_nfc_manifest = {
     .id = "os.mosscode.nfc",
     .name = "NFC",
-    .version = "0.1.0",
+    .version = "0.2.0",
     .caps = MC_CAP_NFC,
     .psram_kib = 32,
     .stack_kib = 8,
@@ -92,7 +92,7 @@ typedef struct {
     bool key_set;
 
     int form_kind;
-    char form[F_COUNT][MC_UI_INPUT_BUF];
+    char form[F_COUNT][MC_UI_TEXTAREA_BUF]; /* the text may be long; the others are inputs */
     bool waiting, erase; /* S_WRITE_WAIT: still looking for the card; erase instead of write */
     uint8_t msg[MC_GATE_NFC_NDEF_MAX];
     size_t msg_len;
@@ -609,34 +609,35 @@ static void key_changed(nfc_t *p)
 
 /* ---- the form: text, link or contact ------------------------------------------ */
 
+/* The form is kept between starts: its kind and each field under its own key. */
 static void form_load(nfc_t *p)
 {
-    size_t len = sizeof(p->work);
-    if (mc_gate_kv_get(p->app, "form", p->work, &len) != MC_OK || len < 1) {
-        return;
+    uint8_t kind = K_TEXT;
+    size_t len = sizeof(kind);
+    if (mc_gate_kv_get(p->app, "form_kind", &kind, &len) == MC_OK && len == 1) {
+        p->form_kind = kind <= K_CONTACT ? kind : K_TEXT;
     }
-    p->form_kind = (uint8_t)p->work[0] <= K_CONTACT ? (uint8_t)p->work[0] : K_TEXT;
-    size_t pos = 1;
-    for (int f = 0; f < F_COUNT && pos < len; f++) {
-        size_t l = strnlen(p->work + pos, len - pos);
-        if (pos + l >= len || l >= MC_UI_INPUT_BUF) {
-            break;
+    for (int f = 0; f < F_COUNT; f++) {
+        char key[8] = "form_0";
+        key[5] = (char)('0' + f);
+        len = sizeof(p->form[f]) - 1;
+        if (mc_gate_kv_get(p->app, key, p->form[f], &len) == MC_OK) {
+            p->form[f][len] = '\0';
+        } else {
+            p->form[f][0] = '\0';
         }
-        memcpy(p->form[f], p->work + pos, l + 1);
-        pos += l + 1;
     }
 }
 
 static void form_save(nfc_t *p)
 {
-    size_t len = 0;
-    p->work[len++] = (char)p->form_kind;
+    uint8_t kind = (uint8_t)p->form_kind;
+    mc_gate_kv_set(p->app, "form_kind", &kind, 1);
     for (int f = 0; f < F_COUNT; f++) {
-        size_t l = strlen(p->form[f]) + 1;
-        memcpy(p->work + len, p->form[f], l);
-        len += l;
+        char key[8] = "form_0";
+        key[5] = (char)('0' + f);
+        mc_gate_kv_set(p->app, key, p->form[f], strlen(p->form[f]));
     }
-    mc_gate_kv_set(p->app, "form", p->work, len);
 }
 
 /* Takes the inputs of the shown form into p->form. */
@@ -644,14 +645,14 @@ static void form_take(nfc_t *p)
 {
     for (int i = 0; i < 3; i++) {
         if (p->inputs[i]) {
-            mc_gate_ui_get_text(p->app, p->inputs[i], p->form[p->input_field[i]], MC_UI_INPUT_BUF);
+            mc_gate_ui_get_text(p->app, p->inputs[i], p->form[p->input_field[i]], sizeof(p->form[0]));
         }
     }
 }
 
 static void form_input(nfc_t *p, int slot, int field, const char *placeholder)
 {
-    p->inputs[slot] = add(p, MC_UI_ROOT, MC_UI_INPUT, placeholder);
+    p->inputs[slot] = add(p, MC_UI_ROOT, field == F_TEXT ? MC_UI_TEXTAREA : MC_UI_INPUT, placeholder);
     p->input_field[slot] = field;
     if (p->form[field][0]) {
         mc_gate_ui_set_text(p->app, p->inputs[slot], p->form[field]);
