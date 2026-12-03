@@ -304,6 +304,140 @@ const char *mc_lang_pack_text(const char *owner, const char *key)
     return text;
 }
 
+/* ---- plural forms -------------------------------------------------------- */
+
+/* "pt-br" -> "pt": the base language decides, except where noted. */
+static bool lang_is(const char *code, const char *const *list)
+{
+    size_t n = strcspn(code, "-");
+    for (; *list; list++) {
+        if (strlen(*list) == n && strncmp(code, *list, n) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+mc_plural_t mc_lang_plural_of(const char *code, uint32_t n)
+{
+    static const char *const NONE[] = {"ja", "zh", "ko", "vi", "th", "id", "ms", "lo", "my", "km", NULL};
+    static const char *const ZERO_ONE[] = {"fr", "hy", "kab", "ff", NULL};
+    static const char *const EAST_SLAVIC[] = {"ru", "uk", "be", NULL};
+    static const char *const CS_SK[] = {"cs", "sk", NULL};
+    static const char *const BCS[] = {"hr", "sr", "bs", NULL};
+    static const char *const PL[] = {"pl", NULL}, *const SL[] = {"sl", NULL}, *const LT[] = {"lt", NULL};
+    static const char *const LV[] = {"lv", NULL}, *const RO[] = {"ro", "mo", NULL}, *const AR[] = {"ar", NULL};
+    static const char *const HE[] = {"he", "iw", NULL}, *const GA[] = {"ga", NULL}, *const CY[] = {"cy", NULL};
+    static const char *const PT[] = {"pt", NULL};
+    uint32_t n10 = n % 10, n100 = n % 100;
+    bool teen = n100 >= 12 && n100 <= 14;
+    if (!code) {
+        return n == 1 ? MC_PLURAL_ONE : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, NONE)) {
+        return MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, ZERO_ONE) || (lang_is(code, PT) && strcmp(code, "pt-pt") != 0)) {
+        return n <= 1 ? MC_PLURAL_ONE : MC_PLURAL_OTHER; /* French, Brazilian Portuguese: 0 and 1 */
+    }
+    if (lang_is(code, PL)) {
+        return n == 1                             ? MC_PLURAL_ONE
+               : n10 >= 2 && n10 <= 4 && !teen ? MC_PLURAL_FEW
+                                                  : MC_PLURAL_MANY;
+    }
+    if (lang_is(code, EAST_SLAVIC)) {
+        return n10 == 1 && n100 != 11             ? MC_PLURAL_ONE
+               : n10 >= 2 && n10 <= 4 && !teen ? MC_PLURAL_FEW
+                                                  : MC_PLURAL_MANY;
+    }
+    if (lang_is(code, CS_SK)) {
+        return n == 1 ? MC_PLURAL_ONE : n >= 2 && n <= 4 ? MC_PLURAL_FEW : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, BCS)) {
+        return n10 == 1 && n100 != 11             ? MC_PLURAL_ONE
+               : n10 >= 2 && n10 <= 4 && !teen ? MC_PLURAL_FEW
+                                                  : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, SL)) {
+        return n100 == 1 ? MC_PLURAL_ONE : n100 == 2 ? MC_PLURAL_TWO : n100 == 3 || n100 == 4 ? MC_PLURAL_FEW
+                                                                                            : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, LT)) {
+        bool t = n100 >= 11 && n100 <= 19;
+        return n10 == 1 && !t ? MC_PLURAL_ONE : n10 >= 2 && !t ? MC_PLURAL_FEW : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, LV)) {
+        return n10 == 0 || (n100 >= 11 && n100 <= 19) ? MC_PLURAL_ZERO
+               : n10 == 1                             ? MC_PLURAL_ONE
+                                                      : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, RO)) {
+        return n == 1 ? MC_PLURAL_ONE : n == 0 || (n100 >= 2 && n100 <= 19) ? MC_PLURAL_FEW : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, AR)) {
+        return n == 0                     ? MC_PLURAL_ZERO
+               : n == 1                   ? MC_PLURAL_ONE
+               : n == 2                   ? MC_PLURAL_TWO
+               : n100 >= 3 && n100 <= 10  ? MC_PLURAL_FEW
+               : n100 >= 11              ? MC_PLURAL_MANY
+                                          : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, HE)) {
+        return n == 1 ? MC_PLURAL_ONE : n == 2 ? MC_PLURAL_TWO : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, GA)) {
+        return n == 1 ? MC_PLURAL_ONE : n == 2 ? MC_PLURAL_TWO : n >= 3 && n <= 6 ? MC_PLURAL_FEW
+                                                             : n >= 7 && n <= 10 ? MC_PLURAL_MANY
+                                                                                 : MC_PLURAL_OTHER;
+    }
+    if (lang_is(code, CY)) {
+        return n == 0 ? MC_PLURAL_ZERO : n == 1 ? MC_PLURAL_ONE : n == 2 ? MC_PLURAL_TWO : n == 3 ? MC_PLURAL_FEW
+                                                                         : n == 6 ? MC_PLURAL_MANY
+                                                                                  : MC_PLURAL_OTHER;
+    }
+    return n == 1 ? MC_PLURAL_ONE : MC_PLURAL_OTHER; /* German, English and most others */
+}
+
+mc_plural_t mc_lang_plural(uint32_t n)
+{
+    char code[MC_LANG_CODE_MAX];
+    mc_lang_code(code);
+    return mc_lang_plural_of(code, n);
+}
+
+const char *mc_lang_plural_name(mc_plural_t p)
+{
+    static const char *const NAMES[] = {"zero", "one", "two", "few", "many", "other"};
+    return (unsigned)p < sizeof(NAMES) / sizeof(NAMES[0]) ? NAMES[p] : "other";
+}
+
+const char *mc_lang_text_n(const mc_text_table_t *t, unsigned id_one, unsigned id_other, uint32_t n)
+{
+    if (!t || id_one >= t->count || id_other >= t->count) {
+        return "";
+    }
+    mc_plural_t p = mc_lang_plural(n);
+    if (p == MC_PLURAL_ONE) {
+        return mc_lang_text(t, id_one);
+    }
+    if (p != MC_PLURAL_OTHER) {
+        /* KEY.few etc. only come from a pack: "hops.other" -> "hops.few" */
+        const char *key = t->keys[id_other];
+        const char *dot = strrchr(key, '.');
+        char name[96];
+        size_t base = dot ? (size_t)(dot - key) : strlen(key);
+        if (base + 8 < sizeof(name)) {
+            memcpy(name, key, base);
+            snprintf(name + base, sizeof(name) - base, ".%s", mc_lang_plural_name(p));
+            const char *text = mc_lang_pack_text(t->owner, name);
+            if (text && !(mc_text_placeholders(text) & ~mc_text_placeholders(t->de[id_other]))) {
+                return text;
+            }
+        }
+    }
+    return mc_lang_text(t, id_other);
+}
+
 /* ---- switching ----------------------------------------------------------- */
 
 static void notify(void)

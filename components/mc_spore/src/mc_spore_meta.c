@@ -347,6 +347,13 @@ mc_err_t mc_spore_manifest_parse(const char *json, size_t len, const char *lang,
         return fail(m->id, "stack_kib");
     }
     m->stack_kib = (uint32_t)v;
+    err = mc_json_get_int(&doc, 0, "data_kib", 0, MC_SPORE_DATA_KIB_MAX, &v);
+    if (err == MC_ERR_NOT_FOUND) {
+        v = MC_SPORE_DATA_KIB_DEFAULT;
+    } else if (err != MC_OK) {
+        return fail(m->id, "data_kib");
+    }
+    m->data_kib = (uint32_t)v;
     if (opt_string(&doc, 0, "refresh", m->refresh, sizeof(m->refresh), "text") != MC_OK ||
         (strcmp(m->refresh, "text") != 0 && strcmp(m->refresh, "image") != 0)) {
         return fail(m->id, "refresh");

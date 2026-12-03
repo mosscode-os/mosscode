@@ -26,3 +26,11 @@ typedef struct {
  * they are started. @p board may be NULL (device before wave 1).
  */
 void mc_boot(const mc_board_t *board);
+
+/**
+ * The board mounted (or unmounted) the microSD card while the OS runs: apps,
+ * language and keyboard packs on the card are scanned again (running apps
+ * stay), and the mesh services merge their stored messages. Call from a task
+ * that may block for seconds, not under other locks.
+ */
+void mc_boot_sd_changed(bool present);

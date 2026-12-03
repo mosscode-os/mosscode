@@ -7,6 +7,14 @@ lang.hint	Weitere Sprachen gibt es im Store.	More languages are in the store.
 kbd	Tastatur	Keyboard
 kbd.hint	Antippen schaltet ein Layout an oder aus; mit mehreren wechselt die Taste  zwischen ihnen. Weitere gibt es im Store.	Tap to switch a layout on or off; with several, the  key changes between them. More are in the store.
 kbd.last	Ein Layout bleibt immer an.	One layout always stays on.
+time	Datum und Uhrzeit	Date and time
+time.now	Jetzt: {1}.{2}.{3}, {4} Uhr	Now: {3}-{2}-{1} {4}
+time.unset	Die Uhrzeit ist noch nicht gestellt.	The time is not set yet.
+time.input	TT.MM.JJJJ HH:MM	YYYY-MM-DD HH:MM
+time.hint	Zum Stellen eingeben, z. B. 24.12.2026 18:30 oder nur 18:30. Das Gerät behält die Zeit auch ausgeschaltet.	Type to set it, e.g. 2026-12-24 18:30 or just 18:30. The device keeps the time while it is off.
+time.done	Uhrzeit gestellt.	Time set.
+time.invalid	So geht es: 24.12.2026 18:30 (Jahr 2025 bis 2099).	Like this: 2026-12-24 18:30 (years 2025 to 2099).
+time.need_date	Erst Datum und Uhrzeit eingeben, z. B. 24.12.2026 18:30.	First enter date and time, e.g. 2026-12-24 18:30.
 light	Frontlicht	Frontlight
 brightness	Helligkeit: {1} %	Brightness: {1} %
 refresh	Bildschirm auffrischen\nGegen Schlieren; sonst nach 10 Teilaktualisierungen	Refresh the screen\nAgainst ghosting; otherwise after 10 partial updates
@@ -15,6 +23,8 @@ mode.window	Ausschnitt	Area
 mode.frame	Ganz	Whole
 mode.full	Nur voll	Full only
 refresh.mode.hint	Normal wird nur der geänderte Ausschnitt neu gezeichnet. Bei Fehlern oder Schlieren „Ganz“ oder „Nur voll“ wählen; „Nur voll“ blinkt bei jeder Änderung.	Normally only the changed area is redrawn. If it shows errors or ghosting, choose “Whole” or “Full only”; “Full only” flashes on every change.
+crisp	Scharfe Schrift (Test)	Crisp text (test)
+crisp.hint	Zeichnet Kanten von Schrift ohne Grau. Auf dem Gerät vergleichen, was besser lesbar ist.	Draws the edges of text without gray. Compare on the device which reads better.
 idle	Ruhezustand nach	Standby after
 idle.never	nie	never
 sleep	Jetzt in den Ruhezustand	Standby now

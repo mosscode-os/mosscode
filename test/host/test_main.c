@@ -14,6 +14,7 @@ int main(void)
     RUN(test_mem_realloc);
     RUN(test_settings);
     RUN(test_text_fmt);
+    RUN(test_plural);
     RUN(test_lang);
     RUN(test_kbd_parse);
     RUN(test_kbd);

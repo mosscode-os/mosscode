@@ -35,6 +35,8 @@ bool mc_fs_mounted(const char *volume);
 /** Mounts the microSD card (SDMMC, 4 bit, FAT) as volume "sd". The board
  *  must have powered the card. */
 mc_err_t mc_fs_mount_sd(void);
+/** Unmounts the card (it was taken out); open files of it fail from then on. */
+void mc_fs_unmount_sd(void);
 /** Mounts the flash partition "storage" (LittleFS) as volume "flash"; an
  *  empty or unreadable partition is formatted first. */
 mc_err_t mc_fs_mount_flash(void);
@@ -61,6 +63,8 @@ mc_err_t mc_fs_write_file(const char *path, const void *data, size_t len);
 typedef struct mc_fs_writer mc_fs_writer_t;
 mc_err_t mc_fs_writer_open(const char *path, mc_fs_writer_t **out);
 mc_err_t mc_fs_writer_append(mc_fs_writer_t *w, const void *data, size_t len);
+/** Limits the file to @p room bytes (0 = no limit); appending past it fails with MC_ERR_QUOTA. */
+void mc_fs_writer_set_room(mc_fs_writer_t *w, uint64_t room);
 mc_err_t mc_fs_writer_commit(mc_fs_writer_t *w);
 void mc_fs_writer_abort(mc_fs_writer_t *w);
 
@@ -94,7 +98,9 @@ mc_err_t mc_fs_file_at(const char *dir, uint32_t index, char name[MC_FS_NAME_MAX
  * MC_FS_APP_DATA: the app's own folder /sd/data/<id> (read, write, remove);
  * MC_FS_APP_BOOKS: the shared /sd/books (read only). @p name is a plain file
  * name. MC_ERR_NOT_SUPPORTED without a card. (Same values as mc_fs_area_t of
- * the gate.)
+ * the gate.) @p quota limits all files of the data folder together (bytes,
+ * 0 = no limit): writing past it fails with MC_ERR_QUOTA, replacing a file
+ * counts its new size instead of the old one.
  */
 #define MC_FS_APP_DATA 0
 #define MC_FS_APP_BOOKS 1
@@ -103,10 +109,12 @@ mc_err_t mc_fs_app_read(const char *app_id, int area, const char *name, uint32_t
                         size_t *got);
 mc_err_t mc_fs_app_size(const char *app_id, int area, const char *name, uint32_t *size);
 mc_err_t mc_fs_app_list(const char *app_id, int area, uint32_t index, char *name, size_t name_size, uint32_t *size);
-mc_err_t mc_fs_app_write(const char *app_id, const char *name, const void *data, size_t len);
+mc_err_t mc_fs_app_write(const char *app_id, const char *name, const void *data, size_t len, uint64_t quota);
 mc_err_t mc_fs_app_remove(const char *app_id, const char *name);
 /** Writing a file of the app's data folder in pieces (mc_fs_writer_*). */
-mc_err_t mc_fs_app_writer_open(const char *app_id, const char *name, mc_fs_writer_t **out);
+mc_err_t mc_fs_app_writer_open(const char *app_id, const char *name, uint64_t quota, mc_fs_writer_t **out);
+/** Bytes in the app's data folder (files only). 0 if it does not exist yet. */
+mc_err_t mc_fs_app_usage(const char *app_id, uint64_t *bytes);
 
 #ifdef __cplusplus
 }

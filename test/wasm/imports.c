@@ -1,4 +1,4 @@
-/* Gate ABI 0.8 .. 0.21 imports: all link, pointers outside memory are refused, and
+/* Gate ABI 0.8 .. 0.22 imports: all link, pointers outside memory are refused, and
  * without capabilities the gate denies. Returns 0 or the failed check. */
 #include "imports.h"
 
@@ -76,6 +76,29 @@ IMPORT(mc_mesh_remote) int32_t mc_mesh_remote(void *out);
 IMPORT(mc_mesh_command) int32_t mc_mesh_command(const uint8_t *key, const char *text);
 IMPORT(mc_mesh_export) int32_t mc_mesh_export(void);
 IMPORT(mc_mesh_import) int32_t mc_mesh_import(void *out);
+/* gate ABI 0.22: system settings, store, languages, time */
+IMPORT(mc_time_set) int32_t mc_time_set(const void *dt);
+IMPORT(mc_text_n) int32_t mc_text_n(const char *key, uint32_t n, char *buf, uint32_t size);
+IMPORT(mc_power_set_idle) int32_t mc_power_set_idle(uint32_t seconds);
+IMPORT(mc_power_sleep) int32_t mc_power_sleep(void);
+IMPORT(mc_power_off) int32_t mc_power_off(void);
+IMPORT(mc_radio_set) int32_t mc_radio_set(const void *cfg);
+IMPORT(mc_devmode_get) int32_t mc_devmode_get(void);
+IMPORT(mc_devmode_set) int32_t mc_devmode_set(int32_t on);
+IMPORT(mc_store_load) int32_t mc_store_load(void *out);
+IMPORT(mc_store_entry) int32_t mc_store_entry(uint32_t index, void *out);
+IMPORT(mc_store_installed) int32_t mc_store_installed(uint32_t index, void *out);
+IMPORT(mc_store_install) int32_t mc_store_install(const char *id);
+IMPORT(mc_store_remove) int32_t mc_store_remove(const char *id, int32_t keep_data);
+IMPORT(mc_store_rollback) int32_t mc_store_rollback(const char *id);
+IMPORT(mc_lang_info) int32_t mc_lang_info(uint32_t index, void *out);
+IMPORT(mc_lang_set) int32_t mc_lang_set(const char *code);
+IMPORT(mc_kbd_info) int32_t mc_kbd_info(uint32_t index, void *out);
+IMPORT(mc_kbd_set_active) int32_t mc_kbd_set_active(const char *code, int32_t on);
+IMPORT(mc_display_info) int32_t mc_display_info(void *out);
+IMPORT(mc_display_set_mode) int32_t mc_display_set_mode(uint32_t mode);
+IMPORT(mc_fs_usage) int32_t mc_fs_usage(void *out);
+IMPORT(mc_display_set_crisp) int32_t mc_display_set_crisp(int32_t on);
 
 #define BAD ((void *)0x20000) /* past the 64 KiB memory */
 #define INVALID (-1)
@@ -87,6 +110,7 @@ static const uint8_t key[6] = {1, 2, 3, 4, 5, 6};
 
 APP_MAIN
 {
+    int32_t r0;
     /* bad pointers first: refused before anything else */
     if (mc_frontlight_get(BAD) != INVALID) return 1;
     if (mc_sysinfo(BAD) != INVALID) return 2;
@@ -132,6 +156,16 @@ APP_MAIN
     if (mc_mesh_remote(BAD) != INVALID) return 95;
     if (mc_mesh_command(BAD, "x") != INVALID) return 96;
     if (mc_mesh_import(BAD) != INVALID) return 97;
+    if (mc_time_set(BAD) != INVALID) return 140;
+    if (mc_radio_set(BAD) != INVALID) return 141;
+    if (mc_store_load(BAD) != INVALID) return 142;
+    if (mc_store_entry(0, BAD) != INVALID) return 143;
+    if (mc_store_installed(0, BAD) != INVALID) return 144;
+    if (mc_lang_info(0, BAD) != INVALID) return 145;
+    if (mc_kbd_info(0, BAD) != INVALID) return 146;
+    if (mc_display_info(BAD) != INVALID) return 147;
+    if (mc_fs_usage(BAD) != INVALID) return 149;
+    if (mc_store_entry(0, (void *)(0x10000 - 400)) != INVALID) return 148; /* 412 bytes */
     /* a struct that ends past the memory */
     if (mc_mesh_message(0, (void *)(0x10000 - 100)) != INVALID) return 14;
     if (mc_mesh_remote((void *)(0x10000 - 700)) != INVALID) return 98;
@@ -204,6 +238,38 @@ APP_MAIN
     if (mc_mesh_command(key, "x") != DENIED) return 129;
     if (mc_mesh_export() != DENIED) return 130;
     if (mc_mesh_import(buf) != DENIED) return 131;
+    /* gate ABI 0.22: SYSTEM and INSTALL */
+    buf[0] = 0xEA; buf[1] = 0x07; buf[2] = 12; buf[3] = 24; buf[4] = 18; /* 2026-12-24 18:00 */
+    if (mc_time_set(buf) != DENIED) return 150;
+    if (mc_power_set_idle(60) != DENIED) return 151;
+    if (mc_power_sleep() != DENIED) return 152;
+    if (mc_power_off() != DENIED) return 153;
+    if (mc_radio_set(buf) != DENIED) return 154;
+    if (mc_devmode_get() != DENIED) return 155;
+    if (mc_devmode_set(1) != DENIED) return 156;
+    if (mc_store_load(buf) != DENIED) return 157;
+    if (mc_store_entry(0, buf) != DENIED) return 158;
+    if (mc_store_installed(0, buf) != DENIED) return 159;
+    if (mc_store_install("org.example.x") != DENIED) return 160;
+    if (mc_store_remove("org.example.x", 1) != DENIED) return 161;
+    if (mc_store_rollback("org.example.x") != DENIED) return 162;
+    if (mc_lang_set("en") != DENIED) return 163;
+    if (mc_kbd_set_active("en-qwerty", 1) != DENIED) return 164;
+    if (mc_display_set_mode(0) != DENIED) return 165;
+    if (mc_fs_usage(buf) != DENIED) return 172;
+    if (mc_display_set_crisp(1) != DENIED) return 173;
+    /* free: languages, layouts and the display can be read */
+    r0 = mc_lang_info(0, buf);
+    if (r0 != 0 && r0 != NOT_SUPPORTED) return 166;
+    if (r0 == 0 && (buf[0] != 'd' || buf[1] != 'e')) return 167;
+    r0 = mc_kbd_info(0, buf);
+    if (r0 != 0 && r0 != NOT_SUPPORTED) return 168;
+    r0 = mc_display_info(buf);
+    if (r0 != 0 && r0 != NOT_SUPPORTED) return 169;
+    /* plural texts: without strings.txt the key with the form comes back */
+    if (mc_text_n("hops", 1, (char *)buf, sizeof(buf)) != -6) return 170;
+    if (buf[0] != 'h' || buf[4] != '.' || buf[5] != 'o' || buf[9] != 'r' || buf[10] != 0) return 171; /* hops.other */
+
     /* files of the package need no capability; a test module has none */
     if (mc_asset_size("a.bin") != -6) return 54; /* MC_ERR_NOT_FOUND */
     if (mc_asset_read("a.bin", 0, buf, 16) != -6) return 55;

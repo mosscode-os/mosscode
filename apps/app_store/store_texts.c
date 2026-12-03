@@ -76,6 +76,7 @@ static const char *const s_keys[T_COUNT_] = {
     "installed.keyboard",
     "removed",
     "rollback",
+    "rollback.version",
     "rolled_back",
 };
 
@@ -154,6 +155,7 @@ static const char *const s_de[T_COUNT_] = {
     "Installiert. Das Layout lässt sich in den Einstellungen einschalten.",
     "Entfernt.",
     "Vorherige Version wiederherstellen",
+    "Version {1} wiederherstellen",
     "Version {1} ist wieder da. Version {2} bleibt aufgehoben, so lässt sich das rückgängig machen.",
 };
 
@@ -232,6 +234,7 @@ static const char *const s_en[T_COUNT_] = {
     "Installed. You can switch the layout on in Settings.",
     "Removed.",
     "Restore the previous version",
+    "Restore version {1}",
     "Version {1} is back. Version {2} is kept, so this can be undone.",
 };
 

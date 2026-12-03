@@ -14,3 +14,6 @@
 
 /* Starts LVGL; the draw buffer is charged to @p quota. */
 mc_err_t mc_display_lvgl_init(mc_mem_quota_t *quota);
+
+/* Marks the whole screen for drawing again (the next UI step renders it). */
+void mc_display_lvgl_invalidate(void);

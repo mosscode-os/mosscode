@@ -13,7 +13,7 @@ static mc_app_t *s_app;
 const mc_app_manifest_t app_settings_manifest = {
     .id = "os.mosscode.settings",
     .name = "Einstellungen",
-    .version = "0.2.0",
+    .version = "0.3.0",
     .caps = MC_CAP_FRONTLIGHT | MC_CAP_EPD_REFRESH | MC_CAP_SYSTEM,
     .psram_kib = 4,
     .stack_kib = 8, /* switching the developer mode checks the apps on the card */
@@ -52,8 +52,9 @@ static const int8_t POWER[] = {22, 17, 14, 10};
 
 typedef struct {
     mc_app_t *app;
-    mc_ui_id_t light_on, level_text, level, refresh, refresh_mode, devmode, version, uptime, apps, notes;
+    mc_ui_id_t light_on, level_text, level, refresh, refresh_mode, crisp, devmode, version, uptime, apps, notes;
     mc_ui_id_t idle, sleep, off, battery;
+    mc_ui_id_t time_text, time_input, time_hint;
     mc_ui_id_t radio_text, radio_stats, preset_items[PRESET_N], radio_input, radio_hint, power;
     mc_ui_id_t lang_items[LANGS_MAX];
     mc_gate_lang_t langs[LANGS_MAX];
@@ -219,6 +220,69 @@ static void radio_own_values(page_t *p)
     set_radio(p, &r);
 }
 
+static void show_time(page_t *p)
+{
+    mc_datetime_t now;
+    char t[96], d[8], m[8], y[8], hm[16];
+    if (mc_gate_time_local(p->app, &now) != MC_OK) {
+        mc_gate_ui_set_text(p->app, p->time_text, T(TIME_UNSET));
+        return;
+    }
+    snprintf(d, sizeof(d), "%02d", now.day);
+    snprintf(m, sizeof(m), "%02d", now.month);
+    snprintf(y, sizeof(y), "%d", now.year);
+    snprintf(hm, sizeof(hm), "%02d:%02d", now.hour, now.minute);
+    mc_text_fmt(t, sizeof(t), T(TIME_NOW), d, m, y, hm);
+    mc_gate_ui_set_text(p->app, p->time_text, t);
+}
+
+/* "24.12.2026 18:30", "2026-12-24 18:30" or only "18:30" (keeps the date). */
+static void set_time(page_t *p)
+{
+    char t[MC_UI_INPUT_BUF];
+    if (mc_gate_ui_get_text(p->app, p->time_input, t, sizeof(t)) != MC_OK || !t[0]) {
+        return;
+    }
+    long v[6];
+    int n = 0;
+    for (const char *c = t; *c && n < 6;) {
+        if (*c >= '0' && *c <= '9') {
+            char *end;
+            v[n++] = strtol(c, &end, 10);
+            c = end;
+        } else {
+            c++;
+        }
+    }
+    mc_datetime_t dt = {0};
+    bool ok = true;
+    if (n == 2 || n == 3) { /* time only */
+        ok = mc_gate_time_local(p->app, &dt) == MC_OK;
+        dt.hour = (int8_t)v[0];
+        dt.minute = (int8_t)v[1];
+        dt.second = (int8_t)(n == 3 ? v[2] : 0);
+    } else if (n >= 5) {
+        bool iso = v[0] > 31; /* year first */
+        dt.year = (int16_t)(iso ? v[0] : v[2]);
+        dt.month = (int8_t)v[1];
+        dt.day = (int8_t)(iso ? v[2] : v[0]);
+        dt.hour = (int8_t)v[3];
+        dt.minute = (int8_t)v[4];
+        dt.second = (int8_t)(n == 6 ? v[5] : 0);
+        ok = v[0] < 10000 && v[1] < 100 && v[2] < 10000 && v[3] < 100 && v[4] < 100;
+    } else {
+        ok = false;
+    }
+    mc_err_t err = ok ? mc_gate_time_set(p->app, &dt) : MC_ERR_INVALID_ARG;
+    mc_gate_ui_set_text(p->app, p->time_hint, err == MC_OK                 ? T(TIME_DONE)
+                                              : !ok && (n == 2 || n == 3) ? T(TIME_NEED_DATE)
+                                                                          : T(TIME_INVALID));
+    if (err == MC_OK) {
+        mc_gate_ui_set_text(p->app, p->time_input, "");
+    }
+    show_time(p);
+}
+
 static void show_info(page_t *p)
 {
     mc_sysinfo_t si;
@@ -243,6 +307,7 @@ static void show_info(page_t *p)
     mc_gate_ui_set_text(p->app, p->notes, t);
     show_power(p);
     show_radio(p);
+    show_time(p);
 }
 
 static mc_err_t build(page_t *p)
@@ -288,6 +353,12 @@ static mc_err_t build(page_t *p)
     }
     ADD(MC_UI_TEXT, T(KBD_HINT), &p->kbd_hint);
 
+    CARD(); /* date and time */
+    ADD(MC_UI_TEXT, T(TIME), NULL);
+    ADD(MC_UI_TEXT, "", &p->time_text);
+    ADD(MC_UI_INPUT, T(TIME_INPUT), &p->time_input);
+    ADD(MC_UI_TEXT, T(TIME_HINT), &p->time_hint);
+
     CARD(); /* display */
     ADD(MC_UI_SWITCH, T(LIGHT), &p->light_on);
     mc_gate_ui_set_icon(a, p->light_on, MC_ICON_LIGHT);
@@ -306,6 +377,9 @@ static mc_err_t build(page_t *p)
         ADD(MC_UI_CHOICE, modes, &p->refresh_mode);
         mc_gate_ui_set_value(a, p->refresh_mode, (int32_t)di.mode);
         ADD(MC_UI_TEXT, T(REFRESH_MODE_HINT), NULL);
+        ADD(MC_UI_SWITCH, T(CRISP), &p->crisp);
+        mc_gate_ui_set_value(a, p->crisp, di.crisp != 0);
+        ADD(MC_UI_TEXT, T(CRISP_HINT), NULL);
     }
 
     CARD(); /* energy */
@@ -405,6 +479,10 @@ mc_err_t app_settings_main(mc_app_t *app)
                 radio_own_values(&p);
                 break;
             }
+            if (ev.id == p.time_input) {
+                set_time(&p);
+                break;
+            }
             if (ev.id == p.devmode) {
                 mc_gate_devmode_set(app, ev.value != 0);
                 show_info(&p);
@@ -415,6 +493,10 @@ mc_err_t app_settings_main(mc_app_t *app)
                     mc_gate_power_set_idle(app, IDLE[ev.value].s);
                 }
                 show_power(&p);
+                break;
+            }
+            if (ev.id == p.crisp && p.crisp) {
+                mc_gate_display_set_crisp(app, ev.value != 0);
                 break;
             }
             if (ev.id == p.refresh_mode && p.refresh_mode) {

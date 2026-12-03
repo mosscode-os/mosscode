@@ -7,6 +7,8 @@ static const char *const s_keys[T_COUNT_] = {
     "only_de",
     "multiline",
     "quote",
+    "files.one",
+    "files.other",
 };
 
 static const char *const s_de[T_COUNT_] = {
@@ -15,6 +17,8 @@ static const char *const s_de[T_COUNT_] = {
     "Nur deutsch?\?",
     "Zeile 1\nZeile 2",
     "„Moos\" \\ 50 %",
+    "{1} Datei",
+    "{1} Dateien",
 };
 
 static const char *const s_en[T_COUNT_] = {
@@ -23,6 +27,8 @@ static const char *const s_en[T_COUNT_] = {
     "German only",
     "Line 1\nLine 2",
     "\"Moss\" \\ 50 %",
+    "{1} file",
+    "{1} files",
 };
 
 const mc_text_table_t test_texts = {

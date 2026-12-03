@@ -42,6 +42,9 @@ static const char PACK_TXT[] =
     "BadKey=x\n"
     "broken=bad \\t escape\n"
     "ctrl=a\x01" "b\n"
+    "files.one={1} plik\n"
+    "files.few={1} pliki\n"
+    "files.many={1} plików {2}\n"  /* a placeholder KEY.other lacks: ignored */
     "[bad section]\n"
     "greeting=never\n"
     "[org.example.app]\n"
@@ -88,6 +91,36 @@ static void on_change(void *ctx)
     s_calls++;
 }
 
+void test_plural(void)
+{
+    static const struct {
+        const char *code;
+        uint32_t n;
+        mc_plural_t want;
+    } CASES[] = {
+        {"de", 0, MC_PLURAL_OTHER}, {"de", 1, MC_PLURAL_ONE}, {"en", 2, MC_PLURAL_OTHER},
+        {"fr", 0, MC_PLURAL_ONE},   {"fr", 1, MC_PLURAL_ONE}, {"fr", 2, MC_PLURAL_OTHER},
+        {"pt-br", 0, MC_PLURAL_ONE}, {"pt-pt", 0, MC_PLURAL_OTHER},
+        {"pl", 1, MC_PLURAL_ONE},   {"pl", 2, MC_PLURAL_FEW}, {"pl", 4, MC_PLURAL_FEW},
+        {"pl", 5, MC_PLURAL_MANY},  {"pl", 12, MC_PLURAL_MANY}, {"pl", 22, MC_PLURAL_FEW},
+        {"pl", 21, MC_PLURAL_MANY}, {"pl", 0, MC_PLURAL_MANY}, {"pl", 112, MC_PLURAL_MANY},
+        {"uk", 21, MC_PLURAL_ONE},  {"ru", 11, MC_PLURAL_MANY}, {"ru", 3, MC_PLURAL_FEW},
+        {"cs", 3, MC_PLURAL_FEW},   {"cs", 5, MC_PLURAL_OTHER}, {"hr", 21, MC_PLURAL_ONE},
+        {"sl", 102, MC_PLURAL_TWO}, {"lt", 11, MC_PLURAL_OTHER}, {"lt", 22, MC_PLURAL_FEW},
+        {"lv", 10, MC_PLURAL_ZERO}, {"ro", 0, MC_PLURAL_FEW},   {"ro", 20, MC_PLURAL_OTHER},
+        {"ar", 0, MC_PLURAL_ZERO},  {"ar", 2, MC_PLURAL_TWO},   {"ar", 105, MC_PLURAL_FEW},
+        {"ar", 111, MC_PLURAL_MANY}, {"ar", 100, MC_PLURAL_OTHER}, {"ga", 7, MC_PLURAL_MANY},
+        {"ja", 1, MC_PLURAL_OTHER}, {"cy", 6, MC_PLURAL_MANY},  {NULL, 1, MC_PLURAL_ONE},
+    };
+    for (size_t i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+        if (mc_lang_plural_of(CASES[i].code, CASES[i].n) != CASES[i].want) {
+            CHECK_STR(CASES[i].code ? CASES[i].code : "(null)", "wrong plural form");
+        }
+    }
+    CHECK_STR(mc_lang_plural_name(MC_PLURAL_FEW), "few");
+    CHECK_STR(mc_lang_plural_name((mc_plural_t)99), "other");
+}
+
 void test_lang(void)
 {
     /* reader for strings.txt */
@@ -116,6 +149,9 @@ void test_lang(void)
     CHECK_STR(mc_lang_text(&test_texts, T_GREETING), "Hallo");
     CHECK_STR(mc_lang_text(&test_texts, T_ONLY_DE), "Nur deutsch??");
     CHECK_STR(mc_lang_text(&test_texts, T_COUNT_), "");
+    CHECK_STR(mc_lang_text_n(&test_texts, T_FILES_ONE, T_FILES_OTHER, 1), "{1} Datei");
+    CHECK_STR(mc_lang_text_n(&test_texts, T_FILES_ONE, T_FILES_OTHER, 0), "{1} Dateien");
+    CHECK_STR(mc_lang_text_n(&test_texts, T_FILES_ONE, T_FILES_OTHER, 2), "{1} Dateien");
     CHECK_EQ(mc_lang_set("en"), MC_OK);
     CHECK_EQ(s_calls, 1);
     CHECK_STR(mc_lang_text(&test_texts, T_GREETING), "Hello");
@@ -152,6 +188,12 @@ void test_lang(void)
     CHECK_STR(mc_lang_text(&test_texts, T_ONLY_DE), "German only");
     CHECK_STR(mc_lang_text(&test_texts, T_QUOTE), "\"Moss\" \\ 50 %");
     CHECK_STR(mc_lang_pack_text("org.example.app", "title"), "Tytuł");
+    /* plural forms: few from the pack, many is unsafe and falls back to other (English) */
+    CHECK_EQ(mc_lang_plural(1), MC_PLURAL_ONE);
+    CHECK_EQ(mc_lang_plural(22), MC_PLURAL_FEW);
+    CHECK_STR(mc_lang_text_n(&test_texts, T_FILES_ONE, T_FILES_OTHER, 1), "{1} plik");
+    CHECK_STR(mc_lang_text_n(&test_texts, T_FILES_ONE, T_FILES_OTHER, 3), "{1} pliki");
+    CHECK_STR(mc_lang_text_n(&test_texts, T_FILES_ONE, T_FILES_OTHER, 5), "{1} files");
     CHECK(mc_lang_pack_text("org.example.app", "none") == NULL);
     void *font = NULL;
     size_t font_len = 0;

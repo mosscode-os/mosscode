@@ -205,6 +205,35 @@ static void hook_contacts_full(void *)
     }
 }
 
+/* Contacts live on the flash volume (LittleFS: power-loss safe, wear
+ * levelling; the NVS partition is only 24 KiB). Without it, and before the
+ * first save after an update, they are in NVS ("contacts"). */
+#define CONTACTS_DIR "/flash/mesh"
+#define CONTACTS_FILE "/flash/mesh/contacts.bin"
+static std::atomic<bool> s_contacts_in_nvs{false}; /* an old NVS copy to remove after the first save to flash */
+
+static mc_err_t store_contacts(const uint8_t *blob, size_t n)
+{
+    if (!mc_fs_mounted("flash")) {
+        mc_err_t err = n ? mc_settings_set(OWNER, "contacts", blob, n) : mc_settings_erase(OWNER, "contacts");
+        s_contacts_in_nvs = n && err == MC_OK;
+        return n == 0 && err == MC_ERR_NOT_FOUND ? MC_OK : err;
+    }
+    mc_err_t err = mc_fs_mkdir(CONTACTS_DIR);
+    if (err == MC_OK) {
+        err = n ? mc_fs_write_file(CONTACTS_FILE, blob, n) : mc_fs_remove(CONTACTS_FILE);
+        err = n == 0 && err == MC_ERR_NOT_FOUND ? MC_OK : err;
+    }
+    if (err == MC_OK && s_contacts_in_nvs) {
+        mc_err_t e = mc_settings_erase(OWNER, "contacts");
+        if (e == MC_OK || e == MC_ERR_NOT_FOUND) {
+            s_contacts_in_nvs = false;
+            MC_LOGI(TAG, "contacts moved to the flash volume");
+        }
+    }
+    return err;
+}
+
 static void save_contacts(void)
 {
     mc_mutex_lock(&s_contacts_save_mutex);
@@ -220,8 +249,8 @@ static void save_contacts(void)
     size_t n = s_node->saveContacts(blob, CONTACTS_BLOB);
     s_contacts_dirty = false;
     mc_mutex_unlock(&s_mutex);
-    mc_err_t err = n ? mc_settings_set(OWNER, "contacts", blob, n) : mc_settings_erase(OWNER, "contacts");
-    if (err != MC_OK && !(n == 0 && err == MC_ERR_NOT_FOUND)) {
+    mc_err_t err = store_contacts(blob, n);
+    if (err != MC_OK) {
         MC_LOGW(TAG, "could not store contacts: %s", mc_err_name(err));
         mc_mutex_lock(&s_mutex);
         s_contacts_dirty = true; /* retry, preserving any changes since the snapshot */
@@ -252,6 +281,10 @@ static void save_blob(const char *key, const void *data, size_t len)
         mc_settings_erase(OWNER, key);
     }
 }
+
+/* The RAM log holds what is on the card (loaded at the start or merged when
+ * a card came later); until then nothing is written to a card. Under s_mutex. */
+static bool s_log_on_card;
 
 /* The log goes to the microSD card (too big and too busy for NVS). */
 static void save_log(void)
@@ -291,6 +324,7 @@ static void load_log(void)
     if (!mc_fs_mounted("sd")) {
         return;
     }
+    s_log_on_card = true;
     size_t size = mosscode::Node::logBytes(), len = 0;
     uint8_t *buf = (uint8_t *)mc_mem_alloc(&s_quota, MC_MEM_PSRAM, size);
     if (!buf) {
@@ -458,8 +492,17 @@ static mc_err_t start_node(void)
 
     uint8_t *blob = (uint8_t *)mc_mem_alloc(&s_quota, MC_MEM_PSRAM, CONTACTS_BLOB);
     size_t blen = CONTACTS_BLOB;
-    if (blob && mc_settings_get(OWNER, "contacts", blob, &blen) == MC_OK) {
+    if (blob && mc_fs_mounted("flash") && mc_fs_read_file(CONTACTS_FILE, blob, CONTACTS_BLOB, &blen) == MC_OK) {
         s_node->loadContacts(blob, blen);
+        uint8_t probe;
+        blen = sizeof(probe);
+        mc_err_t e = mc_settings_get(OWNER, "contacts", &probe, &blen);
+        s_contacts_in_nvs = e == MC_OK || e == MC_ERR_BUF_TOO_SMALL; /* left over */
+        s_contacts_dirty |= s_contacts_in_nvs;
+    } else if (blob && (blen = CONTACTS_BLOB, mc_settings_get(OWNER, "contacts", blob, &blen) == MC_OK)) {
+        s_node->loadContacts(blob, blen);
+        s_contacts_in_nvs = true;
+        s_contacts_dirty |= mc_fs_mounted("flash"); /* moves them on the next save */
     }
     mc_mem_free(&s_quota, blob);
     uint8_t chans[CHANNELS_BLOB];
@@ -591,11 +634,38 @@ extern "C" mc_err_t mc_mesh_restart(void)
         }
         s_erased = false;
     }
+    mc_mutex_lock(&s_mutex);
+    s_contacts_dirty |= s_contacts_in_nvs && mc_fs_mounted("flash"); /* moves them now */
+    mc_mutex_unlock(&s_mutex);
     MC_LOGI(TAG, "started again");
     return start_task();
 }
 
-extern "C" mc_err_t mc_mesh_erase_data(void)
+extern "C" void mc_mesh_sd_changed(bool present)
+{
+    if (!present || !s_node) {
+        return; /* without a card the log stays in RAM (save_log) */
+    }
+    size_t size = mosscode::Node::logBytes(), len = 0;
+    uint8_t *buf = (uint8_t *)mc_mem_alloc(&s_quota, MC_MEM_PSRAM, size);
+    mc_mutex_lock(&s_mutex);
+    bool merge = !s_log_on_card;
+    mc_mutex_unlock(&s_mutex);
+    mc_err_t err = merge && buf ? mc_fs_read_file(LOG_FILE, buf, size, &len) : MC_ERR_NOT_FOUND;
+    mc_mutex_lock(&s_mutex);
+    if (err == MC_OK && !s_log_on_card && !s_node->mergeLog(buf, len)) {
+        MC_LOGW(TAG, "messages on the card are of another version, not merged");
+    }
+    if (buf || !merge) {
+        s_log_on_card = true;
+        s_node->markLogDirty(); /* messages from the time without a card */
+    }
+    mc_mutex_unlock(&s_mutex);
+    mc_mem_free(&s_quota, buf);
+    MC_LOGI(TAG, "card back: messages %s", merge ? "merged" : "kept");
+}
+
+mc_err_t mc_mesh_erase_data(void)
 {
     if (s_running.load()) {
         return MC_ERR_INVALID_STATE;
@@ -607,6 +677,10 @@ extern "C" mc_err_t mc_mesh_erase_data(void)
     if (mc_fs_mounted("sd")) {
         mc_fs_remove(LOG_FILE);
     }
+    if (mc_fs_mounted("flash")) {
+        mc_fs_remove(CONTACTS_FILE);
+    }
+    s_contacts_in_nvs = false;
     s_start_incomplete = false;
     s_erased = s_node != nullptr; /* the next restart starts afresh */
     MC_LOGI(TAG, "stored state erased");

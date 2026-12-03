@@ -44,6 +44,12 @@ static const char *TAG = "board";
 static mc_ioe_t s_ioe;
 static mc_pm1_t s_pm1;
 static mc_rx8130_t s_rtc;
+
+/* Keeps a time set by hand or by the network across power off. */
+static mc_err_t rtc_write(const mc_datetime_t *dt)
+{
+    return mc_rx8130_set(&s_rtc, dt);
+}
 static mc_ft6336_t s_touch;
 static mc_ssd1677_t s_epd;
 static mc_mem_quota_t s_quota;
@@ -447,16 +453,60 @@ static void keys_init(void)
 }
 
 /* microSD: power on, mount if a card is in (detect pin low). */
-static void sd_init(void)
+static bool s_sd_in; /* a card is in the slot (debounced), used by the watch task only after the boot */
+
+static bool sd_present(void)
 {
     bool level = true;
-    if (mc_ioe_input(&s_ioe, MC_IOE_TF_DET, true, &level) != MC_OK || level) {
+    return mc_ioe_input(&s_ioe, MC_IOE_TF_DET, true, &level) == MC_OK && !level;
+}
+
+static bool sd_mount(void)
+{
+    mc_ioe_output(&s_ioe, MC_IOE_TF_PWR, true);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    return mc_fs_mount_sd() == MC_OK;
+}
+
+static void sd_init(void)
+{
+    s_sd_in = sd_present();
+    if (!s_sd_in) {
         MC_LOGI(TAG, "no microSD card");
         return;
     }
-    mc_ioe_output(&s_ioe, MC_IOE_TF_PWR, true);
-    vTaskDelay(pdMS_TO_TICKS(20));
-    mc_fs_mount_sd();
+    sd_mount();
+}
+
+/* Watches the detect pin: a card taken out is unmounted and its power
+ * switched off, a new one mounted; the OS then scans the card again. Two
+ * equal readings a second apart count (the contact bounces on insertion). */
+static void sd_task(void *arg)
+{
+    (void)arg;
+    bool last = s_sd_in;
+    for (;;) {
+        mc_tasks_sleep_ms(1000);
+        bool now = sd_present();
+        if (now != last) {
+            last = now; /* wait for the next reading */
+            continue;
+        }
+        if (now == s_sd_in) {
+            continue;
+        }
+        s_sd_in = now;
+        if (now) {
+            if (!sd_mount()) {
+                mc_ioe_output(&s_ioe, MC_IOE_TF_PWR, false);
+                continue; /* unreadable: stays out until it is put in again */
+            }
+        } else {
+            mc_fs_unmount_sd();
+            mc_ioe_output(&s_ioe, MC_IOE_TF_PWR, false);
+        }
+        mc_boot_sd_changed(now);
+    }
 }
 
 /* ---- board ---------------------------------------------------------------- */
@@ -474,11 +524,12 @@ const mc_board_t *mc_board_papermono_init(void)
     /* RTC: local time survives power off */
     if (mc_rx8130_init(&s_rtc, bus, MC_BOARD_ADDR_RTC) == MC_OK) {
         mc_datetime_t now;
-        if (mc_rx8130_get(&s_rtc, &now) == MC_OK) {
-            mc_clock_set(&now);
-        } else {
+        if (mc_rx8130_get(&s_rtc, &now) != MC_OK) {
             MC_LOGW(TAG, "RTC lost its time");
+        } else if (mc_clock_restore(&now) != MC_OK) {
+            MC_LOGW(TAG, "RTC time not usable: %04d-%02d-%02d", now.year, now.month, now.day);
         }
+        mc_clock_set_writer(rtc_write);
     }
 
     s_board.catalog_keys = mc_catalog_keys;
@@ -520,6 +571,15 @@ const mc_board_t *mc_board_papermono_init(void)
         nfc_init();
     }
     return &s_board;
+}
+
+void mc_board_papermono_start_sd_watch(void)
+{
+    if (!s_has_ioe) {
+        return;
+    }
+    mc_task_params_t p = {.owner = "os", .name = "sdcard", .fn = sd_task, .stack_bytes = 8192, .priority = 3};
+    mc_tasks_start(&p);
 }
 
 void mc_board_papermono_start_touch(void)

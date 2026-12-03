@@ -801,6 +801,121 @@ static int32_t n_mesh_export(wasm_exec_env_t env)
 }
 
 /* Signatures: i = i32, I = i64, $ = string (checked), * ~ = buffer + length (checked). */
+/* ---- gate ABI 0.22: system settings, store, languages, time --------------
+ * For settings and store apps in WebAssembly; the gate checks SYSTEM and
+ * INSTALL as for C apps. */
+_Static_assert(sizeof(mc_store_entry_t) == 412, "ABI: mc_store_entry_t");
+_Static_assert(sizeof(mc_store_info_t) == 48, "ABI: mc_store_info_t");
+_Static_assert(sizeof(mc_gate_lang_t) == 40, "ABI: mc_lang_t");
+_Static_assert(sizeof(mc_gate_kbd_t) == 50, "ABI: mc_kbd_t");
+_Static_assert(sizeof(mc_gate_display_t) == 20, "ABI: mc_display_t");
+_Static_assert(sizeof(mc_gate_fs_usage_t) == 8, "ABI: mc_fs_usage_t");
+
+static int32_t n_time_set(wasm_exec_env_t env, uint32_t off)
+{
+    const void *in = app_ptr(env, off, sizeof(mc_datetime_t));
+    if (!in) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_datetime_t dt;
+    memcpy(&dt, in, sizeof(dt));
+    return mc_gate_time_set(app_of(env), &dt);
+}
+
+static int32_t n_text_n(wasm_exec_env_t env, const char *key, uint32_t n, char *buf, uint32_t size)
+{
+    mc_err_t err = mc_gate_app_text_n(app_of(env), key, n, buf, size);
+    return err == MC_OK ? (int32_t)strlen(buf) : err;
+}
+
+static int32_t n_power_set_idle(wasm_exec_env_t env, uint32_t seconds)
+{
+    return mc_gate_power_set_idle(app_of(env), seconds);
+}
+
+static int32_t n_power_sleep(wasm_exec_env_t env)
+{
+    return mc_gate_power_sleep(app_of(env));
+}
+
+static int32_t n_power_off(wasm_exec_env_t env)
+{
+    return mc_gate_power_off(app_of(env));
+}
+
+static int32_t n_radio_set(wasm_exec_env_t env, uint32_t off)
+{
+    const uint8_t *in = app_ptr(env, off, sizeof(mc_gate_radio_t));
+    if (!in) {
+        return MC_ERR_INVALID_ARG;
+    }
+    /* Only the settable fields; the bools are get-only and stay false. */
+    mc_gate_radio_t r;
+    memset(&r, 0, sizeof(r));
+    memcpy(&r.freq_khz, in + offsetof(mc_gate_radio_t, freq_khz), sizeof(r.freq_khz));
+    memcpy(&r.bw_x10, in + offsetof(mc_gate_radio_t, bw_x10), sizeof(r.bw_x10));
+    r.sf = in[offsetof(mc_gate_radio_t, sf)];
+    r.cr = in[offsetof(mc_gate_radio_t, cr)];
+    memcpy(&r.tx_dbm, in + offsetof(mc_gate_radio_t, tx_dbm), sizeof(r.tx_dbm));
+    return mc_gate_radio_set(app_of(env), &r);
+}
+
+/* 1 or 0 (>= 0), or an error (< 0). */
+static int32_t n_devmode_get(wasm_exec_env_t env)
+{
+    bool on = false;
+    mc_err_t err = mc_gate_devmode_get(app_of(env), &on);
+    return err == MC_OK ? (on ? 1 : 0) : err;
+}
+
+static int32_t n_devmode_set(wasm_exec_env_t env, int32_t on)
+{
+    return mc_gate_devmode_set(app_of(env), on != 0);
+}
+
+OUT_IMPORT(n_store_load, mc_store_info_t, mc_gate_store_load)
+OUT_IMPORT_IDX(n_store_entry, mc_store_entry_t, mc_gate_store_entry)
+OUT_IMPORT_IDX(n_store_installed, mc_store_entry_t, mc_gate_store_installed)
+OUT_IMPORT_IDX(n_lang_info, mc_gate_lang_t, mc_gate_lang_info)
+OUT_IMPORT_IDX(n_kbd_info, mc_gate_kbd_t, mc_gate_kbd_info)
+OUT_IMPORT(n_display_info, mc_gate_display_t, mc_gate_display_info)
+OUT_IMPORT(n_fs_usage, mc_gate_fs_usage_t, mc_gate_fs_usage)
+
+static int32_t n_store_install(wasm_exec_env_t env, const char *id)
+{
+    return mc_gate_store_install(app_of(env), id);
+}
+
+static int32_t n_store_remove(wasm_exec_env_t env, const char *id, int32_t keep_data)
+{
+    return mc_gate_store_remove(app_of(env), id, keep_data != 0);
+}
+
+static int32_t n_store_rollback(wasm_exec_env_t env, const char *id)
+{
+    return mc_gate_store_rollback(app_of(env), id);
+}
+
+static int32_t n_lang_set(wasm_exec_env_t env, const char *code)
+{
+    return mc_gate_lang_set(app_of(env), code);
+}
+
+static int32_t n_kbd_set_active(wasm_exec_env_t env, const char *code, int32_t on)
+{
+    return mc_gate_kbd_set_active(app_of(env), code, on != 0);
+}
+
+static int32_t n_display_set_mode(wasm_exec_env_t env, uint32_t mode)
+{
+    return mc_gate_display_set_mode(app_of(env), mode);
+}
+
+static int32_t n_display_set_crisp(wasm_exec_env_t env, int32_t on)
+{
+    return mc_gate_display_set_crisp(app_of(env), on != 0);
+}
+
 static NativeSymbol s_natives[] = {
     {"mc_log", (void *)n_log, "($)", NULL},
     {"mc_notify", (void *)n_notify, "($)i", NULL},
@@ -891,6 +1006,28 @@ static NativeSymbol s_natives[] = {
     {"mc_mesh_command", (void *)n_mesh_command, "(i$)i", NULL},
     {"mc_mesh_export", (void *)n_mesh_export, "()i", NULL},
     {"mc_mesh_import", (void *)n_mesh_import, "(i)i", NULL},
+    {"mc_time_set", (void *)n_time_set, "(i)i", NULL},
+    {"mc_text_n", (void *)n_text_n, "($i*~)i", NULL},
+    {"mc_power_set_idle", (void *)n_power_set_idle, "(i)i", NULL},
+    {"mc_power_sleep", (void *)n_power_sleep, "()i", NULL},
+    {"mc_power_off", (void *)n_power_off, "()i", NULL},
+    {"mc_radio_set", (void *)n_radio_set, "(i)i", NULL},
+    {"mc_devmode_get", (void *)n_devmode_get, "()i", NULL},
+    {"mc_devmode_set", (void *)n_devmode_set, "(i)i", NULL},
+    {"mc_store_load", (void *)n_store_load, "(i)i", NULL},
+    {"mc_store_entry", (void *)n_store_entry, "(ii)i", NULL},
+    {"mc_store_installed", (void *)n_store_installed, "(ii)i", NULL},
+    {"mc_store_install", (void *)n_store_install, "($)i", NULL},
+    {"mc_store_remove", (void *)n_store_remove, "($i)i", NULL},
+    {"mc_store_rollback", (void *)n_store_rollback, "($)i", NULL},
+    {"mc_lang_info", (void *)n_lang_info, "(ii)i", NULL},
+    {"mc_lang_set", (void *)n_lang_set, "($)i", NULL},
+    {"mc_kbd_info", (void *)n_kbd_info, "(ii)i", NULL},
+    {"mc_kbd_set_active", (void *)n_kbd_set_active, "($i)i", NULL},
+    {"mc_display_info", (void *)n_display_info, "(i)i", NULL},
+    {"mc_display_set_mode", (void *)n_display_set_mode, "(i)i", NULL},
+    {"mc_fs_usage", (void *)n_fs_usage, "(i)i", NULL},
+    {"mc_display_set_crisp", (void *)n_display_set_crisp, "(i)i", NULL},
 };
 
 /* ---- runtime and apps ---------------------------------------------------- */

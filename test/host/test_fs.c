@@ -208,8 +208,8 @@ void test_fs_app(void)
     size_t got = 0;
     uint32_t size = 0;
     CHECK_EQ(mc_fs_app_list("de.a", MC_FS_APP_DATA, 0, name, sizeof(name), &size), MC_ERR_NOT_FOUND);
-    CHECK_EQ(mc_fs_app_write("de.a", "notes.txt", "hallo", 5), MC_OK);
-    CHECK_EQ(mc_fs_app_write("de.a", "b.txt", "x", 1), MC_OK);
+    CHECK_EQ(mc_fs_app_write("de.a", "notes.txt", "hallo", 5, 0), MC_OK);
+    CHECK_EQ(mc_fs_app_write("de.a", "b.txt", "x", 1, 0), MC_OK);
     CHECK_EQ(mc_fs_app_read("de.a", MC_FS_APP_DATA, "notes.txt", 1, buf, sizeof(buf), &got), MC_OK);
     CHECK(got == 4 && memcmp(buf, "allo", 4) == 0);
     CHECK_EQ(mc_fs_app_size("de.a", MC_FS_APP_DATA, "notes.txt", &size), MC_OK);
@@ -222,7 +222,7 @@ void test_fs_app(void)
     CHECK_EQ(mc_fs_app_read("de.b", MC_FS_APP_DATA, "../de.a/notes.txt", 0, buf, sizeof(buf), &got),
              MC_ERR_INVALID_ARG);
     CHECK_EQ(mc_fs_app_read("de.b", MC_FS_APP_DATA, "..", 0, buf, sizeof(buf), &got), MC_ERR_INVALID_ARG);
-    CHECK_EQ(mc_fs_app_write("de.a", "a/b", "x", 1), MC_ERR_INVALID_ARG);
+    CHECK_EQ(mc_fs_app_write("de.a", "a/b", "x", 1, 0), MC_ERR_INVALID_ARG);
     CHECK_EQ(mc_fs_app_read("Bad", MC_FS_APP_DATA, "x", 0, buf, sizeof(buf), &got), MC_ERR_INVALID_ARG);
     CHECK_EQ(mc_fs_app_read("de.a", 7, "x", 0, buf, sizeof(buf), &got), MC_ERR_INVALID_ARG);
     /* books: read only */
@@ -235,10 +235,33 @@ void test_fs_app(void)
     CHECK(got == 5 && memcmp(buf, "einma", 5) == 0);
     CHECK_EQ(mc_fs_app_remove("de.a", "notes.txt"), MC_OK);
     CHECK_EQ(mc_fs_app_remove("de.a", "notes.txt"), MC_ERR_NOT_FOUND);
+
+    /* data quota: all files together; replacing counts the new size */
+    uint64_t used = 0;
+    CHECK_EQ(mc_fs_app_usage("de.a", &used), MC_OK);
+    CHECK_EQ(used, 1); /* b.txt */
+    CHECK_EQ(mc_fs_app_usage("de.none", &used), MC_OK);
+    CHECK_EQ(used, 0);
+    CHECK_EQ(mc_fs_app_write("de.a", "q.txt", "12345678", 8, 10), MC_OK);
+    CHECK_EQ(mc_fs_app_write("de.a", "q.txt", "123456789", 9, 10), MC_OK);  /* replaces: 1 + 9 */
+    CHECK_EQ(mc_fs_app_write("de.a", "q.txt", "1234567890", 10, 10), MC_ERR_QUOTA);
+    CHECK_EQ(mc_fs_app_write("de.a", "r.txt", "1", 1, 10), MC_ERR_QUOTA);   /* full */
+    CHECK_EQ(mc_fs_app_size("de.a", MC_FS_APP_DATA, "q.txt", &size), MC_OK);
+    CHECK_EQ(size, 9); /* the refused write left the old file */
+    mc_fs_writer_t *w = NULL;
+    CHECK_EQ(mc_fs_app_writer_open("de.a", "q.txt", 12, &w), MC_OK); /* room: 11 */
+    CHECK_EQ(mc_fs_writer_append(w, "123456", 6), MC_OK);
+    CHECK_EQ(mc_fs_writer_append(w, "123456", 6), MC_ERR_QUOTA);
+    CHECK_EQ(mc_fs_writer_commit(w), MC_ERR_IO); /* a failed writer never commits */
+    CHECK_EQ(mc_fs_app_size("de.a", MC_FS_APP_DATA, "q.txt", &size), MC_OK);
+    CHECK_EQ(size, 9);
+    CHECK_EQ(mc_fs_app_writer_open("de.a", "new.bin", 10, &w), MC_ERR_QUOTA);
+    CHECK_EQ(mc_fs_app_usage("de.a", &used), MC_OK);
+    CHECK_EQ(used, 10);
     CHECK_EQ(mc_fs_remove_tree("/sd/books"), MC_OK);
     CHECK_EQ(mc_fs_remove_tree("/sd/data"), MC_OK);
     /* without a card */
     mc_fs_unmount("sd");
-    CHECK_EQ(mc_fs_app_write("de.a", "x", "1", 1), MC_ERR_NOT_SUPPORTED);
+    CHECK_EQ(mc_fs_app_write("de.a", "x", "1", 1, 0), MC_ERR_NOT_SUPPORTED);
     CHECK_EQ(mc_fs_mount("sd", g_test_sd_root), MC_OK);
 }

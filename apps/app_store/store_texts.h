@@ -78,6 +78,7 @@ enum {
     T_INSTALLED_KEYBOARD,
     T_REMOVED,
     T_ROLLBACK,
+    T_ROLLBACK_VERSION,
     T_ROLLED_BACK,
     T_COUNT_
 };

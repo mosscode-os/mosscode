@@ -229,6 +229,9 @@ mc_err_t mc_mt_resend(uint32_t seq);
 
 void mc_mt_set_listener(mc_mt_listener_t listener, void *ctx);
 
+/** The microSD card came (or went); see mc_mesh_sd_changed(). */
+void mc_mt_sd_changed(bool present);
+
 #ifdef __cplusplus
 }
 #endif

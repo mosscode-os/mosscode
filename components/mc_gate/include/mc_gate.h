@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 21 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 22 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -40,7 +40,11 @@ extern "C" {
                                      of a repeater; pictures from files and drawn ones
                                      (MC_UI_IMAGE, mc_gate_ui_set_image), widget tab bar;
                                      store: rollback to the previous version;
-                                     WebAssembly imports for the mesh functions of 0.9-0.11 */
+                                     WebAssembly imports for the mesh functions of 0.9-0.11;
+                               0.22: setting the time; texts for numbers (plural forms);
+                                     store: version of the kept previous one; WebAssembly
+                                     imports for power, radio, developer mode, store, languages,
+                                     keyboard layouts and display */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
@@ -97,6 +101,9 @@ typedef struct {
      *  text name_text in the active language, @p name stays the German one. */
     const mc_text_table_t *texts;
     uint16_t name_text;
+    /** Gate ABI 0.22: all files of the data folder together may hold this
+     *  many KiB (app.json "data_kib", default 64 MiB); 0 = no limit (built-in apps). */
+    uint32_t data_kib;
 } mc_app_manifest_t;
 
 /** Opaque app context, created by the OS when it starts the app. */
@@ -160,6 +167,15 @@ mc_err_t mc_gate_fs_list(mc_app_t *app, mc_fs_area_t area, uint32_t index, char 
 mc_err_t mc_gate_fs_write(mc_app_t *app, const char *name, const void *data, size_t len);
 mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name);
 
+/* Gate ABI 0.22: the data folder's size and quota ("data_kib" in app.json,
+ * default 64 MiB; 0 = no limit). Writing past the quota fails with
+ * MC_ERR_QUOTA; replacing a file counts its new size. Needs SD. */
+typedef struct {
+    uint32_t used_kib;
+    uint32_t quota_kib;
+} mc_gate_fs_usage_t;
+mc_err_t mc_gate_fs_usage(mc_app_t *app, mc_gate_fs_usage_t *out);
+
 /* Writing a file of the data folder in pieces (gate ABI 0.17, C apps), e.g. a
  * cache: open, append, then close with @p commit (the new file replaces the
  * old one at once) or without (it is thrown away). Writers still open when
@@ -193,6 +209,16 @@ mc_err_t mc_gate_app_text(mc_app_t *app, const char *key, char *buf, size_t size
 /* Built-in C apps: text @p id of their generated table (strings.tsv) in the
  * active language. Valid until the restart. Free. */
 const char *mc_gate_text(mc_app_t *app, const mc_text_table_t *table, unsigned id);
+/* Gate ABI 0.22: text for the number @p n (plural forms). Tables have
+ * KEY.one and KEY.other; a language pack may add KEY.zero, KEY.two, KEY.few
+ * and KEY.many where its language needs them (Polish: 2 few, 5 many).
+ * Built-in C apps pass the ids of KEY.one and KEY.other. Free. */
+const char *mc_gate_text_n(mc_app_t *app, const mc_text_table_t *table, unsigned id_one, unsigned id_other,
+                           uint32_t n);
+#define MC_GATE_TEXT_KEY_MAX 64 /* longest KEY of mc_gate_app_text_n */
+/* Gate ABI 0.22: like mc_gate_app_text for KEY.<form of n> ("hops" with 2
+ * in Polish: hops.few), falling back to KEY.other. Free. */
+mc_err_t mc_gate_app_text_n(mc_app_t *app, const char *key, uint32_t n, char *buf, size_t size);
 
 typedef struct {
     char code[MC_GATE_LANG_CODE_MAX];
@@ -830,6 +856,11 @@ mc_err_t mc_gate_power_sleep(mc_app_t *app);
  * MC_ERR_INVALID_STATE if USB power keeps it on. */
 mc_err_t mc_gate_power_off(mc_app_t *app);
 
+/* Sets the local time (gate ABI 0.22); the weekday is computed. The device
+ * keeps it in its RTC. MC_ERR_INVALID_ARG for impossible dates or years
+ * outside 2025..2099. Needs SYSTEM. */
+mc_err_t mc_gate_time_set(mc_app_t *app, const mc_datetime_t *dt);
+
 /* Developer mode: unsigned apps from the microSD card load too. Switching it
  * reloads the apps on the card. Needs SYSTEM. */
 mc_err_t mc_gate_devmode_get(mc_app_t *app, bool *on);
@@ -865,6 +896,7 @@ typedef struct {
     bool is_keyboard;     /* a keyboard layout (gate ABI 0.15), not an app */
     char layout[MC_GATE_KBD_CODE_MAX]; /* its layout */
     bool has_prev;        /* gate ABI 0.21: the version before the last update is kept */
+    char prev_version[16]; /* gate ABI 0.22: its version, "" if unknown */
 } mc_store_entry_t;
 
 typedef struct {
@@ -910,12 +942,17 @@ typedef struct {
     uint32_t partial_limit;      /* a full refresh follows after this many partial ones */
     uint32_t partial_since_full; /* partial refreshes since the last full one */
     uint32_t refreshes;          /* all refreshes since boot (counts up when one is done) */
+    uint32_t crisp;              /* gate ABI 0.22: 1 = text without gray edges (a test) */
 } mc_gate_display_t;
 
 /* Display state (gate ABI 0.16, C apps). Free. */
 mc_err_t mc_gate_display_info(mc_app_t *app, mc_gate_display_t *out);
 /* Sets the refresh mode (gate ABI 0.16, C apps). Needs SYSTEM. */
 mc_err_t mc_gate_display_set_mode(mc_app_t *app, uint32_t mode);
+/* Crisp text (gate ABI 0.22), a test for the real panel: smoothed edges of
+ * text become black or white, so partial refreshes show no dot pattern.
+ * Stored. Needs SYSTEM. */
+mc_err_t mc_gate_display_set_crisp(mc_app_t *app, bool on);
 
 /* ---- User interface ----------------------------------------------------
  * An app describes its page as a tree of widgets; the OS draws it and decides

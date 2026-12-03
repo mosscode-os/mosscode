@@ -74,4 +74,5 @@ installed.lang	Installiert. Die Sprache lässt sich in den Einstellungen wählen
 installed.keyboard	Installiert. Das Layout lässt sich in den Einstellungen einschalten.	Installed. You can switch the layout on in Settings.
 removed	Entfernt.	Removed.
 rollback	Vorherige Version wiederherstellen	Restore the previous version
+rollback.version	Version {1} wiederherstellen	Restore version {1}
 rolled_back	Version {1} ist wieder da. Version {2} bleibt aufgehoben, so lässt sich das rückgängig machen.	Version {1} is back. Version {2} is kept, so this can be undone.

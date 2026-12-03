@@ -124,6 +124,7 @@ mc_err_t pkg_make_manifest(pkg_t *p)
     p->m.version = p->sm.version;
     p->m.caps = caps;
     p->m.psram_kib = p->sm.psram_kib;
+    p->m.data_kib = p->sm.data_kib;
     p->m.internal_kib = 0;
     /* The interpreter runs on the app task: at least 16 KiB. */
     p->m.stack_kib = p->sm.stack_kib < 16 ? 16 : p->sm.stack_kib;
@@ -160,6 +161,21 @@ static mc_err_t read_manifest(const char *path, const mc_spore_dir_t *dir, mc_sp
     }
     pkg_free(json);
     return err;
+}
+
+/* Version in the app.json of the kept previous package (only shown; the
+ * signature is checked when it is put back). "" if unreadable. */
+static void prev_version(const char *spore, uint32_t size, char out[16])
+{
+    out[0] = '\0';
+    mc_spore_dir_t *dir = pkg_alloc(sizeof(*dir));
+    mc_spore_manifest_t *sm = pkg_alloc(sizeof(*sm));
+    if (dir && sm && size <= MC_PKG_MAX_SIZE && mc_spore_open(pkg_read_exact, (void *)spore, size, dir) == MC_OK &&
+        read_manifest(spore, dir, sm) == MC_OK) {
+        snprintf(out, 16, "%s", sm->version);
+    }
+    pkg_free(sm);
+    pkg_free(dir);
 }
 
 mc_err_t pkg_check_spore(pkg_t *p, const char *spore, bool verified)
@@ -300,6 +316,9 @@ mc_err_t pkg_check_dir(const char *id, pkg_t *p)
                                                                                     : MC_PKG_NEEDS_UPDATE;
     pkg_path(path, id, ".prev/app.spore");
     p->has_prev = mc_fs_stat(path, &st) == MC_OK;
+    if (p->has_prev) {
+        prev_version(path, st.size, p->prev_version);
+    }
     return MC_OK;
 }
 

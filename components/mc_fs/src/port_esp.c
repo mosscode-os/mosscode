@@ -51,6 +51,16 @@ mc_err_t mc_fs_mount_sd(void)
     return err;
 }
 
+void mc_fs_unmount_sd(void)
+{
+    mc_fs_unmount("sd"); /* OS paths fail from now on */
+    if (s_card) {
+        esp_vfs_fat_sdcard_unmount(SD_ROOT, s_card);
+        s_card = NULL;
+        MC_LOGI(TAG, "microSD unmounted");
+    }
+}
+
 mc_err_t mc_fs_mount_flash(void)
 {
     if (s_flash) {

@@ -75,7 +75,21 @@ static mc_err_t display_info(mc_gate_display_t *out)
     out->partial_limit = MC_DISPLAY_PARTIAL_LIMIT;
     out->partial_since_full = st.partial_since_full;
     out->refreshes = st.fast + st.gray + st.full;
+    out->crisp = mc_display_crisp_text() ? 1 : 0;
     return MC_OK;
+}
+
+static mc_err_t display_set_crisp(bool on)
+{
+    if (!mc_display_ready()) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    return mc_display_set_crisp_text(on); /* redraws the screen */
+}
+
+static const char *plural_name(uint32_t n)
+{
+    return mc_lang_plural_name(mc_lang_plural(n));
 }
 
 static mc_err_t display_set_mode(uint32_t mode)
@@ -89,9 +103,9 @@ static mc_err_t display_set_mode(uint32_t mode)
     return mc_display_set_mode((mc_display_mode_t)mode);
 }
 
-static mc_err_t fs_writer_open(const char *app_id, const char *name, void **writer)
+static mc_err_t fs_writer_open(const char *app_id, const char *name, uint64_t quota, void **writer)
 {
-    return mc_fs_app_writer_open(app_id, name, (mc_fs_writer_t **)writer);
+    return mc_fs_app_writer_open(app_id, name, quota, (mc_fs_writer_t **)writer);
 }
 
 static mc_err_t fs_writer_append(void *writer, const void *data, size_t len)
@@ -413,7 +427,7 @@ static mc_err_t mesh_export(const char *app_id)
     size_t len = 0;
     mc_err_t err = mc_mesh_export(buf, MESH_EXPORT_MAX + 1, &len);
     if (err == MC_OK) {
-        err = mc_fs_app_write(app_id, MC_GATE_MESH_EXPORT_FILE, buf, len);
+        err = mc_fs_app_write(app_id, MC_GATE_MESH_EXPORT_FILE, buf, len, 0);
     }
     export_free(buf);
     return err;
@@ -1244,6 +1258,17 @@ static mc_err_t kbd_info(uint32_t index, mc_gate_kbd_t *out)
     return err;
 }
 
+void mc_boot_sd_changed(bool present)
+{
+    MC_LOGI(TAG, "microSD card %s", present ? "inserted" : "removed");
+    mc_err_t err = mc_pkg_scan();
+    if (err != MC_OK) {
+        MC_LOGW(TAG, "apps on the card not scanned: %s", mc_err_name(err));
+    }
+    mc_mesh_sd_changed(present);
+    mc_mt_sd_changed(present);
+}
+
 void mc_boot(const mc_board_t *board)
 {
     mc_clock_init();
@@ -1333,6 +1358,7 @@ void mc_boot(const mc_board_t *board)
         .fs_size = fs_size,
         .fs_list = fs_list,
         .fs_write = mc_fs_app_write,
+        .fs_usage = mc_fs_app_usage,
         .fs_remove = mc_fs_app_remove,
         .asset_read = mc_pkg_asset_read,
         .asset_size = mc_pkg_asset_size,
@@ -1390,10 +1416,14 @@ void mc_boot(const mc_board_t *board)
         .text = mc_lang_text,
         .lang_info = lang_info,
         .lang_set = mc_lang_set,
+        .text_n = mc_lang_text_n,
+        .plural_name = plural_name,
+        .time_set = mc_clock_set,
         .kbd_info = kbd_info,
         .kbd_set_active = mc_kbd_set_active,
         .display_info = display_info,
         .display_set_mode = display_set_mode,
+        .display_set_crisp = display_set_crisp,
         .fs_writer_open = fs_writer_open,
         .fs_writer_append = fs_writer_append,
         .fs_writer_close = fs_writer_close,

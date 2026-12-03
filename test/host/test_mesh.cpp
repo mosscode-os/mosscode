@@ -475,8 +475,31 @@ extern "C" void test_mesh(void)
     CHECK(a->pruneChannel(0, 1795000000u + g_now / 1000u + 1) > 0);
     CHECK(a->messageCount() < count);
     CHECK(a->loadLog(logbuf, loglen));
+    /* a card after a start without one: the stored messages go first, with new numbers */
+    CHECK(a->message(0, &m));
+    mc_mesh_message_t newest = m;
+    CHECK(a->clearChat(0, nullptr) > 0);
+    size_t since = a->messageCount();
+    CHECK(a->mergeLog(logbuf, loglen));
+    CHECK_EQ(a->messageCount(), since + count > MC_MESH_LOG_MAX ? MC_MESH_LOG_MAX : since + count);
+    CHECK(a->logDirty());
+    CHECK(a->message(since, &m)); /* the newest stored one, after those since the start */
+    CHECK_STR(m.text, newest.text);
+    CHECK(m.seq != newest.seq || since == 0);
+    for (size_t i = 0; i + 1 < a->messageCount(); i++) { /* numbers stay unique */
+        mc_mesh_message_t x, y;
+        CHECK(a->message(i, &x));
+        for (size_t j = i + 1; j < a->messageCount(); j++) {
+            CHECK(a->message(j, &y));
+            if (x.seq == y.seq) {
+                CHECK_EQ(x.seq, 0u); /* fails with the duplicate */
+            }
+        }
+    }
+    CHECK(a->loadLog(logbuf, loglen));
     logbuf[0] = 'X';
     CHECK(!a->loadLog(logbuf, loglen));
+    CHECK(!a->mergeLog(logbuf, loglen));
     CHECK_EQ(a->channelRename(sa, "#moos2"), MC_OK);
     CHECK(a->channel(sa, &cha));
     CHECK_STR(cha.name, "#moos2");
@@ -1048,9 +1071,33 @@ extern "C" void test_mesh_service(void)
     CHECK_EQ(mc_mesh_remote(&rm), MC_OK);
     CHECK_EQ(rm.state, MC_MESH_REMOTE_WAITING);
     CHECK_EQ(mc_mesh_command(pub, "ver"), MC_OK);
+    size_t before = mc_mesh_contact_count();
+    CHECK(before > 0);
     CHECK_EQ(mc_mesh_stop(), MC_OK);
-    CHECK_EQ(mc_fs_remove("/sd/mesh/log.bin"), MC_OK);
-    CHECK_EQ(mc_fs_remove("/sd/mesh"), MC_OK);
+
+    /* contacts move from NVS to the flash volume once it is there */
+    char flash[] = "/tmp/mc_mesh_flash_XXXXXX";
+    CHECK(mkdtemp(flash) != nullptr);
+    CHECK_EQ(mc_fs_mount("flash", flash), MC_OK);
+    uint8_t probe[8];
+    size_t plen = sizeof(probe);
+    mc_err_t pe = mc_settings_get("os.mesh", "contacts", probe, &plen);
+    CHECK(pe == MC_OK || pe == MC_ERR_BUF_TOO_SMALL);
+    CHECK_EQ(mc_mesh_restart(), MC_OK);
+    CHECK_EQ(mc_mesh_stop(), MC_OK); /* stores what is dirty */
+    mc_fs_stat_t cst;
+    CHECK_EQ(mc_fs_stat("/flash/mesh/contacts.bin", &cst), MC_OK);
+    plen = sizeof(probe);
+    CHECK_EQ(mc_settings_get("os.mesh", "contacts", probe, &plen), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_mesh_restart(), MC_OK);
+    CHECK_EQ(mc_mesh_contact_count(), before);
+    CHECK_EQ(mc_mesh_stop(), MC_OK);
+    CHECK_EQ(mc_mesh_erase_data(), MC_OK);
+    CHECK_EQ(mc_fs_stat("/flash/mesh/contacts.bin", &cst), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_fs_remove("/flash/mesh"), MC_OK);
+    mc_fs_unmount("flash");
+    CHECK_EQ(rmdir(flash), 0);
+    CHECK_EQ(mc_fs_remove_tree("/sd/mesh"), MC_OK); /* the log went with the data */
     mc_fs_unmount("sd");
     CHECK_EQ(rmdir(sd), 0);
 }

@@ -42,6 +42,8 @@ struct mc_fs_writer {
     char journal_tmp[NATIVE_MAX];
     struct mc_fs_writer *next;
     bool failed;
+    uint64_t room;    /* bytes it may hold, 0 = no limit (data quota of an app) */
+    uint64_t written;
 };
 
 /* Everything FAT allows in a name, except control characters; bytes from
@@ -451,11 +453,23 @@ mc_err_t mc_fs_writer_append(mc_fs_writer_t *w, const void *data, size_t len)
     if (w->failed) {
         return MC_ERR_IO;
     }
+    if (w->room && (w->written + len > w->room || w->written + len < w->written)) {
+        w->failed = true; /* committing it would break the quota */
+        return MC_ERR_QUOTA;
+    }
+    w->written += len;
     if (len && fwrite(data, 1, len, w->f) != len) {
         w->failed = true;
         return errno == ENOSPC ? MC_ERR_FULL : MC_ERR_IO;
     }
     return MC_OK;
+}
+
+void mc_fs_writer_set_room(mc_fs_writer_t *w, uint64_t room)
+{
+    if (w) {
+        w->room = room;
+    }
 }
 
 static void writer_free(mc_fs_writer_t *w)

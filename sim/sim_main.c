@@ -8,6 +8,7 @@
  * r = colored refresh frames on/off, s = standby (a click wakes it up),
  * n = the next simulated NFC tag into the field (NTAG215, MIFARE Classic,
  * ICODE SLIX, none), p = a simulated phone reads the emulated tag,
+ * c = take the microSD card out or put it back,
  * q/Esc = quit.
  *
  * Options: --scale P  window size in percent of 480x800 (default 100)
@@ -18,6 +19,10 @@
  *          --headless no window (with --demo)
  *          --screenshot FILE.bmp  save the panel at the end
  *          --lang CODE  switch to this language after the start (a pack must be on the card)
+ *          --devmode  switch the developer mode on (unpacked, unsigned apps from the card)
+ *          --open ID  open this app after the start; with --headless: take its
+ *                     picture (--screenshot) once it waits for input, then end
+ *                     (SDK: tools/run-app.sh)
  *          --tour       open the built-in apps one after another and take a picture of each
  *                       (with --shots; also headless), e.g. to look at a language
  *          --shots DIR  save numbered pictures at the steps of the demo
@@ -35,11 +40,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "app_clock.h"
 #include "app_hello.h"
 #include "mc_alarm.h"
 #include "mc_boot.h"
+#include "mc_clock.h"
+#include "mc_pkg.h"
 #include "mc_crypto.h"
 #include "mc_display.h"
 #include "mc_fonts.h"
@@ -542,7 +550,7 @@ static void clipboard_links(void)
         "meshcore://contact/add?name=Turm%20am%20Hang&public_key="
         "4D6F6F73546F776572416D48616E674D6F6F73546F776572416D48616E670102&type=2\n"
         "meshcore://channel/add?name=Wanderer&secret=57616E64657265722D4D6F6F732D3031\n";
-    if (mc_fs_app_write("os.mosscode.meshcore", "clipboard.txt", links, sizeof(links) - 1) != MC_OK) {
+    if (mc_fs_app_write("os.mosscode.meshcore", "clipboard.txt", links, sizeof(links) - 1, 0) != MC_OK) {
         fprintf(stderr, "demo: clipboard.txt not written\n");
         s_demo_failed = true;
     }
@@ -558,6 +566,24 @@ static bool has_bytes(const uint8_t *buf, int n, const char *s)
         }
     }
     return false;
+}
+
+/* The card goes or comes as on the device (board task): unmount or mount, then the OS scans. */
+static char s_sd_dir[512];
+
+static void sim_sd_change(bool present)
+{
+    if (!s_sd_dir[0] || mc_fs_mounted("sd") == present) {
+        return;
+    }
+    if (present) {
+        mc_fs_mount("sd", s_sd_dir);
+    } else {
+        mc_fs_unmount("sd");
+    }
+    mc_boot_sd_changed(present);
+    printf("microSD %s\n", present ? "in" : "out");
+    settle();
 }
 
 static void run_demo(bool headless)
@@ -1263,6 +1289,29 @@ static void run_demo(bool headless)
     scroll_to("Floods dieses Kanals tragen");
     shot(); /* 86 channel settings: own scope */
     back_home();
+
+    /* gate ABI 0.22: setting the time in the settings, then back to the PC clock */
+    tap_text("Einstellungen");
+    tap_text("TT.MM.JJJJ HH:MM");
+    type("24.12.2026 18:30\n");
+    wait_contains("Uhrzeit gestellt", 3000);
+    wait_contains("24.12.2026, 18:3", 3000);
+    shot(); /* 87 settings: date and time set */
+    mc_clock_set_epoch((uint32_t)time(NULL));
+    back_home();
+
+    /* The card taken out and put back while the OS runs: its apps go and come. */
+    sim_sd_change(false);
+    if (mc_pkg_find("org.mosscode.counter", &(mc_pkg_info_t){0}) == MC_OK) {
+        fprintf(stderr, "demo: the counter stayed without the card\n");
+        s_demo_failed = true;
+    }
+    sim_sd_change(true);
+    if (mc_pkg_find("org.mosscode.counter", &(mc_pkg_info_t){0}) != MC_OK) {
+        fprintf(stderr, "demo: the counter did not come back with the card\n");
+        s_demo_failed = true;
+    }
+    wait_text("Zähler", 3000, false);
     printf("alarm: done\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
@@ -1341,6 +1390,8 @@ static void run_interactive(void)
                     static const char *const names[] = {"NTAG215", "MIFARE Classic 1K", "ICODE SLIX"};
                     int t = sim_nfc_placed();
                     printf("NFC: %s\n", t == SIM_NFC_NONE ? "no tag" : names[t]);
+                } else if (ev.key.keysym.sym == SDLK_c) {
+                    sim_sd_change(!mc_fs_mounted("sd"));
                 } else if (ev.key.keysym.sym == SDLK_p) {
                     uint8_t msg[MC_NFC_EMU_NDEF_MAX];
                     int n = sim_nfc_phone_read(msg, sizeof(msg));
@@ -1365,6 +1416,8 @@ int main(int argc, char **argv)
 {
     int scale = 100, monitor_ppi = 0;
     bool demo = false, headless = false, real_size = false, tour = false;
+    bool devmode = false;
+    const char *open_id = NULL;
     const char *lang = NULL;
     const char *shot = NULL, *sd = NULL, *flash = NULL, *key_file = NULL, *epd_ms = NULL;
     for (int i = 1; i < argc; i++) {
@@ -1378,6 +1431,10 @@ int main(int argc, char **argv)
             demo = true;
         } else if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
             lang = argv[++i];
+        } else if (strcmp(argv[i], "--devmode") == 0) {
+            devmode = true;
+        } else if (strcmp(argv[i], "--open") == 0 && i + 1 < argc) {
+            open_id = argv[++i];
         } else if (strcmp(argv[i], "--tour") == 0) {
             tour = true;
         } else if (strcmp(argv[i], "--headless") == 0) {
@@ -1397,12 +1454,12 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--catalog-key") == 0 && i + 1 < argc) {
             key_file = argv[++i];
         } else {
-            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--tour] [--lang CODE] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--flash DIR] [--catalog-key FILE]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--tour] [--lang CODE] [--devmode] [--open ID] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--flash DIR] [--catalog-key FILE]\n", argv[0]);
             return 2;
         }
     }
-    if (headless && !demo && !tour) {
-        fprintf(stderr, "--headless needs --demo or --tour\n");
+    if (headless && !demo && !tour && !open_id) {
+        fprintf(stderr, "--headless needs --demo, --tour or --open\n");
         return 2;
     }
 
@@ -1452,6 +1509,9 @@ int main(int argc, char **argv)
         }
         key_count = 1;
     }
+    if (sd) {
+        snprintf(s_sd_dir, sizeof(s_sd_dir), "%s", sd);
+    }
     if (sd && mc_fs_mount("sd", sd) != MC_OK) {
         fprintf(stderr, "cannot use %s as SD card\n", sd);
         return 2;
@@ -1491,7 +1551,17 @@ int main(int argc, char **argv)
         fprintf(stderr, "language %s not available\n", lang);
         return 2;
     }
-    if (demo) {
+    if (devmode && mc_pkg_set_dev_mode(true) != MC_OK) {
+        fprintf(stderr, "developer mode could not be switched on\n");
+        return 2;
+    }
+    if (open_id && mc_shell_open(open_id) != MC_OK) {
+        fprintf(stderr, "app %s not found (on the card in /apps/%s?)\n", open_id, open_id);
+        return 2;
+    }
+    if (open_id && headless && !demo && !tour) {
+        settle(); /* the app built its page: take the picture below and end */
+    } else if (demo) {
         run_demo(headless);
     } else if (tour) {
         run_tour();

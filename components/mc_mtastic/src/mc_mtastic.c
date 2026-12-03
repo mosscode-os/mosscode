@@ -133,6 +133,7 @@ static size_t s_log_n, s_log_head; /* head: index of the newest */
 static uint32_t s_seq;
 static bool s_log_dirty;
 static int64_t s_log_changed;
+static bool s_on_card; /* nodes and log hold what is on the card (loaded or merged) */
 
 static txq_t *s_txq;
 static pending_t *s_pend;
@@ -480,6 +481,7 @@ static void load_nodes(void)
     if (!mc_fs_mounted("sd")) {
         return;
     }
+    s_on_card = true;
     size_t size = sizeof(file_head_t) + MC_MT_NODES_MAX * sizeof(mc_mt_node_t), len = 0;
     uint8_t *buf = mc_mem_alloc(&s_quota, MC_MEM_PSRAM, size);
     if (!buf) {
@@ -539,6 +541,7 @@ static void load_log(void)
     if (!mc_fs_mounted("sd")) {
         return;
     }
+    s_on_card = true;
     size_t size = sizeof(file_head_t) + MC_MT_LOG_MAX * sizeof(mc_mt_message_t), len = 0;
     uint8_t *buf = mc_mem_alloc(&s_quota, MC_MEM_PSRAM, size);
     if (!buf) {
@@ -568,6 +571,90 @@ static void load_log(void)
         }
     }
     mc_mem_free(&s_quota, buf);
+}
+
+/* Reads a stored file of @p item_size records into a new buffer; the count or -1. */
+static int read_store(const char *path, size_t item_size, size_t max, uint8_t **out)
+{
+    size_t size = sizeof(file_head_t) + max * item_size, len = 0;
+    uint8_t *buf = mc_mem_alloc(&s_quota, MC_MEM_PSRAM, size);
+    file_head_t h;
+    *out = buf;
+    if (!buf || mc_fs_read_file(path, buf, size, &len) != MC_OK || len < sizeof(h)) {
+        return -1;
+    }
+    memcpy(&h, buf, sizeof(h));
+    if (h.magic != STORE_MAGIC || h.item_size != item_size || h.count > max || len != sizeof(h) + h.count * item_size) {
+        return -1;
+    }
+    return h.count;
+}
+
+/* A card after a start without one: stored nodes and messages join those
+ * since then (these win), then all are written back. Under s_mx. */
+static void merge_card(void)
+{
+    uint8_t *buf = NULL;
+    int n = read_store(NODES_FILE, sizeof(mc_mt_node_t), MC_MT_NODES_MAX, &buf);
+    for (int i = 0; i < n && s_n_nodes < MC_MT_NODES_MAX; i++) {
+        mc_mt_node_t node;
+        memcpy(&node, buf + sizeof(file_head_t) + (size_t)i * sizeof(node), sizeof(node));
+        if (node_index(node.num) < 0) { /* heard longer ago: after the ones heard since the start */
+            node.long_name[MC_MT_LONG_MAX - 1] = '\0';
+            node.short_name[MC_MT_SHORT_MAX - 1] = '\0';
+            s_nodes[s_n_nodes++] = node;
+        }
+    }
+    mc_mem_free(&s_quota, buf);
+    n = read_store(LOG_FILE, sizeof(mc_mt_message_t), MC_MT_LOG_MAX, &buf);
+    mc_mt_message_t *now = n > 0 ? mc_mem_alloc(&s_quota, MC_MEM_PSRAM, s_log_n * sizeof(*now) + 1) : NULL;
+    if (now) {
+        size_t have = s_log_n, take = MC_MT_LOG_MAX - have;
+        if (take > (size_t)n) {
+            take = (size_t)n;
+        }
+        for (size_t i = 0; i < have; i++) { /* oldest first */
+            now[i] = *log_at(have - 1 - i);
+        }
+        s_log_n = s_log_head = 0;
+        for (size_t i = (size_t)n - take; i < (size_t)n; i++) { /* the newest stored ones */
+            s_log_head = s_log_n ? (s_log_head + 1) % MC_MT_LOG_MAX : 0;
+            s_log_n++;
+            mc_mt_message_t *m = &s_log[s_log_head];
+            memcpy(m, buf + sizeof(file_head_t) + i * sizeof(*m), sizeof(*m));
+            m->text[MC_MT_TEXT_MAX] = '\0';
+            m->peer_name[MC_MT_LONG_MAX - 1] = '\0';
+            m->seq = ++s_seq; /* the numbers since the start are taken */
+            if (m->state == MC_MT_MSG_SENT) {
+                m->state = MC_MT_MSG_FAILED;
+            }
+        }
+        for (size_t i = 0; i < have; i++) {
+            s_log_head = s_log_n ? (s_log_head + 1) % MC_MT_LOG_MAX : 0;
+            s_log_n++;
+            s_log[s_log_head] = now[i];
+        }
+        mc_mem_free(&s_quota, now);
+    } else if (n > 0) {
+        mc_mem_free(&s_quota, buf);
+        return; /* out of memory: try with the next card change */
+    }
+    mc_mem_free(&s_quota, buf);
+    s_on_card = true;
+}
+
+void mc_mt_sd_changed(bool present)
+{
+    if (!present || !s_inited) {
+        return; /* without a card nodes and log stay in RAM */
+    }
+    mc_mutex_lock(&s_mx);
+    if (!s_on_card) {
+        merge_card();
+    }
+    s_log_dirty = s_nodes_dirty = true; /* write what came without the card */
+    s_log_changed = s_nodes_saved_at = 0;
+    mc_mutex_unlock(&s_mx);
 }
 
 static void save_channels(void)

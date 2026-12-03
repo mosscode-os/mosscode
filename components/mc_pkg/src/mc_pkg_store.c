@@ -136,6 +136,7 @@ static void fill_from_catalog(const mc_spore_catalog_entry_t *e, mc_store_entry_
         snprintf(out->installed, sizeof(out->installed), "%s", p->sm.version);
         out->verified = p->verified;
         out->has_prev = p->has_prev;
+        snprintf(out->prev_version, sizeof(out->prev_version), "%s", p->prev_version);
     }
 }
 
@@ -194,6 +195,7 @@ mc_err_t mc_pkg_store_installed(uint32_t i, mc_store_entry_t *out)
         out->state = p->state == MC_PKG_READY ? MC_STORE_INSTALLED : MC_STORE_NEEDS_OS;
         out->verified = p->verified;
         out->has_prev = p->has_prev;
+        snprintf(out->prev_version, sizeof(out->prev_version), "%s", p->prev_version);
         out->is_lang = p->sm.type == MC_SPORE_TYPE_LANG;
         out->is_keyboard = p->sm.type == MC_SPORE_TYPE_KEYBOARD;
         snprintf(out->lang, sizeof(out->lang), "%s", p->sm.lang);

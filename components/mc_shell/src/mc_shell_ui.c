@@ -1062,7 +1062,7 @@ static void standby_build_locked(void)
         lv_obj_set_style_text_color(p, PAPER, 0);
         char count[12], text[64];
         snprintf(count, sizeof(count), "%u", (unsigned)unread);
-        mc_text_fmt(text, sizeof(text), unread == 1 ? T(STANDBY_UNREAD_ONE) : T(STANDBY_UNREAD_OTHER), count);
+        mc_text_fmt(text, sizeof(text), mc_lang_text_n(&shell_texts, T_STANDBY_UNREAD_ONE, T_STANDBY_UNREAD_OTHER, (uint32_t)unread), count);
         lv_label_set_text_fmt(lv_label_create(p), LV_SYMBOL_BELL " %s", text);
     }
     if (have_time) {

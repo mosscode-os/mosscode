@@ -16,7 +16,7 @@ static mc_app_t *s_app;
 const mc_app_manifest_t app_store_manifest = {
     .id = "os.mosscode.store",
     .name = "Store",
-    .version = "0.3.0",
+    .version = "0.4.0",
     .caps = MC_CAP_INSTALL | MC_CAP_SD | MC_CAP_NET,
     .psram_kib = 16,
     .stack_kib = 12, /* checking a package runs on this task */
@@ -310,7 +310,7 @@ static void show_browse(store_t *s)
         format_date(s->info.timestamp, date, sizeof(date));
         char count[16];
         snprintf(count, sizeof(count), "%u", (unsigned)s->info.count);
-        mc_text_fmt(t, sizeof(t), s->info.count == 1 ? T(CATALOG_ONE) : T(CATALOG_OTHER), s->info.name, date, count);
+        mc_text_fmt(t, sizeof(t), mc_gate_text_n(s->app, &store_texts, T_CATALOG_ONE, T_CATALOG_OTHER, s->info.count), s->info.name, date, count);
         add(s, MC_UI_ROOT, MC_UI_TEXT, t);
     } else {
         add(s, MC_UI_ROOT, MC_UI_TEXT,
@@ -393,7 +393,13 @@ static void show_detail(store_t *s)
         add(s, MC_UI_ROOT, MC_UI_TEXT, T(ERROR_UNSUPPORTED));
     }
     if (e->installed[0] && e->has_prev) {
-        s->rollback = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(ROLLBACK));
+        char t[96];
+        if (e->prev_version[0]) {
+            mc_text_fmt(t, sizeof(t), T(ROLLBACK_VERSION), e->prev_version);
+        } else {
+            mc_text_copy(t, sizeof(t), T(ROLLBACK));
+        }
+        s->rollback = add(s, MC_UI_ROOT, MC_UI_BUTTON, t);
     }
     if (e->installed[0]) {
         s->remove = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(REMOVE));

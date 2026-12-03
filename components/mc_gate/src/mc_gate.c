@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -154,6 +155,11 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_NFC_EMULATE_STOP] = {"nfc_emulate_stop", MC_CAP_NFC},
     [MC_OP_UI_SET_IMAGE] = {"ui_set_image", 0},
     [MC_OP_STORE_ROLLBACK] = {"store_rollback", MC_CAP_INSTALL},
+    [MC_OP_TIME_SET] = {"time_set", MC_CAP_SYSTEM},
+    [MC_OP_TEXT_N] = {"text_n", 0},
+    [MC_OP_APP_TEXT_N] = {"app_text_n", 0},
+    [MC_OP_FS_USAGE] = {"fs_usage", MC_CAP_SD},
+    [MC_OP_DISPLAY_SET_CRISP] = {"display_set_crisp", MC_CAP_SYSTEM},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -875,13 +881,35 @@ mc_err_t mc_gate_fs_list(mc_app_t *app, mc_fs_area_t area, uint32_t index, char 
                          : MC_ERR_NOT_SUPPORTED;
 }
 
+static uint64_t data_quota(const mc_app_t *app)
+{
+    return (uint64_t)app->manifest->data_kib * 1024u;
+}
+
 mc_err_t mc_gate_fs_write(mc_app_t *app, const char *name, const void *data, size_t len)
 {
     ENTER(app, MC_OP_FS_WRITE);
     if (!name || (!data && len)) {
         return MC_ERR_INVALID_ARG;
     }
-    return s_ops.fs_write ? s_ops.fs_write(app->manifest->id, name, data, len) : MC_ERR_NOT_SUPPORTED;
+    return s_ops.fs_write ? s_ops.fs_write(app->manifest->id, name, data, len, data_quota(app)) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_fs_usage(mc_app_t *app, mc_gate_fs_usage_t *out)
+{
+    ENTER(app, MC_OP_FS_USAGE);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    uint64_t bytes = 0;
+    mc_err_t err = s_ops.fs_usage ? s_ops.fs_usage(app->manifest->id, &bytes) : MC_ERR_NOT_SUPPORTED;
+    if (err == MC_OK) {
+        uint64_t kib = (bytes + 1023) / 1024;
+        out->used_kib = kib > UINT32_MAX ? UINT32_MAX : (uint32_t)kib;
+        out->quota_kib = app->manifest->data_kib;
+    }
+    return err;
 }
 
 mc_err_t mc_gate_fs_remove(mc_app_t *app, const char *name)
@@ -910,7 +938,7 @@ mc_err_t mc_gate_fs_writer_open(mc_app_t *app, const char *name, uint32_t *handl
     if (slot == MC_GATE_FS_WRITERS) {
         return MC_ERR_FULL;
     }
-    mc_err_t err = s_ops.fs_writer_open(app->manifest->id, name, &app->writers[slot]);
+    mc_err_t err = s_ops.fs_writer_open(app->manifest->id, name, data_quota(app), &app->writers[slot]);
     if (err == MC_OK) {
         *handle = (uint32_t)slot + 1;
     } else {
@@ -1027,6 +1055,54 @@ const char *mc_gate_text(mc_app_t *app, const mc_text_table_t *table, unsigned i
     return s_ops.text ? s_ops.text(table, id) : table->de[id];
 }
 
+const char *mc_gate_text_n(mc_app_t *app, const mc_text_table_t *table, unsigned id_one, unsigned id_other,
+                           uint32_t n)
+{
+    if (enter(app, MC_OP_TEXT_N) != MC_OK || !table || id_one >= table->count || id_other >= table->count) {
+        return "";
+    }
+    if (s_ops.text_n) {
+        return s_ops.text_n(table, id_one, id_other, n);
+    }
+    return table->de[n == 1 ? id_one : id_other];
+}
+
+mc_err_t mc_gate_app_text_n(mc_app_t *app, const char *key, uint32_t n, char *buf, size_t size)
+{
+    ENTER(app, MC_OP_APP_TEXT_N);
+    if (!key || !buf || !size) {
+        return MC_ERR_INVALID_ARG;
+    }
+    buf[0] = '\0';
+    char name[MC_GATE_TEXT_KEY_MAX + 8];
+    size_t len = strnlen(key, MC_GATE_TEXT_KEY_MAX + 1);
+    if (len == 0 || len > MC_GATE_TEXT_KEY_MAX) {
+        return MC_ERR_INVALID_ARG;
+    }
+    const char *form = s_ops.plural_name ? s_ops.plural_name(n) : n == 1 ? "one" : "other";
+    mc_err_t err = MC_ERR_NOT_FOUND;
+    for (int pass = 0; pass < 2 && err == MC_ERR_NOT_FOUND; pass++) {
+        snprintf(name, sizeof(name), "%s.%s", key, pass == 0 ? form : "other");
+        err = s_ops.app_text ? s_ops.app_text(app->manifest->id, name, buf, size) : MC_ERR_NOT_FOUND;
+        if (strcmp(form, "other") == 0) {
+            break;
+        }
+    }
+    if (err == MC_ERR_NOT_FOUND) {
+        mc_text_copy(buf, size, name); /* something to show */
+    }
+    return err;
+}
+
+mc_err_t mc_gate_time_set(mc_app_t *app, const mc_datetime_t *dt)
+{
+    ENTER(app, MC_OP_TIME_SET);
+    if (!dt) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.time_set ? s_ops.time_set(dt) : MC_ERR_NOT_SUPPORTED;
+}
+
 mc_err_t mc_gate_lang_info(mc_app_t *app, uint32_t index, mc_gate_lang_t *out)
 {
     ENTER(app, MC_OP_LANG_INFO);
@@ -1073,6 +1149,12 @@ mc_err_t mc_gate_display_info(mc_app_t *app, mc_gate_display_t *out)
     }
     memset(out, 0, sizeof(*out));
     return s_ops.display_info ? s_ops.display_info(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_display_set_crisp(mc_app_t *app, bool on)
+{
+    ENTER(app, MC_OP_DISPLAY_SET_CRISP);
+    return s_ops.display_set_crisp ? s_ops.display_set_crisp(on) : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_display_set_mode(mc_app_t *app, uint32_t mode)

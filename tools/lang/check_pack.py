@@ -7,6 +7,8 @@ Sources: every strings.tsv in the OS tree (owner from "# owner:") and the
 store apps given with --app (their [de] section). Reports keys the pack
 lacks, keys no source has, and texts whose placeholders differ from the
 German one (the OS ignores pack texts with a placeholder German lacks).
+Plural forms: where a source has KEY.one and KEY.other, the pack may add
+KEY.zero, KEY.two, KEY.few and KEY.many (placeholders as in KEY.other).
 Exit 1 on unknown keys or placeholder errors; missing keys are warnings
 (those texts stay English).
 
@@ -66,6 +68,17 @@ def sources(apps):
     return src
 
 
+PLURAL_EXTRA = ("zero", "two", "few", "many")
+
+
+def plural_source(texts, key):
+    """KEY.few etc. -> the source key KEY.other if the source has KEY.one and KEY.other."""
+    base, dot, form = key.rpartition(".")
+    if dot and form in PLURAL_EXTRA and f"{base}.one" in texts and f"{base}.other" in texts:
+        return f"{base}.other"
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pack", nargs="?")
@@ -90,10 +103,11 @@ def main():
             errors += 1
             continue
         for key, text in texts.items():
-            if key not in src[owner]:
+            ref = key if key in src[owner] else plural_source(src[owner], key)
+            if ref is None:
                 print(f"error: [{owner}] {key}: unknown key")
                 errors += 1
-            elif set(PLACEHOLDER.findall(text)) != set(PLACEHOLDER.findall(src[owner][key][0])):
+            elif set(PLACEHOLDER.findall(text)) != set(PLACEHOLDER.findall(src[owner][ref][0])):
                 print(f"error: [{owner}] {key}: placeholders differ from German")
                 errors += 1
             elif not text.strip():

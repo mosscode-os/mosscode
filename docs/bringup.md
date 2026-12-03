@@ -85,13 +85,16 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 
 ## 6. Uhr (`mc_drv_rx8130`)
 
-- [ ] Zeit stellen (noch keine Oberfläche: per `mc_clock_set` im Code oder später NTP), Gerät aus- und einschalten: Zeit bleibt.
-- [ ] Wochentag stimmt (RTC zählt ab Sonntag, das OS ab Montag).
+- [ ] Zeit stellen in Einstellungen → „Datum und Uhrzeit“ (`24.12.2026 18:30` oder nur `18:30`), Gerät aus- und einschalten: Zeit bleibt (Log beim Start ohne `RTC lost its time`).
+- [ ] Wochentag stimmt (RTC zählt ab Sonntag, das OS ab Montag; das OS rechnet ihn beim Stellen selbst aus).
+- [ ] Nach längerer Zeit ohne Akku (Pufferung leer): Log `RTC lost its time`, Uhrkarte zeigt keine Zeit, Einstellungen „noch nicht gestellt“.
 
 ## 7. microSD (`mc_fs`, SDMMC 4 Bit)
 
 - [ ] Karte (FAT32) einstecken: Log `microSD …, … MiB` und `/sd -> /sdcard`. Ohne Karte: `no microSD card`.
 - [ ] Inhalt von `spores/dist/` nach `/store/` auf der Karte kopieren: Store zeigt den Katalog, Zähler lässt sich installieren und starten.
+- [ ] **Kartenwechsel im Betrieb** (Task `sdcard`, TF_DET jede Sekunde): Karte ziehen → nach 1–2 s Log `microSD unmounted` und `microSD card removed`, Store-Apps verschwinden vom Startbildschirm (eine laufende bleibt, bis sie endet). Wieder einstecken → `microSD card inserted`, Apps und Sprachpaket sind zurück. Mehrmals schnell hintereinander: kein Absturz, keine doppelten Einträge.
+- [ ] Ohne Karte starten, MeshCore-Nachricht empfangen, dann Karte einstecken: der alte Verlauf von der Karte und die neue Nachricht sind beide da (`card back: messages merged`).
 
 ## 8. Ruhezustand und Akku (`mc_power`)
 
@@ -152,6 +155,7 @@ Neu und bisher nur im Simulator bzw. mit Host-Tests geprüft.
 - [ ] Voll laufen lassen: Belegung im Log gegen die Partitionsgröße (8000 KiB) prüfen; bei vollem Volume kommt ein Fehler, kein Absturz.
 - [ ] Zeiten: Schreiben und Lesen einer größeren Datei messen; kein Einfrieren der Anzeige währenddessen.
 - [ ] Verhältnis zur SD-Karte: Ohne Karte geht `/flash` trotzdem; mit Karte stören sich beide nicht.
+- [ ] MeshCore-Kontakte: nach dem ersten Start mit 0.37 liegt `/flash/mesh/contacts.bin` (Log `contacts moved to the flash volume`, wenn vorher welche im NVS lagen); Kontakt hinzufügen, Neustart: Kontakt ist noch da. Stromausfall kurz nach dem Hinzufügen: alte oder neue Liste vollständig.
 
 ## 13. Neue Widgets auf dem echten Panel
 
@@ -162,6 +166,7 @@ Im Simulator sehen sie gut aus; auf dem Panel zählen Lesbarkeit, Graustufen und
 - [ ] **Bilder aus Dateien** (`MC_UI_IMAGE` mit einer `.mci`-Datei, 4 Graustufen): ein Bild aus Paket oder Datenordner laden; alle 4 Graustufen sind unterscheidbar, keine Streifen, richtige Lage (nicht gespiegelt). Teil-Refresh: Grau erscheint als Punktraster, nach einem Voll-Refresh sauber. Ladezeit eines großen Bildes messen.
 - [ ] Hellgraue Flächen (Symbolkreise, Auswahlleisten) im Teil-Refresh: Raster erträglich, keine Schlieren (siehe Plan B, Nr. 2).
 - [ ] Lesbarkeit der 16-px-Schrift und Länge der übersetzten Texte (Englisch, später FR/PL) prüfen.
+- [ ] **Scharfe Schrift (Test)**: Einstellungen → Anzeige → „Scharfe Schrift (Test)“ an und aus; Startbildschirm, Einstellungen und eine Chat-Seite vergleichen (Lesbarkeit der 16-px-Schrift, Punktraster an Kanten nach Teil-Refresh). Ergebnis als Standard festlegen.
 
 ## 14. Meshtastic (`mc_mtastic`, Details `meshtastic.md`)
 
@@ -185,7 +190,7 @@ Läuft statt MeshCore (Installieren im Store unter „Eingebaut“ tauscht die A
 - [ ] Installieren, Starten, Entfernen (mit und ohne „Daten behalten“) auf echter Karte; Dauer des Prüfens (Hash, Signatur) messen.
 - [ ] **Rollback**: eine App einmal aktualisieren (neue Version im Katalog, alte liegt danach in `.prev/`), dann „Vorherige Version wiederherstellen“: die alte Version läuft wieder, Daten bleiben. Danach erneut aktualisieren.
 - [ ] Stromausfall während Installieren und Aktualisieren: nach dem Neustart stellt das OS den vorigen Zustand her (kein halbes Paket, keine halbe Markierung).
-- [ ] Karte im Betrieb ziehen und wieder einstecken (bisher nur Boot, TF_DET): Verhalten notieren.
+- [ ] **Rollback-Knopf** nennt die Version („Version 1.1.0 wiederherstellen“).
 
 ## 16. 40C3-Namensschild (App „40C3_Namebadge“, Muss)
 

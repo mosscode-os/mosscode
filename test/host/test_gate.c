@@ -30,9 +30,9 @@ static mc_err_t app_size(const char *app_id, mc_fs_area_t area, const char *name
     return mc_fs_app_size(app_id, (int)area, name, size);
 }
 
-static mc_err_t writer_open(const char *app_id, const char *name, void **writer)
+static mc_err_t writer_open(const char *app_id, const char *name, uint64_t quota, void **writer)
 {
-    return mc_fs_app_writer_open(app_id, name, (mc_fs_writer_t **)writer);
+    return mc_fs_app_writer_open(app_id, name, quota, (mc_fs_writer_t **)writer);
 }
 
 static mc_err_t writer_append(void *writer, const void *data, size_t len)
@@ -247,14 +247,14 @@ void test_gate_fs_writer(void)
     /* gate ABI 0.21: a picture file is checked before the widget is made (this
      * context has no page, so a good one ends at the shell) */
     const uint8_t pic[] = {'M', 'C', 'I', '2', 5, 0, 2, 0, 0x1B, 0xC0, 0xFF, 0xC0};
-    CHECK_EQ(mc_fs_app_write("test.writer", "pic.mci", pic, sizeof(pic)), MC_OK);
+    CHECK_EQ(mc_fs_app_write("test.writer", "pic.mci", pic, sizeof(pic), 0), MC_OK);
     CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:pic.mci", NULL), MC_ERR_NOT_SUPPORTED);
-    CHECK_EQ(mc_fs_app_write("test.writer", "short.mci", pic, sizeof(pic) - 1), MC_OK);
+    CHECK_EQ(mc_fs_app_write("test.writer", "short.mci", pic, sizeof(pic) - 1, 0), MC_OK);
     CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:short.mci", NULL), MC_ERR_INVALID_ARG);
     const uint8_t wide[] = {'M', 'C', 'I', '2', 0xC1, 0x01, 1, 0, 0}; /* 449 px */
-    CHECK_EQ(mc_fs_app_write("test.writer", "wide.mci", wide, sizeof(wide)), MC_OK);
+    CHECK_EQ(mc_fs_app_write("test.writer", "wide.mci", wide, sizeof(wide), 0), MC_OK);
     CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:wide.mci", NULL), MC_ERR_INVALID_ARG);
-    CHECK_EQ(mc_fs_app_write("test.writer", "png.mci", "\x89PNG\r\n\x1a\n\0\0\0", 11), MC_OK);
+    CHECK_EQ(mc_fs_app_write("test.writer", "png.mci", "\x89PNG\r\n\x1a\n\0\0\0", 11, 0), MC_OK);
     CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:png.mci", NULL), MC_ERR_INVALID_ARG);
     CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "file:fehlt.mci", NULL), MC_ERR_NOT_FOUND);
     CHECK_EQ(mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_IMAGE, "asset:pic.mci", NULL), MC_ERR_NOT_FOUND); /* no package */

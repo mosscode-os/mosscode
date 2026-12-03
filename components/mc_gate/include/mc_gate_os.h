@@ -40,7 +40,9 @@ typedef struct {
     mc_err_t (*fs_size)(const char *app_id, mc_fs_area_t area, const char *name, uint32_t *size);
     mc_err_t (*fs_list)(const char *app_id, mc_fs_area_t area, uint32_t index, char *name, size_t name_size,
                         uint32_t *size);
-    mc_err_t (*fs_write)(const char *app_id, const char *name, const void *data, size_t len);
+    /* @p quota: bytes of the whole data folder, 0 = no limit (gate ABI 0.22) */
+    mc_err_t (*fs_write)(const char *app_id, const char *name, const void *data, size_t len, uint64_t quota);
+    mc_err_t (*fs_usage)(const char *app_id, uint64_t *bytes);
     mc_err_t (*fs_remove)(const char *app_id, const char *name);
     mc_err_t (*alarm_get)(int index, mc_gate_alarm_t *out);
     mc_err_t (*alarm_set)(int index, const mc_gate_alarm_t *alarm);
@@ -101,14 +103,20 @@ typedef struct {
     const char *(*text)(const mc_text_table_t *table, unsigned id);
     mc_err_t (*lang_info)(uint32_t index, mc_gate_lang_t *out);
     mc_err_t (*lang_set)(const char *code);
+    /* Plural forms (gate ABI 0.22). */
+    const char *(*text_n)(const mc_text_table_t *table, unsigned id_one, unsigned id_other, uint32_t n);
+    const char *(*plural_name)(uint32_t n); /* "one", "few", ... of n in the active language */
+    /* Setting the time (gate ABI 0.22). */
+    mc_err_t (*time_set)(const mc_datetime_t *dt);
     /* Keyboard layouts (gate ABI 0.15). */
     mc_err_t (*kbd_info)(uint32_t index, mc_gate_kbd_t *out);
     mc_err_t (*kbd_set_active)(const char *code, bool on);
     /* Display (gate ABI 0.16). */
     mc_err_t (*display_info)(mc_gate_display_t *out);
     mc_err_t (*display_set_mode)(uint32_t mode);
+    mc_err_t (*display_set_crisp)(bool on); /* gate ABI 0.22 */
     /* Writing files in pieces (gate ABI 0.17): close commits or throws away. */
-    mc_err_t (*fs_writer_open)(const char *app_id, const char *name, void **writer);
+    mc_err_t (*fs_writer_open)(const char *app_id, const char *name, uint64_t quota, void **writer);
     mc_err_t (*fs_writer_append)(void *writer, const void *data, size_t len);
     mc_err_t (*fs_writer_close)(void *writer, bool commit);
     /* NFC (gate ABI 0.19). */
@@ -312,6 +320,11 @@ typedef enum {
     MC_OP_NFC_EMULATE_STOP,
     MC_OP_UI_SET_IMAGE,
     MC_OP_STORE_ROLLBACK,
+    MC_OP_TIME_SET,
+    MC_OP_TEXT_N,
+    MC_OP_APP_TEXT_N,
+    MC_OP_FS_USAGE,
+    MC_OP_DISPLAY_SET_CRISP,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

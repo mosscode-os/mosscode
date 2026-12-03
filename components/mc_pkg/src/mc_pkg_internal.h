@@ -34,6 +34,7 @@ typedef struct {
     mc_pkg_state_t state;
     bool verified;
     bool has_prev;
+    char prev_version[16]; /* version of the kept previous package, "" if unreadable */
     bool unpacked;   /* developer mode: app.json, module and assets/ as files */
     uint8_t asset_count;
     pkg_asset_t assets[PKG_ASSETS_MAX];

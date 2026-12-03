@@ -183,6 +183,16 @@ void mc_display_set_page_mode(bool on);
 
 /** Nearest of the 4 panel levels for an 8-bit gray value (0 = black). */
 mc_gray_t mc_display_gray_from_l8(uint8_t v);
+
+/**
+ * Crisp text (a test for the real panel, stored, off by default): values
+ * between the four levels (the smoothed edges of text and lines) become
+ * black or white, so partial refreshes show no dot pattern there; surfaces
+ * in the levels themselves keep their gray. Applies to what is drawn next.
+ */
+mc_err_t mc_display_set_crisp_text(bool on);
+bool mc_display_crisp_text(void);
+mc_gray_t mc_display_gray_from_l8_crisp(uint8_t v);
 const char *mc_refresh_name(mc_refresh_t mode);
 
 #ifdef __cplusplus

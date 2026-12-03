@@ -9,5 +9,8 @@
  */
 const mc_board_t *mc_board_papermono_init(void);
 
+/** Starts the task that notices a microSD card being taken out or put in; call after mc_boot(). */
+void mc_board_papermono_start_sd_watch(void);
+
 /** Starts the touch polling task; call after mc_boot(). */
 void mc_board_papermono_start_touch(void);

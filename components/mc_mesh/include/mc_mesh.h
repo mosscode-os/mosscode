@@ -341,6 +341,12 @@ mc_err_t mc_mesh_import(const char *text, size_t len, mc_mesh_import_t *out);
 /** Called from the mesh task for every new or changed message. */
 void mc_mesh_set_listener(mc_mesh_listener_t listener, void *ctx);
 
+/**
+ * The microSD card came (or went). A card after a start without one: its
+ * stored messages go before those since then, and all are written back.
+ */
+void mc_mesh_sd_changed(bool present);
+
 #ifdef __cplusplus
 }
 #endif

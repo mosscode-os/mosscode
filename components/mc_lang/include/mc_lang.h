@@ -54,6 +54,36 @@ void mc_lang_stored(char out[MC_LANG_CODE_MAX]);
 /** Text @p id of @p table in the active language: pack, then English, then German. Never NULL. */
 const char *mc_lang_text(const mc_text_table_t *table, unsigned id);
 
+/*
+ * Plural forms (CLDR categories for whole numbers). Tables have KEY.one and
+ * KEY.other (German and English need no more); a language pack may add
+ * KEY.zero, KEY.two, KEY.few and KEY.many where its language needs them.
+ */
+typedef enum {
+    MC_PLURAL_ZERO,
+    MC_PLURAL_ONE,
+    MC_PLURAL_TWO,
+    MC_PLURAL_FEW,
+    MC_PLURAL_MANY,
+    MC_PLURAL_OTHER,
+} mc_plural_t;
+
+/** Category of @p n in language @p code ("pl": 1 one, 2 few, 5 many). */
+mc_plural_t mc_lang_plural_of(const char *code, uint32_t n);
+
+/** Category of @p n in the active language. */
+mc_plural_t mc_lang_plural(uint32_t n);
+
+/** Name of a category: "zero", "one", "two", "few", "many", "other". */
+const char *mc_lang_plural_name(mc_plural_t p);
+
+/**
+ * Text for the number @p n: @p id_one or @p id_other of @p table (keys
+ * KEY.one and KEY.other), or KEY.few etc. from the active pack where the
+ * language has that category. Placeholders are those of the German KEY.other.
+ */
+const char *mc_lang_text_n(const mc_text_table_t *table, unsigned id_one, unsigned id_other, uint32_t n);
+
 /** Text @p key of section @p owner in the active pack, NULL if there is none. */
 const char *mc_lang_pack_text(const char *owner, const char *key);
 

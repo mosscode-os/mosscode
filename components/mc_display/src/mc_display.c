@@ -28,6 +28,7 @@ static mc_mutex_t s_state;
 static bool s_first;
 static mc_display_stats_t s_stats;
 static mc_display_mode_t s_mode;
+static bool s_crisp; /* text without gray edges (atomic: read by the UI thread) */
 static bool s_page_mode;
 
 static const char *SETTINGS_OWNER = "os.display";
@@ -103,6 +104,11 @@ mc_err_t mc_display_init(const mc_display_panel_t *panel)
         mode = MC_DISPLAY_MODE_WINDOW;
     }
     s_mode = (mc_display_mode_t)mode;
+    uint8_t crisp = 0;
+    len = sizeof(crisp);
+    if (mc_settings_get(SETTINGS_OWNER, "crisp", &crisp, &len) == MC_OK && len == sizeof(crisp) && crisp == 1) {
+        __atomic_store_n(&s_crisp, true, __ATOMIC_RELAXED);
+    }
     if (s_mode != MC_DISPLAY_MODE_WINDOW) {
         MC_LOGW(TAG, "refresh mode %d from the settings", (int)s_mode);
     }
@@ -354,6 +360,33 @@ bool mc_display_refresh_idle(uint32_t timeout_ms)
         }
         mc_tasks_sleep_ms(5);
     }
+}
+
+mc_err_t mc_display_set_crisp_text(bool on)
+{
+    if (!s_fb) {
+        return MC_ERR_INVALID_STATE;
+    }
+    uint8_t v = on ? 1 : 0;
+    mc_err_t err = mc_settings_set(SETTINGS_OWNER, "crisp", &v, sizeof(v));
+    __atomic_store_n(&s_crisp, on, __ATOMIC_RELAXED);
+    mc_display_lvgl_invalidate(); /* draw it all again the new way */
+    return err;
+}
+
+bool mc_display_crisp_text(void)
+{
+    return __atomic_load_n(&s_crisp, __ATOMIC_RELAXED);
+}
+
+mc_gray_t mc_display_gray_from_l8_crisp(uint8_t v)
+{
+    /* The four levels themselves are surfaces (light gray circles, bars) and
+     * stay; anything between is an edge of text or a line: black or white. */
+    if (v == 0 || v == 85 || v == 170 || v == 255) {
+        return (mc_gray_t)(v / 85u);
+    }
+    return v < 128 ? MC_GRAY_BLACK : MC_GRAY_WHITE;
 }
 
 mc_gray_t mc_display_gray_from_l8(uint8_t v)

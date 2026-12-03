@@ -9,7 +9,17 @@ enum {
     T_ONLY_DE,
     T_MULTILINE,
     T_QUOTE,
+    T_FILES_ONE,
+    T_FILES_OTHER,
     T_COUNT_
 };
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 extern const mc_text_table_t test_texts;
+
+#ifdef __cplusplus
+}
+#endif

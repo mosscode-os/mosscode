@@ -220,6 +220,10 @@ public:
     /* Stored form of the log; false from load if it does not fit this version. */
     size_t saveLog(uint8_t *out, size_t size) const;
     bool loadLog(const uint8_t *data, size_t len);
+    /* Puts a stored log (a card inserted after the start) before the messages
+     * since then; the oldest go if both do not fit. Stored messages get new
+     * sequence numbers. False if it does not fit this version. */
+    bool mergeLog(const uint8_t *data, size_t len);
     static size_t logBytes() { return 8 + sizeof(mc_mesh_message_t) * MC_MESH_LOG_MAX; }
     /* Set by every change of the log; cleared by the owner after saving. */
     bool logDirty() const { return _log_dirty; }

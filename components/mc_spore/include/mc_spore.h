@@ -23,6 +23,8 @@ extern "C" {
 #define MC_SPORE_CAP_MAX 16       /* one capability name incl. NUL */
 #define MC_SPORE_APP_NAME_MAX 32  /* display name incl. NUL */
 #define MC_SPORE_VERSION_MAX 16
+#define MC_SPORE_DATA_KIB_DEFAULT (64u * 1024u)   /* 64 MiB */
+#define MC_SPORE_DATA_KIB_MAX (4u * 1024u * 1024u) /* 4 GiB */
 #define MC_SPORE_DESC_MAX 200
 #define MC_SPORE_URL_MAX 192
 #define MC_SPORE_MANIFEST_MAX 4096 /* bytes of app.json */
@@ -89,6 +91,7 @@ typedef struct {
     size_t cap_count;
     uint32_t psram_kib;
     uint32_t stack_kib;                /* default 8 */
+    uint32_t data_kib;                 /* data folder on the SD card, default MC_SPORE_DATA_KIB_DEFAULT */
     char refresh[8];                   /* "text" (default) or "image" */
     char icon[16];                     /* optional icon name, "" = none */
     char category[24];                 /* optional, for the store */

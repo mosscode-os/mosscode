@@ -51,6 +51,7 @@ extern "C" const mc_app_manifest_t app_reader_manifest = {
     .icon = MC_ICON_BOOK,
     .texts = &reader_texts,
     .name_text = T_TITLE,
+    .data_kib = 0, /* page caches; built in, no limit */
 };
 
 namespace {

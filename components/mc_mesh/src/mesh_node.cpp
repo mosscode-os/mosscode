@@ -760,6 +760,36 @@ bool Node::loadLog(const uint8_t *data, size_t len)
     return true;
 }
 
+bool Node::mergeLog(const uint8_t *data, size_t len)
+{
+    uint16_t rec = 0, count = 0;
+    if (len < 8 || memcmp(data, "MCL1", 4) != 0) {
+        return false;
+    }
+    memcpy(&rec, data + 4, 2);
+    memcpy(&count, data + 6, 2);
+    if (rec != sizeof(_log[0]) || count > MC_MESH_LOG_MAX || len < 8 + (size_t)rec * count) {
+        return false;
+    }
+    size_t take = MC_MESH_LOG_MAX - _log_count; /* room before the newer messages */
+    if (take > count) {
+        take = count;
+    }
+    memmove(&_log[take], &_log[0], sizeof(_log[0]) * _log_count);
+    memcpy(&_log[0], data + 8 + (size_t)rec * (count - take), sizeof(_log[0]) * take); /* the newest stored */
+    for (size_t i = 0; i < take; i++) {
+        _log[i].text[MC_MESH_TEXT_MAX] = '\0';
+        _log[i].peer[MC_MESH_NAME_MAX - 1] = '\0';
+        _log[i].seq = ++_seq; /* the numbers since the start are taken */
+        if (_log[i].state == MC_MESH_MSG_SENT) {
+            _log[i].state = MC_MESH_MSG_FAILED;
+        }
+    }
+    _log_count += take;
+    _log_dirty = true;
+    return true;
+}
+
 /* ---- sending ------------------------------------------------------------- */
 
 static void copy_text(char *dst, size_t size, const char *src)

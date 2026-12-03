@@ -192,10 +192,11 @@ static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map)
 {
     int32_t w = lv_area_get_width(area);
     uint32_t stride = lv_draw_buf_width_to_stride((uint32_t)w, LV_COLOR_FORMAT_L8);
+    mc_gray_t (*level)(uint8_t) = mc_display_crisp_text() ? mc_display_gray_from_l8_crisp : mc_display_gray_from_l8;
     for (int32_t y = area->y1; y <= area->y2; y++) {
         const uint8_t *row = px_map + (size_t)(y - area->y1) * stride;
         for (int32_t x = area->x1; x <= area->x2; x++) {
-            mc_display_set_pixel((int)x, (int)y, mc_display_gray_from_l8(row[x - area->x1]));
+            mc_display_set_pixel((int)x, (int)y, level(row[x - area->x1]));
         }
     }
     if (lv_display_flush_is_last(disp)) {
@@ -459,6 +460,17 @@ uint32_t mc_display_ui_step(void)
     uint32_t next = lv_timer_handler();
     mc_mutex_unlock(&s_ui_lock);
     return next;
+}
+
+void mc_display_lvgl_invalidate(void)
+{
+    if (!s_lvgl_ready) {
+        return;
+    }
+    mc_mutex_lock(&s_ui_lock);
+    lv_obj_invalidate(lv_screen_active());
+    lv_obj_invalidate(lv_layer_top());
+    mc_mutex_unlock(&s_ui_lock);
 }
 
 void mc_display_ui_render_now(void)
