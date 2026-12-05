@@ -102,7 +102,7 @@
 - Tastaturen: auf dem echten Panel prüfen (Tastengröße bei Layouts mit vielen Tasten); weitere Layouts nach Bedarf.
 - Sprachen: Sprachpakete Französisch und Polnisch gegenlesen lassen; Übersetzungen auf dem echten Panel auf Länge prüfen.
 - MeshCore, noch fehlend gegenüber der Android-App: QR-Codes scannen (keine Kamera: Links kommen über `clipboard.txt`), Karte als Grafik (bisher Liste mit Entfernung und Richtung). Anmelden, Status, Regionen, Nachbarn, Zugriffsliste, Konsole und Raum-Beiträge nur gegen den Test-Server im Host-Test geprüft, nicht gegen echte Repeater-/Raum-Firmware. Trace nur über 1-Byte-Weg-Hashes; ein Trace-Ergebnis mit echten Repeatern ist ungetestet (der Host-Test hat keinen weiterleitenden Knoten). Dazu: Weiterlaufen im Ruhezustand (nach Strommessung).
-- WLAN, NTP, Store-Download und OTA auf dem Gerät prüfen (Verbinden, Wiederverbinden, Strom im Modem-Sleep, HTTPS zu GitHub, OTA mit Rollback); Katalog und OS-Images als Release veröffentlichen (dann gelten die Standard-Adressen).
+- WLAN, NTP, Store-Download und OTA auf dem Gerät prüfen (Verbinden, Wiederverbinden, Strom im Modem-Sleep, HTTPS zu GitHub, OTA mit Rollback). Katalog und OS v0.38.0 sind als Release veröffentlicht (05.12.2026), die Standard-Adressen funktionieren.
 - OTA-Slots: bei weiterem Wachstum des Images die Partitionen anpassen (zwei Slots je 4 MiB, 13 % frei).
 - Flash-Volume `/flash` auf dem Gerät prüfen (Stromausfall beim Schreiben der Kontakte).
 - SD-Kartenwechsel auf dem Gerät prüfen (TF_DET-Pegel, Prellen, Strom aus/an).
