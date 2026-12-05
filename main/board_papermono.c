@@ -26,6 +26,7 @@
 #include "mc_ssd1677.h"
 #include "mc_st25r3916.h"
 #include "mc_sx1262.h"
+#include "mc_ota.h"
 #include "mc_tasks.h"
 
 static const char *TAG = "board";
@@ -571,6 +572,19 @@ const mc_board_t *mc_board_papermono_init(void)
         nfc_init();
     }
     return &s_board;
+}
+
+static void confirm_task(void *arg)
+{
+    (void)arg;
+    mc_tasks_sleep_ms(60000);
+    mc_ota_confirm();
+}
+
+void mc_board_papermono_start_confirm(void)
+{
+    mc_task_params_t p = {.owner = "os", .name = "ota_ok", .fn = confirm_task, .stack_bytes = 3072, .priority = 2};
+    mc_tasks_start(&p);
 }
 
 void mc_board_papermono_start_sd_watch(void)

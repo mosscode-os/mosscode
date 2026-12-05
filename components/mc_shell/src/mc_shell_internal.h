@@ -30,7 +30,17 @@ typedef struct {
     size_t ev_head;
     size_t ev_count;
     bool waiting;      /* the app waits in mc_shell_pop_event() */
+    /* Paused (left without BACKGROUND): its next wait lasts until it comes back
+     * to the front or is asked to quit. Under the shell lock. */
+    bool paused;
+    uint32_t paused_seq; /* order of pausing: the oldest goes first */
 } mc_shell_entry_t;
+
+/* Pauses @p e (it gets MC_UI_EV_BACKGROUND first); ends the oldest paused app
+ * if more than the limit are paused. */
+void mc_shell_pause(mc_shell_entry_t *e);
+/* Wakes a paused app (it gets MC_UI_EV_FOREGROUND). */
+void mc_shell_resume(mc_shell_entry_t *e);
 
 /* Registered app number i (0-based) or NULL. Entries never move; an entry is
  * only reused after mc_shell_unregister(), which holds the UI lock. */

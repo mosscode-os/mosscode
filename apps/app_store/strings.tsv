@@ -50,6 +50,13 @@ catalog.denied	Der Katalog ist nicht richtig signiert oder veraltet.	The catalog
 catalog.unreadable	Der Katalog lässt sich nicht lesen.	The catalog cannot be read.
 mine	Meine Apps	My apps
 reload	Katalog neu laden	Reload catalog
+fetch	Katalog aus dem Netz laden	Load the catalog from the network
+fetching	Lade den Katalog …	Loading the catalog …
+fetch_done	Katalog aus dem Netz geladen. Pakete lädt der Store beim Installieren.	Catalog loaded from the network. The store downloads packages when installing.
+fetch_offline	Keine Verbindung: in den Einstellungen unter „WLAN und Updates“ verbinden.	No connection: connect under “WLAN and updates” in the settings.
+fetch_denied	Der Katalog aus dem Netz ist nicht korrekt signiert oder älter; der alte bleibt.	The catalog from the network is not signed correctly or older; the old one stays.
+fetch_no_card	Ohne microSD-Karte kein Katalog.	No catalog without a microSD card.
+fetch_failed	Katalog nicht geladen.	Catalog not loaded.
 back	Zurück	Back
 detail.size	Version {1} · {2} KiB	Version {1} · {2} KiB
 detail.builtin	Version {1}	Version {1}

@@ -16,7 +16,7 @@ static mc_app_t *s_app;
 const mc_app_manifest_t app_store_manifest = {
     .id = "os.mosscode.store",
     .name = "Store",
-    .version = "0.4.0",
+    .version = "0.5.0",
     .caps = MC_CAP_INSTALL | MC_CAP_SD | MC_CAP_NET,
     .psram_kib = 16,
     .stack_kib = 12, /* checking a package runs on this task */
@@ -41,7 +41,9 @@ typedef struct {
     mc_store_entry_t cur;    /* app of the detail and confirm pages */
     char status[96];         /* result of the last action, shown on the detail page */
     /* page buttons and list items */
-    mc_ui_id_t items[PAGE_SIZE], prev, next, mine, reload, back_btn, action, remove, confirm, cancel, keep;
+    mc_ui_id_t items[PAGE_SIZE], prev, next, mine, reload, fetch, back_btn, action, remove, confirm, cancel, keep;
+    bool fetched;            /* the catalog was loaded from the network: show the result */
+    mc_err_t fetch_err;
     mc_ui_id_t search, cats, rollback;
     /* filter of the catalog list: words in name, description or id, and a category */
     char query[MC_UI_INPUT_BUF];
@@ -138,7 +140,7 @@ static void clear(store_t *s)
     }
     s->n_ids = 0;
     s->n_items = 0;
-    s->prev = s->next = s->mine = s->reload = s->back_btn = 0;
+    s->prev = s->next = s->mine = s->reload = s->fetch = s->back_btn = 0;
     s->action = s->remove = s->confirm = s->cancel = s->keep = 0;
     s->search = s->cats = s->rollback = 0;
 }
@@ -339,6 +341,14 @@ static void show_browse(store_t *s)
     }
     build_list(s, false); /* built-in apps show even without a catalog */
     s->mine = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(MINE));
+    s->fetch = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(FETCH));
+    if (s->fetched) {
+        add(s, MC_UI_ROOT, MC_UI_TEXT, s->fetch_err == MC_OK                  ? T(FETCH_DONE)
+                                       : s->fetch_err == MC_ERR_INVALID_STATE ? T(FETCH_OFFLINE)
+                                       : s->fetch_err == MC_ERR_DENIED        ? T(FETCH_DENIED)
+                                       : s->fetch_err == MC_ERR_NOT_SUPPORTED ? T(FETCH_NO_CARD)
+                                                                              : T(FETCH_FAILED));
+    }
     s->reload = add(s, MC_UI_ROOT, MC_UI_BUTTON, T(RELOAD));
 }
 
@@ -495,7 +505,15 @@ static void on_click(store_t *s, mc_ui_id_t id, int32_t value)
         s->page = 0;
         s->back = SCR_MINE;
         show_mine(s);
+    } else if (id == s->fetch) {
+        mc_gate_ui_set_text(s->app, s->fetch, T(FETCHING));
+        s->fetch_err = mc_gate_store_refresh(s->app);
+        s->fetched = true;
+        load_catalog(s);
+        s->page = 0;
+        show_browse(s);
     } else if (id == s->reload) {
+        s->fetched = false;
         load_catalog(s);
         s->page = 0;
         show_browse(s);

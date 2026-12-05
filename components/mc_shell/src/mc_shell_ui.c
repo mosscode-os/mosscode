@@ -851,7 +851,7 @@ static void badge_clicked(lv_event_t *e)
     mc_notify_mark_all_read(); /* the listener schedules the update */
 }
 
-/* Back to the home screen. Apps without BACKGROUND (or in safe mode) are asked to quit. */
+/* Back to the home screen. Apps without BACKGROUND (or in safe mode) are paused. */
 void mc_shell_leave_locked(void)
 {
     mc_shell_entry_t *e = s_fg;
@@ -862,7 +862,7 @@ void mc_shell_leave_locked(void)
     if (mc_shell_may_background(e->app.manifest->id)) {
         mc_shell_push_event(e, MC_UI_EV_BACKGROUND, MC_UI_ROOT, 0);
     } else {
-        mc_shell_request_stop(e); /* QUIT with timeout */
+        mc_shell_pause(e); /* BACKGROUND, then asleep until it is opened again */
     }
 }
 

@@ -39,11 +39,14 @@ int main(void)
     RUN(test_gate_fs_writer);
     RUN(test_pkg);
     RUN(test_store);
+    RUN(test_net);
+    RUN(test_ota);
     RUN(test_fs_cleanup);
     RUN(test_notify);
     RUN(test_shell);
     RUN(test_shell_app_ui);
     RUN(test_shell_canvas);
+    RUN(test_shell_pause);
     RUN(test_shell_stop_timeout);
     RUN(test_shell_lang);
     RUN(test_shell_keyboard);

@@ -144,6 +144,7 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 - [ ] Stromaufnahme: Suchen (Feld an) und Emulation messen; im Ruhezustand ist das Feld aus.
 - [ ] Textfeld im Formular „Text“: langen Text (mehrere Zeilen, bis zur Grenze einer NTAG215, rund 490 Byte) eintippen, schreiben, mit dem Telefon lesen.
 - [ ] Geschützte Blöcke (UID, Lock-Bytes, Sector Trailer) lassen sich nicht überschreiben.
+- [ ] I2C-Takt: M5Unit-NFC spricht den Chip mit 400 kHz an (`ccfg.clock` in `third_party/m5unit-nfc/src/unit/unit_ST25R3916.hpp`), auf demselben Bus wie PM1, IO-Expander und Touch (sonst 100 kHz). Nach längerem Lesen und Nachahmen: keine I2C-Fehler im Log, kein Neustart (Grund `POWERON`), Akkuwert und Touch weiter plausibel. Sonst den Takt für den NFC-Chip auf 100 kHz senken. Hintergrund: Auf einem anderen PaperMono-Projekt kam der PM1 bei 1 MHz auf dem Bus nicht mehr mit (<https://github.com/ShaunNYC/papermono-touch-debugging>).
 
 ## 12. Flash-Speicher (`mc_fs`, LittleFS auf der Partition „storage“)
 
@@ -199,6 +200,17 @@ Läuft statt MeshCore (Installieren im Store unter „Eingebaut“ tauscht die A
 - [ ] Langes Drücken verlässt das Schild; Ruhezustand und Ausschalten lassen das Schild stehen (Voll-Refresh, keine Schlieren). Nach einigen Stunden unverändert.
 - [ ] Akku: Akku-Protokoll (Gerätetest) über Stunden mit Schild; Laufzeit auf einen Kongresstag hochrechnen, Ladepausen planen.
 - [ ] Gesamt-Probelauf wie am Kongress: aufladen, Schild an, Funk (MeshCore bzw. Meshtastic) im Hintergrund, Nachrichten empfangen, Tasche/Lanyard, ein halber Tag.
+
+## 17. WLAN, Zeit aus dem Netz, Downloads, OS-Update (Welle 2)
+
+- [ ] Einstellungen → „WLAN und Updates“: WLAN an, „Netze suchen“ zeigt die Netze in Reichweite (stärkstes zuerst), Netz antippen, Passwort eingeben: Status „Verbunden mit …“ mit IP. Falsches Passwort: „falsches Passwort oder nicht erreichbar“, kein Absturz.
+- [ ] Neustart: das gespeicherte Netz verbindet sich selbst wieder; Router aus und wieder an: das Gerät verbindet sich nach spätestens einer Minute erneut.
+- [ ] Uhr: Log `time from NTP`; Uhrkarte zeigt die richtige Zeit, auch nach Aus- und Einschalten (RTC).
+- [ ] Strom: Aufnahme mit WLAN verbunden (Modem-Sleep) und aus messen; Ruhezustand mit WLAN an beobachten.
+- [ ] Store: „Katalog aus dem Netz laden“ (sobald es ein Release von `spores` gibt), eine App ohne Paket auf der Karte installieren: das Paket wird geladen und geprüft.
+- [ ] OS-Update: mit `spore os` ein `os.json` für ein neueres Image erzeugen, auf einen Webserver legen, `mc_ota_set_url` darauf (oder Release), „Nach Updates suchen“, „Installieren“, „Jetzt neu starten“: neue Version läuft; nach einer Minute Log `new version confirmed`. Rollback testen: ein Image, das beim Start abstürzt, installieren → das Gerät startet wieder das alte.
+- [ ] HTTPS zu GitHub (Weiterleitung von `releases/latest/download`, Zertifikatsbündel) funktioniert.
+- [ ] Internes RAM mit WLAN: größten freien DMA-fähigen Block im internen RAM loggen (`heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)`, vor und nach dem Verbinden) und prüfen, dass Display (4 KB SPI-Puffer), LoRa-SPI und SD-Karte mit WLAN an fehlerfrei laufen. Wird es knapp: `CONFIG_ESP_WIFI_IRAM_OPT=n` und `CONFIG_ESP_WIFI_RX_IRAM_OPT=n` in `sdkconfig.defaults` (WLAN-Code bleibt dann im Flash; so löste es ein anderes PaperMono-Projekt, siehe NFC oben).
 
 ## Wenn etwas schiefgeht
 

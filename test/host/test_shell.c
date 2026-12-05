@@ -392,14 +392,116 @@ void test_shell_canvas(void)
     CHECK(wait_for(&s_cv_tap, 2000));
     CHECK_EQ(atomic_load(&s_cv_tap) - 1, 123 << 16 | 456);
 
-    /* a long press leaves the app (no BACKGROUND: it is asked to quit) */
+    /* a long press leaves the app: without BACKGROUND it is paused, not ended */
     tap(200, 200, 1000);
     CHECK(mc_shell_foreground() == NULL);
+    CHECK(mc_shell_running("test.canvas"));
+    CHECK_EQ(mc_shell_paused_count(), 1);
+    CHECK_EQ(mc_shell_end_paused("test.canvas", 3000), MC_OK);
     CHECK(wait_for(&s_cv_quit, 2000));
     CHECK(mc_tasks_wait_idle(2000));
     mc_display_ui_render_now();
     CHECK(mc_display_get_pixel(0, 0) != MC_GRAY_BLACK || mc_display_get_pixel(479, 799) != MC_GRAY_BLACK);
     CHECK_EQ(mc_shell_unregister("test.canvas"), MC_OK);
+}
+
+/* ---- pausing ----------------------------------------------------------------
+ * Four apps without BACKGROUND; each counts what it gets. Waits have a short
+ * timeout, so a paused app that still ran would count timeouts. */
+enum { PA_N = 4 };
+static atomic_int s_pa_bg[PA_N], s_pa_fg[PA_N], s_pa_quit[PA_N], s_pa_timeouts[PA_N], s_pa_ready[PA_N];
+
+static mc_err_t pa_main(mc_app_t *app, int i)
+{
+    mc_gate_ui_add(app, MC_UI_ROOT, MC_UI_TEXT, "pause", NULL);
+    atomic_store(&s_pa_ready[i], 1);
+    for (;;) {
+        mc_ui_event_t ev;
+        mc_err_t err = mc_gate_ui_next_event(app, &ev, 50);
+        if (err == MC_ERR_TIMEOUT) {
+            atomic_fetch_add(&s_pa_timeouts[i], 1);
+            continue;
+        }
+        if (err != MC_OK) {
+            return err;
+        }
+        if (ev.kind == MC_UI_EV_BACKGROUND) {
+            atomic_fetch_add(&s_pa_bg[i], 1);
+        } else if (ev.kind == MC_UI_EV_FOREGROUND) {
+            atomic_fetch_add(&s_pa_fg[i], 1);
+        } else if (ev.kind == MC_UI_EV_QUIT) {
+            atomic_fetch_add(&s_pa_quit[i], 1);
+            return MC_OK;
+        }
+    }
+}
+
+static mc_err_t pa_main0(mc_app_t *app) { return pa_main(app, 0); }
+static mc_err_t pa_main1(mc_app_t *app) { return pa_main(app, 1); }
+static mc_err_t pa_main2(mc_app_t *app) { return pa_main(app, 2); }
+static mc_err_t pa_main3(mc_app_t *app) { return pa_main(app, 3); }
+
+static const mc_app_manifest_t s_pa_manifest[PA_N] = {
+    {.id = "test.pause0", .name = "P0", .version = "1.0.0", .stack_kib = 4},
+    {.id = "test.pause1", .name = "P1", .version = "1.0.0", .stack_kib = 4},
+    {.id = "test.pause2", .name = "P2", .version = "1.0.0", .stack_kib = 4},
+    {.id = "test.pause3", .name = "P3", .version = "1.0.0", .stack_kib = 4},
+};
+
+static void pa_leave(void)
+{
+    mc_display_ui_lock();
+    mc_shell_leave_locked();
+    mc_display_ui_unlock();
+}
+
+/* Apps without BACKGROUND are paused when left, come back as they were, and
+ * the one paused longest ends when a fourth is paused. */
+void test_shell_pause(void)
+{
+    mc_err_t (*mains[PA_N])(mc_app_t *) = {pa_main0, pa_main1, pa_main2, pa_main3};
+    for (int i = 0; i < PA_N; i++) {
+        mc_shell_app_t app = {.manifest = &s_pa_manifest[i], .main = mains[i]};
+        CHECK_EQ(mc_shell_register(&app), MC_OK);
+    }
+    CHECK_EQ(mc_shell_open("test.pause0"), MC_OK);
+    CHECK(wait_for(&s_pa_ready[0], 2000));
+    pa_leave();
+    CHECK(wait_for(&s_pa_bg[0], 2000)); /* it may store its state */
+    sleep_ms(100);
+    int before = atomic_load(&s_pa_timeouts[0]);
+    sleep_ms(400); /* about eight timeouts if it still ran */
+    CHECK_EQ(atomic_load(&s_pa_timeouts[0]), before);
+    CHECK(mc_shell_running("test.pause0"));
+    CHECK_EQ(mc_shell_paused_count(), 1);
+    /* opened again: the same run goes on */
+    CHECK_EQ(mc_shell_open("test.pause0"), MC_OK);
+    CHECK(wait_for(&s_pa_fg[0], 2000));
+    CHECK_EQ(mc_shell_paused_count(), 0);
+    sleep_ms(200);
+    CHECK(atomic_load(&s_pa_timeouts[0]) > before); /* runs again */
+    pa_leave();
+    /* three more paused: the oldest (pause0) ends */
+    for (int i = 1; i < PA_N; i++) {
+        CHECK_EQ(mc_shell_open(s_pa_manifest[i].id), MC_OK);
+        CHECK(wait_for(&s_pa_ready[i], 2000));
+        pa_leave();
+    }
+    CHECK(wait_for(&s_pa_quit[0], 3000));
+    for (int t = 0; t < 100 && mc_shell_running("test.pause0"); t++) {
+        sleep_ms(20);
+    }
+    CHECK(!mc_shell_running("test.pause0"));
+    CHECK_EQ(mc_shell_paused_count(), 3);
+    for (int i = 1; i < PA_N; i++) {
+        CHECK_EQ(atomic_load(&s_pa_quit[i]), 0);
+        CHECK_EQ(mc_shell_end_paused(s_pa_manifest[i].id, 3000), MC_OK);
+        CHECK_EQ(atomic_load(&s_pa_quit[i]), 1);
+    }
+    CHECK_EQ(mc_shell_paused_count(), 0);
+    for (int i = 0; i < PA_N; i++) {
+        CHECK_EQ(mc_shell_unregister(s_pa_manifest[i].id), MC_OK);
+    }
 }
 
 /* A C app that ignores QUIT cannot be stopped by force: the user is told. */

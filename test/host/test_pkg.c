@@ -3,6 +3,7 @@
 
 #include "mc_crypto.h"
 #include "mc_fs.h"
+#include "mc_net.h"
 #include "mc_pkg.h"
 #include "mc_settings.h"
 #include "mc_spore.h"
@@ -402,6 +403,8 @@ static size_t write_store_pkg(const char *id, const char *version, const char *f
     return len;
 }
 
+static char s_url_base[200] = "https://example.org/x";
+
 static void write_catalog(int64_t ts, const uint8_t sk[64], const cat_app_t *apps, size_t n, const uint8_t (*shas)[32])
 {
     static char json[8192];
@@ -414,8 +417,9 @@ static void write_catalog(int64_t ts, const uint8_t sk[64], const cat_app_t *app
         mc_hex_encode(s, 64, sig);
         o += snprintf(json + o, sizeof(json) - (size_t)o,
                       "%s{\"id\":\"%s\",\"name\":\"N\",\"version\":\"%s\",\"os_min\":\"%s\",\"caps\":[%s],"
-                      "\"size_kib\":1,\"url\":\"https://example.org/x/%s\",\"sha256\":\"%s\",\"sig\":\"%s\"}",
-                      i ? "," : "", apps[i].id, apps[i].version, apps[i].os_min, apps[i].caps, apps[i].file, sha, sig);
+                      "\"size_kib\":1,\"url\":\"%s/%s\",\"sha256\":\"%s\",\"sig\":\"%s\"}",
+                      i ? "," : "", apps[i].id, apps[i].version, apps[i].os_min, apps[i].caps, s_url_base, apps[i].file,
+                      sha, sig);
     }
     o += snprintf(json + o, sizeof(json) - (size_t)o, "]}");
     CHECK_EQ(mc_fs_write_file("/sd/store/index.json", json, (size_t)o), MC_OK);
@@ -608,4 +612,43 @@ void test_store(void)
     int64_t timestamp = 1001;
     CHECK_EQ(mc_settings_set("os.pkg", "catalog_ts", &timestamp, sizeof(timestamp)), MC_OK);
     CHECK_EQ(mc_pkg_store_load(&info), MC_OK);
+
+    /* gate ABI 0.23: catalog and package from the network (file:// stands in) */
+    CHECK_EQ(mc_net_init(), MC_OK);
+    char url[256];
+    snprintf(s_url_base, sizeof(s_url_base), "file://%s/remote", g_test_sd_root);
+    CHECK_EQ(mc_fs_mkdir("/sd/remote"), MC_OK);
+    uint8_t dl_sha[1][32];
+    write_store_pkg("de.store.dl", "1.0.0", "dl.spore", dl_sha[0]);
+    CHECK_EQ(mc_fs_rename("/sd/store/dl.spore", "/sd/remote/dl.spore"), MC_OK); /* only on the "server" */
+    const cat_app_t dl_apps[] = {{"de.store.dl", "1.0.0", "0.1", "\"NOTIFY\"", "dl.spore", NULL}};
+    write_catalog(1002, sk, dl_apps, 1, (const uint8_t (*)[32])dl_sha);
+    CHECK_EQ(mc_fs_rename("/sd/store/index.json", "/sd/remote/index.json"), MC_OK);
+    CHECK_EQ(mc_fs_rename("/sd/store/index.json.sig", "/sd/remote/index.json.sig"), MC_OK);
+    CHECK_EQ(mc_pkg_store_set_url(s_url_base), MC_OK);
+    mc_pkg_store_url(url, sizeof(url));
+    CHECK_STR(url, s_url_base);
+    CHECK_EQ(mc_pkg_store_refresh(), MC_OK);
+    CHECK_EQ(mc_pkg_store_load(&info), MC_OK);
+    CHECK_EQ(info.count, 1);
+    CHECK_EQ(mc_pkg_store_install("de.store.dl"), MC_OK); /* downloads the package first */
+    CHECK(registered("de.store.dl"));
+    CHECK_EQ(mc_fs_stat("/sd/store/dl.spore", &st), MC_OK);
+    /* an older or foreign catalog from the network leaves the card's one */
+    write_catalog(1001, sk, dl_apps, 1, (const uint8_t (*)[32])dl_sha);
+    CHECK_EQ(mc_fs_remove("/sd/remote/index.json"), MC_OK);
+    CHECK_EQ(mc_fs_remove("/sd/remote/index.json.sig"), MC_OK);
+    CHECK_EQ(mc_fs_rename("/sd/store/index.json", "/sd/remote/index.json"), MC_OK);
+    CHECK_EQ(mc_fs_rename("/sd/store/index.json.sig", "/sd/remote/index.json.sig"), MC_OK);
+    CHECK_EQ(mc_pkg_store_refresh(), MC_ERR_DENIED);
+    CHECK_EQ(mc_pkg_store_load(&info), MC_ERR_NOT_FOUND); /* none written on the card */
+    CHECK_EQ(mc_pkg_store_set_url("file:///nowhere"), MC_OK);
+    CHECK_EQ(mc_pkg_store_refresh(), MC_ERR_NOT_FOUND);
+    CHECK_EQ(mc_pkg_store_set_url(NULL), MC_OK);
+    mc_pkg_store_url(url, sizeof(url));
+    CHECK_STR(url, MC_PKG_STORE_URL_DEFAULT);
+    CHECK_EQ(mc_pkg_store_refresh(), MC_ERR_INVALID_STATE); /* offline */
+    CHECK_EQ(mc_pkg_store_remove("de.store.dl", false), MC_OK);
+    CHECK_EQ(mc_fs_remove_tree("/sd/remote"), MC_OK);
+    snprintf(s_url_base, sizeof(s_url_base), "https://example.org/x");
 }

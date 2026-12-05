@@ -916,6 +916,76 @@ static int32_t n_display_set_crisp(wasm_exec_env_t env, int32_t on)
     return mc_gate_display_set_crisp(app_of(env), on != 0);
 }
 
+/* ---- gate ABI 0.23: network, OS updates, catalog download ------------------ */
+_Static_assert(sizeof(mc_gate_net_t) == 56, "ABI: mc_net_t");
+_Static_assert(sizeof(mc_gate_net_ap_t) == 36, "ABI: mc_net_ap_t");
+_Static_assert(sizeof(mc_gate_ota_t) == 48, "ABI: mc_ota_t");
+
+OUT_IMPORT(n_net_info, mc_gate_net_t, mc_gate_net_info)
+OUT_IMPORT(n_ota_info, mc_gate_ota_t, mc_gate_ota_info)
+
+static int32_t n_net_set_enabled(wasm_exec_env_t env, int32_t on)
+{
+    return mc_gate_net_set_enabled(app_of(env), on != 0);
+}
+
+/* Fills up to @p max networks at @p off; the count (>= 0) or an error. */
+static int32_t n_net_scan(wasm_exec_env_t env, uint32_t off, uint32_t max)
+{
+    if (max == 0 || max > 32) {
+        return MC_ERR_INVALID_ARG;
+    }
+    void *out = app_ptr(env, off, max * sizeof(mc_gate_net_ap_t));
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    mc_gate_net_ap_t aps[32];
+    uint32_t n = 0;
+    mc_err_t err = mc_gate_net_scan(app_of(env), aps, max, &n);
+    if (err == MC_OK) {
+        memcpy(out, aps, n * sizeof(aps[0]));
+    }
+    return err == MC_OK ? (int32_t)n : err;
+}
+
+static int32_t n_net_connect(wasm_exec_env_t env, const char *ssid, const char *password)
+{
+    return mc_gate_net_connect(app_of(env), ssid, password);
+}
+
+static int32_t n_net_forget(wasm_exec_env_t env)
+{
+    return mc_gate_net_forget(app_of(env));
+}
+
+/* The length (>= 0) or an error. */
+static int32_t n_net_get(wasm_exec_env_t env, const char *url, void *buf, uint32_t size)
+{
+    size_t len = 0;
+    mc_err_t err = mc_gate_net_get(app_of(env), url, buf, size, &len);
+    return err == MC_OK ? (int32_t)len : err;
+}
+
+static int32_t n_ota_check(wasm_exec_env_t env)
+{
+    return mc_gate_ota_check(app_of(env));
+}
+
+static int32_t n_ota_install(wasm_exec_env_t env)
+{
+    return mc_gate_ota_install(app_of(env));
+}
+
+static int32_t n_ota_restart(wasm_exec_env_t env)
+{
+    return mc_gate_ota_restart(app_of(env));
+}
+
+static int32_t n_store_refresh(wasm_exec_env_t env)
+{
+    return mc_gate_store_refresh(app_of(env));
+}
+
 static NativeSymbol s_natives[] = {
     {"mc_log", (void *)n_log, "($)", NULL},
     {"mc_notify", (void *)n_notify, "($)i", NULL},
@@ -1028,6 +1098,17 @@ static NativeSymbol s_natives[] = {
     {"mc_display_set_mode", (void *)n_display_set_mode, "(i)i", NULL},
     {"mc_fs_usage", (void *)n_fs_usage, "(i)i", NULL},
     {"mc_display_set_crisp", (void *)n_display_set_crisp, "(i)i", NULL},
+    {"mc_net_info", (void *)n_net_info, "(i)i", NULL},
+    {"mc_net_set_enabled", (void *)n_net_set_enabled, "(i)i", NULL},
+    {"mc_net_scan", (void *)n_net_scan, "(ii)i", NULL},
+    {"mc_net_connect", (void *)n_net_connect, "($$)i", NULL},
+    {"mc_net_forget", (void *)n_net_forget, "()i", NULL},
+    {"mc_net_get", (void *)n_net_get, "($*~)i", NULL},
+    {"mc_ota_info", (void *)n_ota_info, "(i)i", NULL},
+    {"mc_ota_check", (void *)n_ota_check, "()i", NULL},
+    {"mc_ota_install", (void *)n_ota_install, "()i", NULL},
+    {"mc_ota_restart", (void *)n_ota_restart, "()i", NULL},
+    {"mc_store_refresh", (void *)n_store_refresh, "()i", NULL},
 };
 
 /* ---- runtime and apps ---------------------------------------------------- */

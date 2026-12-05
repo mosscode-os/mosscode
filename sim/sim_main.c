@@ -19,6 +19,8 @@
  *          --headless no window (with --demo)
  *          --screenshot FILE.bmp  save the panel at the end
  *          --lang CODE  switch to this language after the start (a pack must be on the card)
+ *          --store-url URL  load the store catalog from URL/index.json (https, http, file)
+ *          --ota-url URL    look for OS updates in URL (os.json)
  *          --devmode  switch the developer mode on (unpacked, unsigned apps from the card)
  *          --open ID  open this app after the start; with --headless: take its
  *                     picture (--screenshot) once it waits for input, then end
@@ -47,6 +49,8 @@
 #include "mc_alarm.h"
 #include "mc_boot.h"
 #include "mc_clock.h"
+#include "mc_net.h"
+#include "mc_ota.h"
 #include "mc_pkg.h"
 #include "mc_crypto.h"
 #include "mc_display.h"
@@ -588,6 +592,7 @@ static void sim_sd_change(bool present)
 
 static void run_demo(bool headless)
 {
+    mc_shell_set_paused_max(0); /* the steps expect apps to start afresh; pausing comes at the end */
     (void)headless;
     mc_power_set_idle_timeout_s(0); /* the demo never goes to standby by itself */
     pump(400); /* touches in the first 300 ms after start are dropped (as after waking) */
@@ -1312,6 +1317,65 @@ static void run_demo(bool headless)
         s_demo_failed = true;
     }
     wait_text("Zähler", 3000, false);
+
+    /* gate ABI 0.23: WLAN (simulated networks), an OS update and the catalog
+     * from the "network" of the demo (file:// next to the card) */
+    char net[600], url[700];
+    snprintf(url, sizeof(url), "%s/../demo-net", s_sd_dir);
+    if (!realpath(url, net)) {
+        fprintf(stderr, "demo: no demo-net next to the card\n");
+        s_demo_failed = true;
+        return;
+    }
+    snprintf(url, sizeof(url), "file://%s/os.json", net);
+    mc_ota_set_url(url);
+    snprintf(url, sizeof(url), "file://%s", net);
+    mc_pkg_store_set_url(url);
+    tap_text("Einstellungen");
+    tap_text("WLAN und Updates");
+    tap_text("Netze suchen");
+    wait_text("Moos-WLAN", 3000, true);
+    tap_text("Moos-WLAN");
+    tap_text("Passwort");
+    type("moosmoos\n");
+    wait_contains("Verbunden mit Moos-WLAN", 3000);
+    shot(); /* 88 WLAN joined */
+    tap_text("Nach Updates suchen");
+    wait_contains("Mosscode 9.0.0 ist da", 3000);
+    shot(); /* 89 an OS update is there */
+    tap_text("Installieren");
+    wait_contains("9.0.0 ist installiert", 5000);
+    shot(); /* 90 the update is installed */
+    tap_text("Zurück zu den Einstellungen");
+    wait_text("Einstellungen", 3000, false);
+    back_home();
+    tap_text("Store");
+    scroll_to("Katalog aus dem Netz laden");
+    tap_text("Katalog aus dem Netz laden");
+    wait_contains("Katalog aus dem Netz geladen", 5000);
+    shot(); /* 91 store: catalog from the network */
+    back_home();
+    mc_pkg_store_set_url(NULL);
+    mc_ota_set_url(NULL);
+    mc_net_set_enabled(false);
+
+    /* Pausing: an app without BACKGROUND stays where it was when it is left */
+    mc_shell_set_paused_max(MC_SHELL_PAUSED_MAX);
+    tap_text("Einstellungen");
+    tap_text("WLAN und Updates");
+    wait_text("Nach Updates suchen", 3000, false);
+    back_home();
+    if (mc_shell_paused_count() != 1) {
+        fprintf(stderr, "demo: the settings were not paused\n");
+        s_demo_failed = true;
+    }
+    tap_text("Einstellungen");
+    wait_text("Nach Updates suchen", 3000, true); /* the same page again */
+    shot(); /* 92 settings paused and back on their sub-page */
+    tap_text("Zurück zu den Einstellungen");
+    back_home();
+    mc_shell_end_paused("os.mosscode.settings", 4000);
+    mc_shell_set_paused_max(0);
     printf("alarm: done\n");
     printf("foreground: %s, running: %u\n", mc_shell_foreground() ? mc_shell_foreground() : "home",
            (unsigned)mc_shell_running_count());
@@ -1417,6 +1481,7 @@ int main(int argc, char **argv)
     int scale = 100, monitor_ppi = 0;
     bool demo = false, headless = false, real_size = false, tour = false;
     bool devmode = false;
+    const char *store_url = NULL, *ota_url = NULL;
     const char *open_id = NULL;
     const char *lang = NULL;
     const char *shot = NULL, *sd = NULL, *flash = NULL, *key_file = NULL, *epd_ms = NULL;
@@ -1431,6 +1496,10 @@ int main(int argc, char **argv)
             demo = true;
         } else if (strcmp(argv[i], "--lang") == 0 && i + 1 < argc) {
             lang = argv[++i];
+        } else if (strcmp(argv[i], "--store-url") == 0 && i + 1 < argc) {
+            store_url = argv[++i];
+        } else if (strcmp(argv[i], "--ota-url") == 0 && i + 1 < argc) {
+            ota_url = argv[++i];
         } else if (strcmp(argv[i], "--devmode") == 0) {
             devmode = true;
         } else if (strcmp(argv[i], "--open") == 0 && i + 1 < argc) {
@@ -1454,7 +1523,7 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--catalog-key") == 0 && i + 1 < argc) {
             key_file = argv[++i];
         } else {
-            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--tour] [--lang CODE] [--devmode] [--open ID] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--flash DIR] [--catalog-key FILE]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--scale P] [--real-size] [--monitor-ppi N] [--demo] [--tour] [--lang CODE] [--devmode] [--open ID] [--store-url URL] [--ota-url URL] [--headless] [--screenshot FILE.bmp] [--shots DIR] [--clean] [--epd-ms P,F] [--sd DIR] [--flash DIR] [--catalog-key FILE]\n", argv[0]);
             return 2;
         }
     }
@@ -1549,6 +1618,10 @@ int main(int argc, char **argv)
 
     if (lang && mc_lang_set(lang) != MC_OK) {
         fprintf(stderr, "language %s not available\n", lang);
+        return 2;
+    }
+    if ((store_url && mc_pkg_store_set_url(store_url) != MC_OK) || (ota_url && mc_ota_set_url(ota_url) != MC_OK)) {
+        fprintf(stderr, "address not usable\n");
         return 2;
     }
     if (devmode && mc_pkg_set_dev_mode(true) != MC_OK) {

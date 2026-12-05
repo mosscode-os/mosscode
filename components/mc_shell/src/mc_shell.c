@@ -16,6 +16,8 @@ static const char *TAG = "mc_shell";
 static mc_lock_t s_lock = MC_LOCK_INIT;
 static mc_shell_entry_t s_apps[MC_SHELL_MAX_APPS];
 static uint32_t s_quit_timeout_ms = MC_SHELL_QUIT_TIMEOUT_MS;
+static uint32_t s_paused_max = MC_SHELL_PAUSED_MAX;
+static uint32_t s_pause_seq;
 
 /* Caller holds s_lock. */
 static mc_shell_entry_t *find_locked(const char *id)
@@ -181,8 +183,10 @@ mc_err_t mc_shell_pop_event(mc_shell_entry_t *e, mc_ui_event_t *ev, uint32_t tim
 {
     mc_lock(&s_lock);
     e->waiting = true;
+    /* Paused: no timeouts, the app sleeps until it is back or has to quit. */
+    bool paused = e->paused && e->ev_count == 0;
     mc_unlock(&s_lock);
-    bool got = mc_sem_take(&e->ev_sem, timeout_ms);
+    bool got = mc_sem_take(&e->ev_sem, paused ? MC_UI_WAIT_FOREVER : timeout_ms);
     mc_lock(&s_lock);
     e->waiting = false;
     mc_unlock(&s_lock);
@@ -241,6 +245,7 @@ static void app_task(void *arg)
     mc_lock(&s_lock);
     e->ctx = NULL;
     e->running = false;
+    e->paused = false;
     mc_unlock(&s_lock);
 }
 
@@ -256,6 +261,7 @@ mc_err_t mc_shell_launch(const char *app_id)
         e->running = true;
         e->run++;
         e->killed = false;
+        e->paused = false;
     }
     mc_unlock(&s_lock);
     if (err != MC_OK) {
@@ -296,7 +302,7 @@ mc_err_t mc_shell_open_locked(mc_shell_entry_t *e)
 {
     if (mc_shell_running(e->app.manifest->id)) {
         mc_shell_show_locked(e);
-        mc_shell_push_event(e, MC_UI_EV_FOREGROUND, MC_UI_ROOT, 0);
+        mc_shell_resume(e);
         return MC_OK;
     }
     mc_err_t err = mc_shell_launch(e->app.manifest->id);
@@ -435,6 +441,97 @@ mc_err_t mc_shell_stop(const char *app_id)
     }
     mc_shell_request_stop(e);
     return MC_OK;
+}
+
+void mc_shell_pause(mc_shell_entry_t *e)
+{
+    mc_lock(&s_lock);
+    bool ok = e->running && !e->paused;
+    if (ok) {
+        e->paused = true;
+        e->paused_seq = ++s_pause_seq;
+    }
+    uint32_t max = s_paused_max;
+    mc_unlock(&s_lock);
+    if (!ok) {
+        return;
+    }
+    mc_shell_push_event(e, MC_UI_EV_BACKGROUND, MC_UI_ROOT, 0); /* may store its state */
+    for (;;) { /* too many paused: the one paused longest ends */
+        mc_shell_entry_t *oldest = NULL;
+        uint32_t paused = 0;
+        mc_lock(&s_lock);
+        for (size_t k = 0; k < MC_SHELL_MAX_APPS; k++) {
+            mc_shell_entry_t *x = &s_apps[k];
+            if (x->used && x->running && x->paused) {
+                paused++;
+                if (!oldest || x->paused_seq < oldest->paused_seq) {
+                    oldest = x;
+                }
+            }
+        }
+        bool over = paused > max && oldest;
+        if (over) {
+            oldest->paused = false; /* it wakes for its QUIT */
+        }
+        mc_unlock(&s_lock);
+        if (!over) {
+            break;
+        }
+        MC_LOGI(TAG, "%s paused longest, ends", oldest->app.manifest->id);
+        mc_shell_request_stop(oldest);
+    }
+}
+
+void mc_shell_resume(mc_shell_entry_t *e)
+{
+    mc_lock(&s_lock);
+    e->paused = false;
+    mc_unlock(&s_lock);
+    mc_shell_push_event(e, MC_UI_EV_FOREGROUND, MC_UI_ROOT, 0);
+}
+
+mc_err_t mc_shell_end_paused(const char *app_id, uint32_t timeout_ms)
+{
+    mc_shell_entry_t *e = mc_shell_find(app_id);
+    if (!e) {
+        return MC_ERR_NOT_FOUND;
+    }
+    mc_lock(&s_lock);
+    bool paused = e->running && e->paused;
+    if (paused) {
+        e->paused = false;
+    }
+    mc_unlock(&s_lock);
+    if (!paused) {
+        return MC_OK;
+    }
+    mc_shell_request_stop(e);
+    for (uint32_t t = 0; t < timeout_ms; t += 20) {
+        if (!mc_shell_running(app_id)) {
+            return MC_OK;
+        }
+        mc_tasks_sleep_ms(20);
+    }
+    return mc_shell_running(app_id) ? MC_ERR_TIMEOUT : MC_OK;
+}
+
+void mc_shell_set_paused_max(uint32_t n)
+{
+    mc_lock(&s_lock);
+    s_paused_max = n;
+    mc_unlock(&s_lock);
+}
+
+size_t mc_shell_paused_count(void)
+{
+    size_t n = 0;
+    mc_lock(&s_lock);
+    for (size_t k = 0; k < MC_SHELL_MAX_APPS; k++) {
+        n += s_apps[k].used && s_apps[k].running && s_apps[k].paused;
+    }
+    mc_unlock(&s_lock);
+    return n;
 }
 
 void mc_shell_set_quit_timeout(uint32_t ms)

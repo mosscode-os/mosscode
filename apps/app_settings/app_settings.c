@@ -13,7 +13,7 @@ static mc_app_t *s_app;
 const mc_app_manifest_t app_settings_manifest = {
     .id = "os.mosscode.settings",
     .name = "Einstellungen",
-    .version = "0.3.0",
+    .version = "0.4.0",
     .caps = MC_CAP_FRONTLIGHT | MC_CAP_EPD_REFRESH | MC_CAP_SYSTEM,
     .psram_kib = 4,
     .stack_kib = 8, /* switching the developer mode checks the apps on the card */
@@ -49,12 +49,23 @@ static const int8_t POWER[] = {22, 17, 14, 10};
 
 #define LANGS_MAX 10
 #define KBDS_MAX 10
+#define ROOTS_MAX 16
+#define NETS_MAX 8
 
 typedef struct {
     mc_app_t *app;
     mc_ui_id_t light_on, level_text, level, refresh, refresh_mode, crisp, devmode, version, uptime, apps, notes;
     mc_ui_id_t idle, sleep, off, battery;
     mc_ui_id_t time_text, time_input, time_hint;
+    mc_ui_id_t roots[ROOTS_MAX]; /* top-level widgets of the shown page */
+    uint32_t n_roots;
+    bool net_page;               /* the page "WLAN and updates" is shown */
+    mc_ui_id_t net_item;         /* main page: opens it */
+    mc_ui_id_t net_switch, net_status, net_scan, net_list, net_items[NETS_MAX], net_pass, net_hint, net_forget, net_back;
+    mc_ui_id_t ota_text, ota_list, ota_check, ota_install, ota_restart;
+    mc_gate_net_ap_t aps[NETS_MAX];
+    uint32_t n_aps;
+    int chosen;                  /* index in aps waiting for its password, -1 = none */
     mc_ui_id_t radio_text, radio_stats, preset_items[PRESET_N], radio_input, radio_hint, power;
     mc_ui_id_t lang_items[LANGS_MAX];
     mc_gate_lang_t langs[LANGS_MAX];
@@ -310,6 +321,21 @@ static void show_info(page_t *p)
     show_time(p);
 }
 
+static void root(page_t *p, mc_ui_id_t id)
+{
+    if (id && p->n_roots < ROOTS_MAX) {
+        p->roots[p->n_roots++] = id;
+    }
+}
+
+static void clear_page(page_t *p)
+{
+    for (uint32_t i = 0; i < p->n_roots; i++) {
+        mc_gate_ui_remove(p->app, p->roots[i]);
+    }
+    p->n_roots = 0;
+}
+
 static mc_err_t build(page_t *p)
 {
     mc_app_t *a = p->app;
@@ -324,8 +350,11 @@ static mc_err_t build(page_t *p)
     do {                                                                                \
         if ((err = mc_gate_ui_add(a, MC_UI_ROOT, MC_UI_CARD, NULL, &card)) != MC_OK)    \
             return err;                                                                 \
+        root(p, card);                                                                  \
     } while (0)
-    ADD(MC_UI_HEADING, T(TITLE), NULL);
+    mc_ui_id_t heading = 0;
+    ADD(MC_UI_HEADING, T(TITLE), &heading);
+    root(p, heading);
 
     CARD(); /* language */
     ADD(MC_UI_TEXT, T(LANG), NULL);
@@ -352,6 +381,13 @@ static mc_err_t build(page_t *p)
         p->kbd_count++;
     }
     ADD(MC_UI_TEXT, T(KBD_HINT), &p->kbd_hint);
+
+    CARD(); /* WLAN and OS updates: a page of their own */
+    ADD(MC_UI_LIST, NULL, &list);
+    if ((err = mc_gate_ui_add(a, list, MC_UI_LIST_ITEM, T(NET_ITEM), &p->net_item)) != MC_OK) {
+        return err;
+    }
+    mc_gate_ui_set_icon(a, p->net_item, MC_ICON_WIFI);
 
     CARD(); /* date and time */
     ADD(MC_UI_TEXT, T(TIME), NULL);
@@ -436,36 +472,276 @@ static mc_err_t build(page_t *p)
     return MC_OK;
 }
 
+/* ---- page "WLAN and updates" --------------------------------------------- */
+
+static void show_net(page_t *p)
+{
+    mc_gate_net_t n;
+    char t[96], dbm[8];
+    if (mc_gate_net_info(p->app, &n) != MC_OK) {
+        mc_gate_ui_set_text(p->app, p->net_status, T(NET_NONE));
+        return;
+    }
+    mc_gate_ui_set_value(p->app, p->net_switch, n.enabled);
+    snprintf(dbm, sizeof(dbm), "%d", n.rssi);
+    switch (n.state) {
+    case MC_GATE_NET_CONNECTED: mc_text_fmt(t, sizeof(t), T(NET_CONNECTED), n.ssid, n.ip, dbm); break;
+    case MC_GATE_NET_CONNECTING: mc_text_fmt(t, sizeof(t), T(NET_CONNECTING), n.ssid); break;
+    case MC_GATE_NET_FAILED: mc_text_fmt(t, sizeof(t), T(NET_FAILED), n.ssid); break;
+    case MC_GATE_NET_OFF: mc_text_copy(t, sizeof(t), T(NET_OFF)); break;
+    default: mc_text_copy(t, sizeof(t), n.ssid[0] ? T(NET_NOT_IN_RANGE) : T(NET_NOT_SET)); break;
+    }
+    mc_gate_ui_set_text(p->app, p->net_status, t);
+}
+
+static void show_ota(page_t *p)
+{
+    mc_gate_ota_t o;
+    char t[128], mib[16];
+    if (mc_gate_ota_info(p->app, &o) != MC_OK) {
+        mc_gate_ui_set_text(p->app, p->ota_text, T(OTA_NONE));
+        return;
+    }
+    decimal(mib, sizeof(mib), o.size / (1024u * 1024u), o.size % (1024u * 1024u) * 10u / (1024u * 1024u), "%u%s%u");
+    switch (o.state) {
+    case MC_GATE_OTA_CHECKING: mc_text_copy(t, sizeof(t), T(OTA_CHECKING)); break;
+    case MC_GATE_OTA_UP_TO_DATE: mc_text_fmt(t, sizeof(t), T(OTA_UP_TO_DATE), o.current); break;
+    case MC_GATE_OTA_AVAILABLE: mc_text_fmt(t, sizeof(t), T(OTA_AVAILABLE), o.available, o.current, mib); break;
+    case MC_GATE_OTA_DOWNLOADING: mc_text_fmt(t, sizeof(t), T(OTA_DOWNLOADING), o.available); break;
+    case MC_GATE_OTA_READY: mc_text_fmt(t, sizeof(t), T(OTA_READY), o.available); break;
+    case MC_GATE_OTA_FAILED:
+        mc_text_copy(t, sizeof(t), o.error == MC_ERR_DENIED      ? T(OTA_DENIED)
+                                   : o.error == MC_ERR_INVALID_STATE ? T(OTA_OFFLINE)
+                                                                     : T(OTA_FAILED));
+        break;
+    default: mc_text_fmt(t, sizeof(t), T(OTA_CURRENT), o.current); break;
+    }
+    mc_gate_ui_set_text(p->app, p->ota_text, t);
+    /* the next step as a row of its own, once it is possible */
+    if (o.state == MC_GATE_OTA_AVAILABLE && !p->ota_install) {
+        mc_gate_ui_add(p->app, p->ota_list, MC_UI_LIST_ITEM, T(OTA_INSTALL), &p->ota_install);
+        mc_gate_ui_set_icon(p->app, p->ota_install, MC_ICON_DOWNLOAD);
+    }
+    if (o.state == MC_GATE_OTA_READY && !p->ota_restart) {
+        mc_gate_ui_add(p->app, p->ota_list, MC_UI_LIST_ITEM, T(OTA_RESTART), &p->ota_restart);
+        mc_gate_ui_set_icon(p->app, p->ota_restart, MC_ICON_REFRESH);
+    }
+}
+
+static mc_err_t build_net(page_t *p)
+{
+    mc_app_t *a = p->app;
+    mc_ui_id_t card, list, id = 0;
+    mc_err_t err;
+    memset(p->net_items, 0, sizeof(p->net_items));
+    p->n_aps = 0;
+    p->chosen = -1;
+    p->ota_install = p->ota_restart = 0;
+#define NADD(parent, kind, text, out)                                          \
+    do {                                                                       \
+        if ((err = mc_gate_ui_add(a, parent, kind, text, out)) != MC_OK)       \
+            return err;                                                        \
+    } while (0)
+    NADD(MC_UI_ROOT, MC_UI_HEADING, T(NET_TITLE), &id);
+    root(p, id);
+    NADD(MC_UI_ROOT, MC_UI_CARD, NULL, &card); /* WLAN */
+    root(p, card);
+    NADD(card, MC_UI_SWITCH, T(NET_WLAN), &p->net_switch);
+    mc_gate_ui_set_icon(a, p->net_switch, MC_ICON_WIFI);
+    NADD(card, MC_UI_TEXT, "", &p->net_status);
+    NADD(card, MC_UI_LIST, NULL, &list);
+    NADD(list, MC_UI_LIST_ITEM, T(NET_SCAN), &p->net_scan);
+    mc_gate_ui_set_icon(a, p->net_scan, MC_ICON_SEARCH);
+    NADD(list, MC_UI_LIST_ITEM, T(NET_FORGET), &p->net_forget);
+    NADD(card, MC_UI_INPUT, T(NET_PASSWORD), &p->net_pass);
+    NADD(card, MC_UI_TEXT, T(NET_HINT), &p->net_hint);
+    NADD(MC_UI_ROOT, MC_UI_CARD, NULL, &card); /* networks found (filled by a scan) */
+    root(p, card);
+    NADD(card, MC_UI_TEXT, T(NET_FOUND), NULL);
+    NADD(card, MC_UI_LIST, NULL, &p->net_list);
+    NADD(MC_UI_ROOT, MC_UI_CARD, NULL, &card); /* OS updates */
+    root(p, card);
+    NADD(card, MC_UI_TEXT, T(OTA_TITLE), NULL);
+    NADD(card, MC_UI_TEXT, "", &p->ota_text);
+    NADD(card, MC_UI_LIST, NULL, &p->ota_list);
+    NADD(p->ota_list, MC_UI_LIST_ITEM, T(OTA_CHECK), &p->ota_check);
+    mc_gate_ui_set_icon(a, p->ota_check, MC_ICON_REFRESH);
+    NADD(MC_UI_ROOT, MC_UI_BUTTON, T(NET_BACK), &p->net_back);
+    root(p, p->net_back);
+#undef NADD
+    show_net(p);
+    show_ota(p);
+    return MC_OK;
+}
+
+static void scan(page_t *p)
+{
+    mc_gate_ui_set_text(p->app, p->net_hint, T(NET_SCANNING));
+    for (uint32_t i = 0; i < p->n_aps; i++) {
+        mc_gate_ui_remove(p->app, p->net_items[i]);
+        p->net_items[i] = 0;
+    }
+    p->n_aps = 0;
+    p->chosen = -1;
+    uint32_t n = 0;
+    mc_err_t err = mc_gate_net_scan(p->app, p->aps, NETS_MAX, &n);
+    for (uint32_t i = 0; err == MC_OK && i < n; i++) {
+        char t[80], dbm[8];
+        snprintf(dbm, sizeof(dbm), "%d", p->aps[i].rssi);
+        mc_text_fmt(t, sizeof(t), p->aps[i].secure ? T(NET_AP_SECURE) : T(NET_AP_OPEN), p->aps[i].ssid, dbm);
+        if (mc_gate_ui_add(p->app, p->net_list, MC_UI_LIST_ITEM, t, &p->net_items[i]) == MC_OK) {
+            mc_gate_ui_set_icon(p->app, p->net_items[i], MC_ICON_WIFI);
+            p->n_aps = i + 1;
+        }
+    }
+    mc_gate_ui_set_text(p->app, p->net_hint, err != MC_OK ? T(NET_SCAN_FAILED) : n ? T(NET_CHOOSE) : T(NET_NOTHING));
+    show_net(p);
+}
+
+static void choose(page_t *p, uint32_t i)
+{
+    char t[96];
+    if (!p->aps[i].secure) {
+        mc_gate_net_connect(p->app, p->aps[i].ssid, "");
+        mc_text_fmt(t, sizeof(t), T(NET_JOINING), p->aps[i].ssid);
+        mc_gate_ui_set_text(p->app, p->net_hint, t);
+        show_net(p);
+        return;
+    }
+    p->chosen = (int)i;
+    mc_text_fmt(t, sizeof(t), T(NET_ENTER_PASSWORD), p->aps[i].ssid);
+    mc_gate_ui_set_text(p->app, p->net_hint, t);
+}
+
+static void password_entered(page_t *p)
+{
+    char pass[MC_UI_INPUT_BUF], t[96];
+    if (p->chosen < 0 || mc_gate_ui_get_text(p->app, p->net_pass, pass, sizeof(pass)) != MC_OK) {
+        mc_gate_ui_set_text(p->app, p->net_hint, T(NET_CHOOSE_FIRST));
+        return;
+    }
+    const char *ssid = p->aps[p->chosen].ssid;
+    mc_err_t err = mc_gate_net_connect(p->app, ssid, pass);
+    mc_gate_ui_set_text(p->app, p->net_pass, "");
+    if (err == MC_ERR_INVALID_ARG) {
+        mc_gate_ui_set_text(p->app, p->net_hint, T(NET_PASSWORD_LENGTH));
+        return;
+    }
+    mc_text_fmt(t, sizeof(t), T(NET_JOINING), ssid);
+    mc_gate_ui_set_text(p->app, p->net_hint, err == MC_OK ? t : T(NET_SCAN_FAILED));
+    p->chosen = -1;
+    show_net(p);
+}
+
+/* Main page with its current values. */
+static mc_err_t open_main(page_t *p)
+{
+    clear_page(p);
+    p->net_page = false;
+    mc_err_t err = build(p);
+    if (err != MC_OK) {
+        return err;
+    }
+    mc_gate_ui_set_value(p->app, p->light_on, p->on);
+    mc_gate_ui_set_value(p->app, p->level, p->brightness);
+    bool dev = false;
+    mc_gate_devmode_get(p->app, &dev);
+    mc_gate_ui_set_value(p->app, p->devmode, dev);
+    show_level(p);
+    show_lang(p);
+    show_kbd(p);
+    show_info(p);
+    return MC_OK;
+}
+
+static mc_err_t open_net(page_t *p)
+{
+    clear_page(p);
+    p->net_page = true;
+    return build_net(p);
+}
+
+/* Events of the page "WLAN and updates"; false: not one of its widgets. */
+static bool net_event(page_t *p, const mc_ui_event_t *ev)
+{
+    if (ev->kind == MC_UI_EV_CHANGE && ev->id == p->net_switch) {
+        mc_gate_net_set_enabled(p->app, ev->value != 0);
+        show_net(p);
+    } else if (ev->kind == MC_UI_EV_CHANGE && ev->id == p->net_pass) {
+        password_entered(p);
+    } else if (ev->kind == MC_UI_EV_CLICK && ev->id == p->net_scan) {
+        scan(p);
+    } else if (ev->kind == MC_UI_EV_CLICK && ev->id == p->net_forget) {
+        mc_gate_net_forget(p->app);
+        mc_gate_ui_set_text(p->app, p->net_hint, T(NET_FORGOTTEN));
+        show_net(p);
+    } else if (ev->kind == MC_UI_EV_CLICK && ev->id == p->ota_check) {
+        mc_gate_ui_set_text(p->app, p->ota_text, T(OTA_CHECKING));
+        mc_gate_ota_check(p->app);
+        show_ota(p);
+    } else if (ev->kind == MC_UI_EV_CLICK && ev->id == p->ota_install && p->ota_install) {
+        mc_gate_ui_set_text(p->app, p->ota_text, T(OTA_LOADING));
+        mc_gate_ota_install(p->app); /* blocks for minutes */
+        show_ota(p);
+    } else if (ev->kind == MC_UI_EV_CLICK && ev->id == p->ota_restart && p->ota_restart) {
+        if (mc_gate_ota_restart(p->app) != MC_OK) {
+            mc_gate_ui_set_text(p->app, p->ota_text, T(OTA_NO_RESTART));
+        }
+    } else if (ev->kind == MC_UI_EV_CLICK && ev->id == p->net_back) {
+        open_main(p);
+    } else {
+        for (uint32_t i = 0; i < p->n_aps; i++) {
+            if (ev->kind == MC_UI_EV_CLICK && ev->id == p->net_items[i]) {
+                choose(p, i);
+                return true;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
 mc_err_t app_settings_main(mc_app_t *app)
 {
     s_app = app;
-    page_t p = {.app = app, .brightness = 50};
+    page_t p = {.app = app, .brightness = 50, .chosen = -1};
     mc_gate_frontlight_get(app, &p.on, &p.brightness);
 
-    mc_err_t err = build(&p);
+    mc_err_t err = open_main(&p);
     if (err != MC_OK) {
         return err == MC_ERR_NOT_SUPPORTED ? MC_OK : err; /* nothing to do without a display */
     }
-    mc_gate_ui_set_value(app, p.light_on, p.on);
-    mc_gate_ui_set_value(app, p.level, p.brightness);
-    bool dev = false;
-    mc_gate_devmode_get(app, &dev);
-    mc_gate_ui_set_value(app, p.devmode, dev);
-    show_level(&p);
-    show_lang(&p);
-    show_kbd(&p);
-    show_info(&p);
     bool off_asked = false;
 
     for (;;) {
         mc_ui_event_t ev;
         err = mc_gate_ui_next_event(app, &ev, INFO_INTERVAL_MS);
         if (err == MC_ERR_TIMEOUT) {
-            show_info(&p);
+            if (p.net_page) {
+                show_net(&p);
+            } else {
+                show_info(&p);
+            }
             continue;
         }
         if (err != MC_OK) {
             return err;
+        }
+        if (ev.kind == MC_UI_EV_QUIT) {
+            return MC_OK;
+        }
+        if (p.net_page) {
+            if (ev.kind == MC_UI_EV_FOREGROUND) {
+                show_net(&p);
+                show_ota(&p);
+            } else {
+                net_event(&p, &ev);
+            }
+            continue;
+        }
+        if (ev.kind == MC_UI_EV_CLICK && ev.id == p.net_item) {
+            open_net(&p);
+            continue;
         }
         switch (ev.kind) {
         case MC_UI_EV_QUIT:

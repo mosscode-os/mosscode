@@ -93,6 +93,15 @@ mc_err_t mc_pkg_store_remove(const char *id, bool keep_data);
  * install); the current one becomes the previous, so this can be undone. */
 mc_err_t mc_pkg_store_rollback(const char *id);
 
+/* Downloads (gate ABI 0.23): the catalog comes from MC_PKG_STORE_URL_DEFAULT
+ * or a stored address (index.json and index.json.sig there); it replaces the
+ * one on the card only if its signature is valid and it is not older.
+ * Installing downloads a missing package next to it first. */
+#define MC_PKG_STORE_URL_DEFAULT "https://github.com/mosscode-os/spores/releases/latest/download"
+mc_err_t mc_pkg_store_refresh(void);
+void mc_pkg_store_url(char *out, size_t size);
+mc_err_t mc_pkg_store_set_url(const char *url);
+
 /** Developer mode (stored): also load unsigned apps. Rescans when it changes. */
 /** Files an app brought in its package (assets/<name>), read only. Names are
  *  plain file names; MC_ERR_NOT_FOUND for unknown apps or names. */

@@ -7,6 +7,7 @@
 #include "mc_log.h"
 #include "mc_kbd.h"
 #include "mc_lang.h"
+#include "mc_net.h"
 #include "mc_pkg_internal.h"
 #include "mc_settings.h"
 
@@ -104,6 +105,151 @@ out:
     pkg_free(json);
     pkg_free(toks);
     pkg_free(entries);
+    return err;
+}
+
+/* ---- downloads ----------------------------------------------------------- */
+
+static const mc_spore_catalog_entry_t *catalog_find_locked(const char *id);
+
+void mc_pkg_store_url(char *out, size_t size)
+{
+    size_t len = size ? size - 1 : 0;
+    if (!size || mc_settings_get(OWNER, "store_url", out, &len) != MC_OK || len == 0) {
+        if (size) {
+            snprintf(out, size, "%s", MC_PKG_STORE_URL_DEFAULT);
+        }
+        return;
+    }
+    out[len] = '\0';
+}
+
+mc_err_t mc_pkg_store_set_url(const char *url)
+{
+    if (!url || !url[0]) {
+        mc_err_t err = mc_settings_erase(OWNER, "store_url");
+        return err == MC_ERR_NOT_FOUND ? MC_OK : err;
+    }
+    size_t n = strnlen(url, MC_NET_URL_MAX);
+    if (n < 8 || n >= MC_NET_URL_MAX - 16) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return mc_settings_set(OWNER, "store_url", url, n);
+}
+
+mc_err_t mc_pkg_store_refresh(void)
+{
+    if (!g_pkg.ready) {
+        return MC_ERR_INVALID_STATE;
+    }
+    if (!mc_fs_mounted("sd")) {
+        return MC_ERR_NOT_SUPPORTED; /* the catalog and packages live on the card */
+    }
+    char base[MC_NET_URL_MAX - 16], url[MC_NET_URL_MAX];
+    mc_pkg_store_url(base, sizeof(base));
+    char *json = pkg_alloc(PKG_CATALOG_BYTES);
+    size_t ntoks = 0;
+    void *toks = NULL;
+    mc_spore_catalog_entry_t *entries = NULL;
+    char sig_hex[2 * MC_ED25519_SIG_LEN + 8];
+    size_t len = 0, slen = 0;
+    uint8_t sig[MC_ED25519_SIG_LEN], hash[MC_SHA256_LEN];
+    mc_err_t err = json ? MC_OK : MC_ERR_NO_MEM;
+    if (err == MC_OK) {
+        snprintf(url, sizeof(url), "%s/index.json", base);
+        err = mc_net_get_buf(url, json, PKG_CATALOG_BYTES, &len);
+    }
+    if (err == MC_OK) {
+        snprintf(url, sizeof(url), "%s/index.json.sig", base);
+        err = mc_net_get_buf(url, sig_hex, sizeof(sig_hex) - 1, &slen);
+    }
+    if (err == MC_OK) {
+        while (slen && (sig_hex[slen - 1] == '\n' || sig_hex[slen - 1] == '\r' || sig_hex[slen - 1] == ' ')) {
+            slen--;
+        }
+        sig_hex[slen] = '\0';
+        mc_sha256(json, len, hash);
+        err = mc_hex_decode(sig_hex, sig, sizeof(sig)) == MC_OK ? verify_hash_sig(hash, sig) : MC_ERR_DENIED;
+        if (err != MC_OK) {
+            MC_LOGE(TAG, "downloaded catalog: signature invalid or key unknown");
+        }
+    }
+    if (err == MC_OK) {
+        /* never replace the card's catalog with an older one */
+        ntoks = len / 2 + 16; /* as for the card's catalog: by its real size */
+        toks = pkg_alloc(ntoks * sizeof(mc_json_tok_t));
+        entries = pkg_alloc(sizeof(*entries) * PKG_CATALOG_MAX);
+        mc_spore_catalog_t cat;
+        int64_t last = 0;
+        size_t l = sizeof(last);
+        char lang[MC_LANG_CODE_MAX];
+        mc_lang_code(lang);
+        err = !toks || !entries ? MC_ERR_NO_MEM
+                                : mc_spore_catalog_parse(json, len, lang, &cat, entries, PKG_CATALOG_MAX, toks,
+                                                         ntoks * sizeof(mc_json_tok_t));
+        if (err == MC_OK && mc_settings_get(OWNER, "catalog_ts", &last, &l) == MC_OK && l == sizeof(last) &&
+            cat.timestamp < last) {
+            MC_LOGE(TAG, "downloaded catalog is older than the last one");
+            err = MC_ERR_DENIED;
+        }
+    }
+    if (err == MC_OK) {
+        err = mc_fs_mkdir(PKG_STORE_DIR);
+    }
+    if (err == MC_OK) {
+        err = mc_fs_write_file(PKG_STORE_DIR "/index.json", json, len);
+    }
+    if (err == MC_OK) {
+        strcat(sig_hex, "\n");
+        err = mc_fs_write_file(PKG_STORE_DIR "/index.json.sig", sig_hex, strlen(sig_hex));
+    }
+    pkg_free(json);
+    pkg_free(toks);
+    pkg_free(entries);
+    MC_LOGI(TAG, "catalog from %s: %s", base, mc_err_name(err));
+    return err;
+}
+
+/* The package of catalog entry @p e on the card: "/sd/store/<last part of url>". */
+static bool package_path(const mc_spore_catalog_entry_t *e, char out[MC_FS_PATH_MAX])
+{
+    const char *base = strrchr(e->url, '/');
+    base = base ? base + 1 : e->url;
+    return snprintf(out, MC_FS_PATH_MAX, "%s/%s", PKG_STORE_DIR, base) < MC_FS_PATH_MAX && mc_fs_path_valid(out);
+}
+
+/* Downloads the package of @p id into the store folder unless it is there
+ * (its hash and signature are checked when it is installed). */
+static mc_err_t fetch_package(const char *id)
+{
+    mc_spore_catalog_entry_t *e = pkg_alloc(sizeof(*e));
+    if (!e) {
+        return MC_ERR_NO_MEM;
+    }
+    mc_mutex_lock(&g_pkg.mutex);
+    const mc_spore_catalog_entry_t *ce = catalog_find_locked(id);
+    if (ce) {
+        *e = *ce;
+    }
+    mc_mutex_unlock(&g_pkg.mutex);
+    char path[MC_FS_PATH_MAX];
+    mc_fs_stat_t st;
+    mc_err_t err = MC_OK;
+    mc_caps_t caps = 0;
+    bool installable = ce && caps_of(e->caps, e->cap_count, &caps) &&
+                       mc_spore_abi_ok(e->os_min, MC_GATE_ABI_MAJOR, MC_GATE_ABI_MINOR);
+    mc_net_info_t net;
+    bool online = mc_net_info(&net) == MC_OK && net.state == MC_NET_CONNECTED;
+    bool remote = installable && ((online && (strncmp(e->url, "https://", 8) == 0 || strncmp(e->url, "http://", 7) == 0)) ||
+                                  strncmp(e->url, "file://", 7) == 0);
+    if (remote && package_path(e, path) && mc_fs_stat(path, &st) != MC_OK) {
+        err = mc_fs_mkdir(PKG_STORE_DIR);
+        if (err == MC_OK) {
+            MC_LOGI(TAG, "%s: downloading %s", id, e->url);
+            err = mc_net_get_file(e->url, path, MC_PKG_MAX_SIZE);
+        }
+    }
+    pkg_free(e);
     return err;
 }
 
@@ -413,6 +559,11 @@ mc_err_t mc_pkg_store_install(const char *id)
     }
     char src[MC_FS_PATH_MAX], dst[MC_FS_PATH_MAX];
     mc_spore_catalog_entry_t e;
+    mc_err_t ferr = fetch_package(id); /* without the lock: may take minutes */
+    if (ferr != MC_OK) {
+        MC_LOGE(TAG, "%s: package not downloaded: %s", id, mc_err_name(ferr));
+        return ferr;
+    }
     pkg_t *tmp = pkg_alloc(sizeof(*tmp));
     if (!tmp) {
         return MC_ERR_NO_MEM;
@@ -437,12 +588,11 @@ mc_err_t mc_pkg_store_install(const char *id)
         goto out;
     }
     /* The package lies next to the catalog under the last part of its url. */
-    const char *base = strrchr(e.url, '/');
-    base = base ? base + 1 : e.url;
-    if (snprintf(src, sizeof(src), "%s/%s", PKG_STORE_DIR, base) >= (int)sizeof(src) || !mc_fs_path_valid(src)) {
+    if (!package_path(&e, src)) {
         err = MC_ERR_INVALID_ARG;
         goto out;
     }
+    const char *base = strrchr(src, '/') + 1;
     mc_fs_stat_t st;
     err = mc_fs_stat(src, &st);
     if (err != MC_OK || st.is_dir || st.size > MC_PKG_MAX_SIZE) {

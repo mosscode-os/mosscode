@@ -99,6 +99,18 @@ IMPORT(mc_display_info) int32_t mc_display_info(void *out);
 IMPORT(mc_display_set_mode) int32_t mc_display_set_mode(uint32_t mode);
 IMPORT(mc_fs_usage) int32_t mc_fs_usage(void *out);
 IMPORT(mc_display_set_crisp) int32_t mc_display_set_crisp(int32_t on);
+/* gate ABI 0.23: network, OS updates, catalog download */
+IMPORT(mc_net_info) int32_t mc_net_info(void *out);
+IMPORT(mc_net_set_enabled) int32_t mc_net_set_enabled(int32_t on);
+IMPORT(mc_net_scan) int32_t mc_net_scan(void *out, uint32_t max);
+IMPORT(mc_net_connect) int32_t mc_net_connect(const char *ssid, const char *password);
+IMPORT(mc_net_forget) int32_t mc_net_forget(void);
+IMPORT(mc_net_get) int32_t mc_net_get(const char *url, void *buf, uint32_t size);
+IMPORT(mc_ota_info) int32_t mc_ota_info(void *out);
+IMPORT(mc_ota_check) int32_t mc_ota_check(void);
+IMPORT(mc_ota_install) int32_t mc_ota_install(void);
+IMPORT(mc_ota_restart) int32_t mc_ota_restart(void);
+IMPORT(mc_store_refresh) int32_t mc_store_refresh(void);
 
 #define BAD ((void *)0x20000) /* past the 64 KiB memory */
 #define INVALID (-1)
@@ -165,6 +177,10 @@ APP_MAIN
     if (mc_kbd_info(0, BAD) != INVALID) return 146;
     if (mc_display_info(BAD) != INVALID) return 147;
     if (mc_fs_usage(BAD) != INVALID) return 149;
+    if (mc_net_info(BAD) != INVALID) return 180;
+    if (mc_net_scan(BAD, 4) != INVALID) return 181;
+    if (mc_net_scan(buf, 0) != INVALID) return 182;
+    if (mc_ota_info(BAD) != INVALID) return 183;
     if (mc_store_entry(0, (void *)(0x10000 - 400)) != INVALID) return 148; /* 412 bytes */
     /* a struct that ends past the memory */
     if (mc_mesh_message(0, (void *)(0x10000 - 100)) != INVALID) return 14;
@@ -258,6 +274,19 @@ APP_MAIN
     if (mc_display_set_mode(0) != DENIED) return 165;
     if (mc_fs_usage(buf) != DENIED) return 172;
     if (mc_display_set_crisp(1) != DENIED) return 173;
+    /* gate ABI 0.23 */
+    if (mc_net_set_enabled(1) != DENIED) return 184;
+    if (mc_net_scan(buf, 4) != DENIED) return 185;
+    if (mc_net_connect("Moos-WLAN", "moosmoos") != DENIED) return 186;
+    if (mc_net_forget() != DENIED) return 187;
+    if (mc_net_get("https://example.org/", buf, sizeof(buf)) != DENIED) return 188; /* needs NET */
+    if (mc_ota_info(buf) != DENIED) return 189;
+    if (mc_ota_check() != DENIED) return 190;
+    if (mc_ota_install() != DENIED) return 191;
+    if (mc_ota_restart() != DENIED) return 192;
+    if (mc_store_refresh() != DENIED) return 193;
+    r0 = mc_net_info(buf); /* free */
+    if (r0 != 0 && r0 != NOT_SUPPORTED) return 194;
     /* free: languages, layouts and the display can be read */
     r0 = mc_lang_info(0, buf);
     if (r0 != 0 && r0 != NOT_SUPPORTED) return 166;

@@ -52,7 +52,7 @@ add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_compile_options(vmlib PRIVATE -w -fno-sanitize=all)
 target_link_libraries(vmlib PUBLIC m Threads::Threads)
 
-foreach(c mc_base mc_ndef mc_crypto mc_spore mc_meshcore mc_fonts mc_mem mc_tasks mc_settings mc_lang mc_kbd mc_fs mc_alarm mc_power mc_radio mc_nfc mc_mesh mc_mtastic mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
+foreach(c mc_base mc_ndef mc_crypto mc_spore mc_meshcore mc_fonts mc_mem mc_tasks mc_settings mc_lang mc_kbd mc_fs mc_net mc_ota mc_alarm mc_power mc_radio mc_nfc mc_mesh mc_mtastic mc_display mc_notify mc_clock mc_frontlight mc_crash mc_gate mc_shell mc_wasm mc_pkg)
   add_subdirectory(${MC_ROOT}/components/${c} ${c})
 endforeach()
 add_subdirectory(${MC_ROOT}/third_party/freeinkbook freeinkbook)
@@ -62,7 +62,7 @@ endforeach()
 
 # Everything the boot sequence links (apps first, base last).
 set(MC_OS_LIBS app_hello app_settings app_clock app_notes app_store app_meshcore app_meshtastic app_diag app_reader app_nfc mc_pkg mc_wasm mc_shell mc_gate mc_notify
-    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_mesh mc_mtastic mc_radio mc_nfc mc_ndef mc_fs mc_lang mc_kbd mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
+    mc_clock mc_frontlight mc_crash mc_display mc_power mc_alarm mc_mesh mc_mtastic mc_radio mc_nfc mc_ndef mc_ota mc_net mc_fs mc_lang mc_kbd mc_settings mc_tasks mc_mem mc_spore mc_crypto mc_base)
 
 add_executable(mc_host_boot ${MC_ROOT}/main/boot.c ${MC_ROOT}/main/boot_texts.c host_main.c)
 target_include_directories(mc_host_boot PRIVATE ${MC_ROOT}/main)
@@ -100,7 +100,8 @@ add_executable(mc_tests
   ${MC_ROOT}/test/host/test_alarm.c
   ${MC_ROOT}/test/host/test_mesh.cpp
   ${MC_ROOT}/test/host/test_mtastic.c
-  ${MC_ROOT}/test/host/test_nfc.c)
+  ${MC_ROOT}/test/host/test_nfc.c
+  ${MC_ROOT}/test/host/test_net.c)
 target_include_directories(mc_tests PRIVATE ${MC_ROOT}/test/host ${MC_ROOT}/test/lang ${MC_ROOT}/components/mc_mesh/src ${MC_ROOT}/components/mc_mtastic/src
                            ${MC_ROOT}/components/mc_shell/src)
 target_link_libraries(mc_tests PRIVATE mc_meshcore mc_fonts)

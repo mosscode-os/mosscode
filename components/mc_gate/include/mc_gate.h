@@ -14,7 +14,7 @@ extern "C" {
 
 /** Gate ABI version. os_min in a manifest refers to it. */
 #define MC_GATE_ABI_MAJOR 0
-#define MC_GATE_ABI_MINOR 22 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
+#define MC_GATE_ABI_MINOR 23 /* 0.2: developer mode, app store; 0.3: power; 0.4: files, page widget;
                                0.5: alarms and timer; 0.6: mesh (MeshCore);
                                0.7: mesh channels, forgetting contacts, radio settings;
                                0.8: WebAssembly imports for frontlight, system information,
@@ -44,7 +44,9 @@ extern "C" {
                                0.22: setting the time; texts for numbers (plural forms);
                                      store: version of the kept previous one; WebAssembly
                                      imports for power, radio, developer mode, store, languages,
-                                     keyboard layouts and display */
+                                     keyboard layouts and display;
+                               0.23: WLAN, downloads (NET), OS updates, loading the
+                                     store catalog from the network */
 
 #define MC_GATE_LANG_CODE_MAX 8  /* language code incl. NUL */
 #define MC_GATE_LANG_NAME_MAX 32 /* language name incl. NUL */
@@ -861,6 +863,78 @@ mc_err_t mc_gate_power_off(mc_app_t *app);
  * outside 2025..2099. Needs SYSTEM. */
 mc_err_t mc_gate_time_set(mc_app_t *app, const mc_datetime_t *dt);
 
+/* ---- Network (gate ABI 0.23) ------------------------------------------------
+ * Reading the state is free; switching WLAN, scanning and choosing the
+ * network need SYSTEM; downloads need NET. */
+#define MC_GATE_NET_SSID_MAX 33
+#define MC_GATE_NET_PASS_MAX 64
+
+typedef enum {
+    MC_GATE_NET_OFF = 0,
+    MC_GATE_NET_IDLE,
+    MC_GATE_NET_CONNECTING,
+    MC_GATE_NET_CONNECTED,
+    MC_GATE_NET_FAILED, /* wrong password or not reachable */
+} mc_gate_net_state_t;
+
+typedef struct {
+    uint8_t state;   /* mc_gate_net_state_t */
+    uint8_t enabled; /* WLAN switched on */
+    int8_t rssi;     /* dBm while connected */
+    uint8_t time_synced; /* the clock came from NTP */
+    char ssid[MC_GATE_NET_SSID_MAX]; /* stored network, "" = none */
+    char ip[16];
+    uint8_t reserved[3];
+} mc_gate_net_t;
+
+typedef struct {
+    char ssid[MC_GATE_NET_SSID_MAX];
+    int8_t rssi;
+    uint8_t secure;
+    uint8_t reserved;
+} mc_gate_net_ap_t;
+
+mc_err_t mc_gate_net_info(mc_app_t *app, mc_gate_net_t *out);
+mc_err_t mc_gate_net_set_enabled(mc_app_t *app, bool on);
+/* Up to @p max networks, strongest first; *count gets how many. */
+mc_err_t mc_gate_net_scan(mc_app_t *app, mc_gate_net_ap_t *out, uint32_t max, uint32_t *count);
+/* Stores the network and joins it (returns at once; see mc_gate_net_info). */
+mc_err_t mc_gate_net_connect(mc_app_t *app, const char *ssid, const char *password);
+mc_err_t mc_gate_net_forget(mc_app_t *app);
+/* GET @p url (https:// or http://) into @p buf; *len gets the size.
+ * MC_ERR_INVALID_STATE without a connection, MC_ERR_FULL if it does not
+ * fit, MC_ERR_NOT_FOUND for HTTP 404. Blocks until done. Needs NET. */
+mc_err_t mc_gate_net_get(mc_app_t *app, const char *url, void *buf, size_t size, size_t *len);
+
+/* ---- OS updates (gate ABI 0.23, SYSTEM) ------------------------------------ */
+typedef enum {
+    MC_GATE_OTA_IDLE = 0,
+    MC_GATE_OTA_CHECKING,
+    MC_GATE_OTA_UP_TO_DATE,
+    MC_GATE_OTA_AVAILABLE,
+    MC_GATE_OTA_DOWNLOADING,
+    MC_GATE_OTA_READY,   /* starts with the restart */
+    MC_GATE_OTA_FAILED,
+} mc_gate_ota_state_t;
+
+typedef struct {
+    uint8_t state;       /* mc_gate_ota_state_t */
+    uint8_t reserved[3];
+    char current[16];
+    char available[16];
+    uint32_t size;       /* bytes of the new image */
+    uint32_t done;       /* written so far */
+    int32_t error;       /* mc_err_t of the last check or install */
+} mc_gate_ota_t;
+
+mc_err_t mc_gate_ota_info(mc_app_t *app, mc_gate_ota_t *out);
+/* Loads the signed release description (blocks; needs the network). */
+mc_err_t mc_gate_ota_check(mc_app_t *app);
+/* Downloads, checks and activates the available version (blocks for minutes). */
+mc_err_t mc_gate_ota_install(mc_app_t *app);
+/* Restarts into the new version after MC_GATE_OTA_READY. */
+mc_err_t mc_gate_ota_restart(mc_app_t *app);
+
 /* Developer mode: unsigned apps from the microSD card load too. Switching it
  * reloads the apps on the card. Needs SYSTEM. */
 mc_err_t mc_gate_devmode_get(mc_app_t *app, bool *on);
@@ -920,6 +994,10 @@ mc_err_t mc_gate_store_remove(mc_app_t *app, const char *id, bool keep_data);
  * the current one is kept instead, so it can be undone. MC_ERR_INVALID_STATE
  * while the app runs or without a previous version. */
 mc_err_t mc_gate_store_rollback(mc_app_t *app, const char *id);
+/* Gate ABI 0.23: loads the catalog from the network onto the card (only a
+ * correctly signed, not older one replaces it); then mc_gate_store_load.
+ * Installing downloads a missing package by itself. */
+mc_err_t mc_gate_store_refresh(mc_app_t *app);
 
 /* Notification in the status bar. Needs NOTIFY. */
 mc_err_t mc_gate_notify_post(mc_app_t *app, const char *text);

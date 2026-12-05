@@ -160,6 +160,17 @@ static const mc_gate_op_info_t s_ops_info[MC_OP_COUNT_] = {
     [MC_OP_APP_TEXT_N] = {"app_text_n", 0},
     [MC_OP_FS_USAGE] = {"fs_usage", MC_CAP_SD},
     [MC_OP_DISPLAY_SET_CRISP] = {"display_set_crisp", MC_CAP_SYSTEM},
+    [MC_OP_NET_INFO] = {"net_info", 0},
+    [MC_OP_NET_SET_ENABLED] = {"net_set_enabled", MC_CAP_SYSTEM},
+    [MC_OP_NET_SCAN] = {"net_scan", MC_CAP_SYSTEM},
+    [MC_OP_NET_CONNECT] = {"net_connect", MC_CAP_SYSTEM},
+    [MC_OP_NET_FORGET] = {"net_forget", MC_CAP_SYSTEM},
+    [MC_OP_NET_GET] = {"net_get", MC_CAP_NET},
+    [MC_OP_OTA_INFO] = {"ota_info", MC_CAP_SYSTEM},
+    [MC_OP_OTA_CHECK] = {"ota_check", MC_CAP_SYSTEM},
+    [MC_OP_OTA_INSTALL] = {"ota_install", MC_CAP_SYSTEM},
+    [MC_OP_OTA_RESTART] = {"ota_restart", MC_CAP_SYSTEM},
+    [MC_OP_STORE_REFRESH] = {"store_refresh", MC_CAP_INSTALL},
 };
 
 static mc_lock_t s_lock = MC_LOCK_INIT;
@@ -1149,6 +1160,95 @@ mc_err_t mc_gate_display_info(mc_app_t *app, mc_gate_display_t *out)
     }
     memset(out, 0, sizeof(*out));
     return s_ops.display_info ? s_ops.display_info(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_net_info(mc_app_t *app, mc_gate_net_t *out)
+{
+    ENTER(app, MC_OP_NET_INFO);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    return s_ops.net_info ? s_ops.net_info(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_net_set_enabled(mc_app_t *app, bool on)
+{
+    ENTER(app, MC_OP_NET_SET_ENABLED);
+    return s_ops.net_set_enabled ? s_ops.net_set_enabled(on) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_net_scan(mc_app_t *app, mc_gate_net_ap_t *out, uint32_t max, uint32_t *count)
+{
+    ENTER(app, MC_OP_NET_SCAN);
+    if (!out || !count || !max) {
+        return MC_ERR_INVALID_ARG;
+    }
+    *count = 0;
+    return s_ops.net_scan ? s_ops.net_scan(out, max, count) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_net_connect(mc_app_t *app, const char *ssid, const char *password)
+{
+    ENTER(app, MC_OP_NET_CONNECT);
+    if (!ssid || strnlen(ssid, MC_GATE_NET_SSID_MAX) >= MC_GATE_NET_SSID_MAX ||
+        (password && strnlen(password, MC_GATE_NET_PASS_MAX) >= MC_GATE_NET_PASS_MAX)) {
+        return MC_ERR_INVALID_ARG;
+    }
+    return s_ops.net_connect ? s_ops.net_connect(ssid, password ? password : "") : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_net_forget(mc_app_t *app)
+{
+    ENTER(app, MC_OP_NET_FORGET);
+    return s_ops.net_forget ? s_ops.net_forget() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_net_get(mc_app_t *app, const char *url, void *buf, size_t size, size_t *len)
+{
+    ENTER(app, MC_OP_NET_GET);
+    if (!url || !buf || !len) {
+        return MC_ERR_INVALID_ARG;
+    }
+    *len = 0;
+    if (strncmp(url, "https://", 8) != 0 && strncmp(url, "http://", 7) != 0) {
+        return MC_ERR_INVALID_ARG; /* never local files */
+    }
+    return s_ops.net_get ? s_ops.net_get(url, buf, size, len) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ota_info(mc_app_t *app, mc_gate_ota_t *out)
+{
+    ENTER(app, MC_OP_OTA_INFO);
+    if (!out) {
+        return MC_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof(*out));
+    return s_ops.ota_info ? s_ops.ota_info(out) : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ota_check(mc_app_t *app)
+{
+    ENTER(app, MC_OP_OTA_CHECK);
+    return s_ops.ota_check ? s_ops.ota_check() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ota_install(mc_app_t *app)
+{
+    ENTER(app, MC_OP_OTA_INSTALL);
+    return s_ops.ota_install ? s_ops.ota_install() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_ota_restart(mc_app_t *app)
+{
+    ENTER(app, MC_OP_OTA_RESTART);
+    return s_ops.ota_restart ? s_ops.ota_restart() : MC_ERR_NOT_SUPPORTED;
+}
+
+mc_err_t mc_gate_store_refresh(mc_app_t *app)
+{
+    ENTER(app, MC_OP_STORE_REFRESH);
+    return s_ops.store_refresh ? s_ops.store_refresh() : MC_ERR_NOT_SUPPORTED;
 }
 
 mc_err_t mc_gate_display_set_crisp(mc_app_t *app, bool on)

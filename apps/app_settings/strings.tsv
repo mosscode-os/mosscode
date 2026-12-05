@@ -7,6 +7,49 @@ lang.hint	Weitere Sprachen gibt es im Store.	More languages are in the store.
 kbd	Tastatur	Keyboard
 kbd.hint	Antippen schaltet ein Layout an oder aus; mit mehreren wechselt die Taste  zwischen ihnen. Weitere gibt es im Store.	Tap to switch a layout on or off; with several, the  key changes between them. More are in the store.
 kbd.last	Ein Layout bleibt immer an.	One layout always stays on.
+net.item	WLAN und Updates	WLAN and updates
+net.title	WLAN und Updates	WLAN and updates
+net.wlan	WLAN	WLAN
+net.none	Kein WLAN auf diesem Gerät.	No WLAN on this device.
+net.connected	Verbunden mit {1} ({2}, {3} dBm)	Connected to {1} ({2}, {3} dBm)
+net.connecting	Verbinde mit {1} …	Connecting to {1} …
+net.failed	{1}: falsches Passwort oder nicht erreichbar. Versucht es später wieder.	{1}: wrong password or not reachable. Tries again later.
+net.off	WLAN ist aus.	WLAN is off.
+net.not_in_range	Gespeichertes Netz nicht in Reichweite.	Stored network not in range.
+net.not_set	Noch kein Netz gewählt.	No network chosen yet.
+net.scan	Netze suchen	Search for networks
+net.forget	Netz vergessen	Forget the network
+net.password	Passwort	Password
+net.hint	Netz suchen, antippen, dann das Passwort eingeben.	Search, tap a network, then enter its password.
+net.found	Gefundene Netze	Networks found
+net.scanning	Suche Netze …	Searching …
+net.scan_failed	Das hat nicht geklappt.	That did not work.
+net.choose	Netz antippen.	Tap a network.
+net.nothing	Kein Netz gefunden.	No network found.
+net.ap_secure	{1}\n{2} dBm · mit Passwort	{1}\n{2} dBm · with password
+net.ap_open	{1}\n{2} dBm · offen	{1}\n{2} dBm · open
+net.joining	Verbinde mit {1} …	Connecting to {1} …
+net.enter_password	Passwort für {1} eingeben.	Enter the password for {1}.
+net.choose_first	Erst ein Netz antippen.	Tap a network first.
+net.password_length	Das Passwort hat 8 bis 63 Zeichen.	The password has 8 to 63 characters.
+net.forgotten	Netz vergessen.	Network forgotten.
+net.back	Zurück zu den Einstellungen	Back to the settings
+ota.title	System-Update	System update
+ota.none	Keine Updates auf diesem Gerät.	No updates on this device.
+ota.current	Mosscode {1}	Mosscode {1}
+ota.check	Nach Updates suchen	Check for updates
+ota.checking	Suche nach Updates …	Checking for updates …
+ota.up_to_date	Mosscode {1} ist aktuell.	Mosscode {1} is up to date.
+ota.available	Mosscode {1} ist da (jetzt {2}, {3} MB).	Mosscode {1} is available (now {2}, {3} MB).
+ota.downloading	Lade Mosscode {1} …	Downloading Mosscode {1} …
+ota.loading	Lade und prüfe das Update; das dauert einige Minuten.	Downloading and checking the update; this takes a few minutes.
+ota.ready	Mosscode {1} ist installiert und startet mit dem Neustart.	Mosscode {1} is installed and starts with the restart.
+ota.denied	Das Update ist nicht korrekt signiert und wurde verworfen.	The update is not signed correctly and was thrown away.
+ota.offline	Keine Verbindung: erst WLAN verbinden.	No connection: connect to WLAN first.
+ota.failed	Das Update hat nicht geklappt.	The update did not work.
+ota.install	Installieren	Install
+ota.restart	Jetzt neu starten	Restart now
+ota.no_restart	Neustart nicht möglich (Simulator).	Cannot restart (simulator).
 time	Datum und Uhrzeit	Date and time
 time.now	Jetzt: {1}.{2}.{3}, {4} Uhr	Now: {3}-{2}-{1} {4}
 time.unset	Die Uhrzeit ist noch nicht gestellt.	The time is not set yet.

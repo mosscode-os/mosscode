@@ -115,6 +115,18 @@ typedef struct {
     mc_err_t (*display_info)(mc_gate_display_t *out);
     mc_err_t (*display_set_mode)(uint32_t mode);
     mc_err_t (*display_set_crisp)(bool on); /* gate ABI 0.22 */
+    /* Network, OS updates, catalog download (gate ABI 0.23). */
+    mc_err_t (*net_info)(mc_gate_net_t *out);
+    mc_err_t (*net_set_enabled)(bool on);
+    mc_err_t (*net_scan)(mc_gate_net_ap_t *out, uint32_t max, uint32_t *count);
+    mc_err_t (*net_connect)(const char *ssid, const char *password);
+    mc_err_t (*net_forget)(void);
+    mc_err_t (*net_get)(const char *url, void *buf, size_t size, size_t *len);
+    mc_err_t (*ota_info)(mc_gate_ota_t *out);
+    mc_err_t (*ota_check)(void);
+    mc_err_t (*ota_install)(void);
+    mc_err_t (*ota_restart)(void);
+    mc_err_t (*store_refresh)(void);
     /* Writing files in pieces (gate ABI 0.17): close commits or throws away. */
     mc_err_t (*fs_writer_open)(const char *app_id, const char *name, uint64_t quota, void **writer);
     mc_err_t (*fs_writer_append)(void *writer, const void *data, size_t len);
@@ -325,6 +337,17 @@ typedef enum {
     MC_OP_APP_TEXT_N,
     MC_OP_FS_USAGE,
     MC_OP_DISPLAY_SET_CRISP,
+    MC_OP_NET_INFO,
+    MC_OP_NET_SET_ENABLED,
+    MC_OP_NET_SCAN,
+    MC_OP_NET_CONNECT,
+    MC_OP_NET_FORGET,
+    MC_OP_NET_GET,
+    MC_OP_OTA_INFO,
+    MC_OP_OTA_CHECK,
+    MC_OP_OTA_INSTALL,
+    MC_OP_OTA_RESTART,
+    MC_OP_STORE_REFRESH,
     MC_OP_COUNT_,
 } mc_gate_op_t;
 

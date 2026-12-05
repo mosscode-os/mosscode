@@ -56,6 +56,16 @@ mc_err_t mc_shell_stop(const char *app_id);
 /** Quit timeout in milliseconds (tests use a short one). */
 void mc_shell_set_quit_timeout(uint32_t ms);
 
+/** Apps without BACKGROUND are paused when left (they get MC_UI_EV_BACKGROUND,
+ *  then their next wait lasts until they are opened again, with
+ *  MC_UI_EV_FOREGROUND). At most this many stay paused; the oldest then ends
+ *  with MC_UI_EV_QUIT. 0 ends them at once as before. */
+#define MC_SHELL_PAUSED_MAX 3
+void mc_shell_set_paused_max(uint32_t n);
+size_t mc_shell_paused_count(void);
+/** Ends @p app_id if it is paused and waits for it (store: update, remove). */
+mc_err_t mc_shell_end_paused(const char *app_id, uint32_t timeout_ms);
+
 /**
  * Books a crash for the app that ran in the task @p task_name (from the core
  * dump after a reboot). MC_ERR_NOT_FOUND if no app ran under that name.

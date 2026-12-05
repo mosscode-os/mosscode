@@ -10,6 +10,9 @@
  *   spore index --name N --key KEY --url-base URL --out DIR [--timestamp T] PKG...
  *                                    signed catalog DIR/index.json + index.json.sig
  *   spore info PKG                   shows the manifest of a package
+ *   spore os KEY IMAGE VERSION [DIR] signed description of an OS update: DIR/os.json
+ *                                    (version, gate ABI, file name, size, SHA-256 of
+ *                                    IMAGE) + os.json.sig; IMAGE goes next to them
  *
  * Keys are never part of a repository; the catalog key of the official store
  * only lives in the signing CI.
@@ -26,6 +29,7 @@
 #include <unistd.h>
 
 #include "mc_caps.h"
+#include "mc_gate.h"
 #include "mc_crypto.h"
 #include "mc_json.h"
 #include "mc_kbd.h"
@@ -579,6 +583,55 @@ static int cmd_info(const char *file)
     return 0;
 }
 
+static int cmd_os(const char *key, const char *image, const char *version, const char *dir)
+{
+    uint8_t sk[64], pk[32];
+    if (!mc_spore_version_valid(version)) {
+        return die("%s: not a version (MAJOR.MINOR.PATCH)", version);
+    }
+    if (load_key(key, sk, pk)) {
+        return 1;
+    }
+    size_t len = 0;
+    uint8_t *data = read_all(image, &len);
+    if (!data) {
+        memset(sk, 0, sizeof(sk));
+        return die("cannot read %s", image);
+    }
+    /* the ESP-IDF image starts with the magic byte 0xE9 */
+    if (len < 256 || data[0] != 0xE9) {
+        free(data);
+        memset(sk, 0, sizeof(sk));
+        return die("%s: not an ESP32 app image", image);
+    }
+    uint8_t h[32];
+    mc_sha256(data, len, h);
+    free(data);
+    char hex[65];
+    mc_hex_encode(h, sizeof(h), hex);
+    const char *file = strrchr(image, '/');
+    file = file ? file + 1 : image;
+    char json[512], path[1024];
+    int n = snprintf(json, sizeof(json),
+                     "{\"version\": \"%s\", \"abi\": \"%d.%d\", \"file\": \"%s\", \"size\": %zu, \"sha256\": \"%s\"}\n",
+                     version, MC_GATE_ABI_MAJOR, MC_GATE_ABI_MINOR, file, len, hex);
+    snprintf(path, sizeof(path), "%s/os.json", dir ? dir : ".");
+    if (n <= 0 || (size_t)n >= sizeof(json) || write_all(path, json, (size_t)n, false)) {
+        memset(sk, 0, sizeof(sk));
+        return die("cannot write %s", path);
+    }
+    char sig[130];
+    sign_hash(sk, json, (size_t)n, sig);
+    memset(sk, 0, sizeof(sk));
+    strcat(sig, "\n");
+    snprintf(path, sizeof(path), "%s/os.json.sig", dir ? dir : ".");
+    if (write_all(path, sig, 129, false)) {
+        return 1;
+    }
+    printf("%s/os.json: Mosscode %s, %zu bytes; put %s next to it\n", dir ? dir : ".", version, len, file);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 3 && strcmp(argv[1], "keygen") == 0) {
@@ -600,8 +653,12 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "info") == 0) {
         return cmd_info(argv[2]);
     }
+    if ((argc == 5 || argc == 6) && strcmp(argv[1], "os") == 0) {
+        return cmd_os(argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
+    }
     fprintf(stderr,
             "usage: spore keygen KEY | pack DIR [-o OUT] | sign KEY FILE | verify PUB FILE [SIG] |\n"
-            "       index --name N --key KEY --url-base URL --out DIR [--timestamp T] PKG... | info PKG\n");
+            "       index --name N --key KEY --url-base URL --out DIR [--timestamp T] PKG... | info PKG |\n"
+            "       os KEY IMAGE VERSION [DIR]\n");
     return 2;
 }

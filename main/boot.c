@@ -30,6 +30,8 @@
 #include "mc_mem.h"
 #include "mc_mesh.h"
 #include "mc_mtastic.h"
+#include "mc_net.h"
+#include "mc_ota.h"
 #include "mc_notify.h"
 #include "mc_pkg.h"
 #include "mc_settings.h"
@@ -85,6 +87,54 @@ static mc_err_t display_set_crisp(bool on)
         return MC_ERR_NOT_SUPPORTED;
     }
     return mc_display_set_crisp_text(on); /* redraws the screen */
+}
+
+static mc_err_t net_info(mc_gate_net_t *out)
+{
+    mc_net_info_t i;
+    mc_err_t err = mc_net_info(&i);
+    if (err != MC_OK) {
+        return err;
+    }
+    out->state = (uint8_t)i.state;
+    out->enabled = mc_net_enabled();
+    out->rssi = i.rssi;
+    out->time_synced = i.time_synced;
+    snprintf(out->ssid, sizeof(out->ssid), "%s", i.ssid);
+    snprintf(out->ip, sizeof(out->ip), "%s", i.ip);
+    return MC_OK;
+}
+
+static mc_err_t net_scan(mc_gate_net_ap_t *out, uint32_t max, uint32_t *count)
+{
+    mc_net_ap_t aps[MC_NET_SCAN_MAX];
+    size_t n = 0;
+    mc_err_t err = mc_net_scan(aps, max < MC_NET_SCAN_MAX ? max : MC_NET_SCAN_MAX, &n);
+    for (size_t i = 0; err == MC_OK && i < n; i++) {
+        memset(&out[i], 0, sizeof(out[i]));
+        snprintf(out[i].ssid, sizeof(out[i].ssid), "%s", aps[i].ssid);
+        out[i].rssi = aps[i].rssi;
+        out[i].secure = aps[i].secure;
+    }
+    *count = err == MC_OK ? (uint32_t)n : 0;
+    return err;
+}
+
+static mc_err_t ota_info(mc_gate_ota_t *out)
+{
+    mc_ota_info_t i;
+    mc_err_t err = mc_ota_info(&i);
+    if (err != MC_OK) {
+        return err;
+    }
+    _Static_assert((int)MC_GATE_OTA_FAILED == (int)MC_OTA_FAILED, "OTA states");
+    out->state = (uint8_t)i.state;
+    snprintf(out->current, sizeof(out->current), "%s", i.current);
+    snprintf(out->available, sizeof(out->available), "%s", i.available);
+    out->size = i.size;
+    out->done = i.done;
+    out->error = i.error;
+    return MC_OK;
 }
 
 static const char *plural_name(uint32_t n)
@@ -827,6 +877,7 @@ static mc_err_t pkg_add(const mc_app_manifest_t *m, uint32_t module_size, mc_pkg
 
 static mc_err_t pkg_remove(const char *app_id)
 {
+    mc_shell_end_paused(app_id, MC_SHELL_QUIT_TIMEOUT_MS + 500); /* a paused app is not in use */
     mc_err_t err = mc_shell_unregister(app_id);
     if (err == MC_OK || err == MC_ERR_NOT_FOUND) {
         mc_wasm_unregister(app_id);
@@ -1321,6 +1372,14 @@ void mc_boot(const mc_board_t *board)
     if (err != MC_OK) {
         MC_LOGE(TAG, "NFC: %s", mc_err_name(err));
     }
+    err = mc_net_init(); /* joins the stored network if WLAN is on */
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "network: %s", mc_err_name(err));
+    }
+    err = mc_ota_init(board ? board->catalog_keys : NULL, board ? board->catalog_key_count : 0, os_version());
+    if (err != MC_OK) {
+        MC_LOGE(TAG, "OS updates: %s", mc_err_name(err));
+    }
     for (size_t i = 0; i < OPTIONAL_N; i++) {
         const optional_app_t *o = &s_optional[i];
         if (installed(o) && o->start && (err = o->start()) != MC_OK) {
@@ -1424,6 +1483,17 @@ void mc_boot(const mc_board_t *board)
         .display_info = display_info,
         .display_set_mode = display_set_mode,
         .display_set_crisp = display_set_crisp,
+        .net_info = net_info,
+        .net_set_enabled = mc_net_set_enabled,
+        .net_scan = net_scan,
+        .net_connect = mc_net_connect,
+        .net_forget = mc_net_forget,
+        .net_get = mc_net_get_buf,
+        .ota_info = ota_info,
+        .ota_check = mc_ota_check,
+        .ota_install = mc_ota_install,
+        .ota_restart = mc_ota_restart,
+        .store_refresh = mc_pkg_store_refresh,
         .fs_writer_open = fs_writer_open,
         .fs_writer_append = fs_writer_append,
         .fs_writer_close = fs_writer_close,
