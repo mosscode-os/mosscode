@@ -31,13 +31,13 @@ Vor dem 16.12. bereitlegen:
 - [ ] USB-C-Datenkabel (kein reines Ladekabel) und ein Rechner mit ESP-IDF und `tools/device.sh`; Zugriff auf den seriellen Port (Gruppe `uucp`/`dialout`) vorab prüfen.
 - [ ] Zweites USB-Kabel und Netzteil bzw. Powerbank (geladen), zum Laden und Messen.
 - [ ] USB-Strommesser oder Multimeter für die Strommessungen (Ruhezustand, Betrieb, Funk, NFC-Feld).
-- [ ] microSD-Karte (FAT32) und Kartenleser; darauf `spores/dist/` als `/store/` (signierter Katalog) und, für den Leser, ein Buch in `/books/`. Eine zweite Karte zum Gegenprüfen.
+- [ ] microSD-Karte (FAT32) und Kartenleser; Karte einhängen und `tools/sd-card.sh MOUNTPUNKT` (Katalog aus `spores/dist/`, mit `--release` aus dem GitHub-Release) legt den signierten Katalog nach `/store/` und die Testbücher nach `/books/`. Eine zweite Karte zum Gegenprüfen.
 - [ ] Zweites LoRa-Gerät oder ein Repeater (MeshCore, EU-868-Voreinstellung wie im Netz am Kongress); für Meshtastic ein Gerät mit Meshtastic-Firmware (LongFast).
 - [ ] Telefon mit den Apps MeshCore und Meshtastic (zum Gegenprüfen von Nachrichten, Kanal-Links, QR-Codes).
 - [ ] NFC-Karten der genannten Typen: NTAG (213/215), MIFARE Classic 1K, ISO 15693 (ICODE/Bibliotheksetikett), eine leere NTAG; Android- und iPhone-Telefon für die Emulation.
 - [ ] Persönliche Daten fürs Namensschild (Name, Bilder) und die Sicherung der MeshCore-Identität an einem Ort, der nicht im Repo liegt.
 - [ ] Offline verfügbare Unterlagen: Schaltplan V0.6.2, PinMap, diese Liste, Link zur Werksfirmware (M5Burner).
-- [ ] Werkzeug für einen Notfall: Pinzette oder Draht für GPIO 0 (Download-Modus), falls das Flashen sonst nicht klappt.
+- [ ] Download-Modus von Hand kennen (laut M5-Doku): USB-Kabel dran, **Ein-Taste halten, bis die rote LED blinkt**, dann loslassen. GPIO 0 hängt am M5PM1 (`G0_BOOT_OUT`, Schaltplan V0.6.2); Pinzette oder Testpunkt sind nicht nötig.
 - [ ] Ersatz für den Kongress: Lanyard bzw. Hülle für das Gerät, Ladekabel, kleine Powerbank.
 
 ## Vorher
@@ -92,7 +92,7 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 ## 7. microSD (`mc_fs`, SDMMC 4 Bit)
 
 - [ ] Karte (FAT32) einstecken: Log `microSD …, … MiB` und `/sd -> /sdcard`. Ohne Karte: `no microSD card`.
-- [ ] Inhalt von `spores/dist/` nach `/store/` auf der Karte kopieren: Store zeigt den Katalog, Zähler lässt sich installieren und starten.
+- [ ] Karte mit `tools/sd-card.sh` vorbereiten (siehe oben): Store zeigt den Katalog, Zähler lässt sich installieren und starten.
 - [ ] **Kartenwechsel im Betrieb** (Task `sdcard`, TF_DET jede Sekunde): Karte ziehen → nach 1–2 s Log `microSD unmounted` und `microSD card removed`, Store-Apps verschwinden vom Startbildschirm (eine laufende bleibt, bis sie endet). Wieder einstecken → `microSD card inserted`, Apps und Sprachpaket sind zurück. Mehrmals schnell hintereinander: kein Absturz, keine doppelten Einträge.
 - [ ] Ohne Karte starten, MeshCore-Nachricht empfangen, dann Karte einstecken: der alte Verlauf von der Karte und die neue Nachricht sind beide da (`card back: messages merged`).
 
@@ -117,7 +117,7 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 
 ## 10. LoRa und MeshCore (`mc_drv_sx1262`, `mc_radio`, `mc_mesh`)
 
-- [ ] Log `sx1262: 869.618 MHz, BW 62.5 kHz, SF8 …` mit der TCXO-Spannung. Steht dort „trying without“, hat der Chip keinen TCXO an DIO3 (oder eine andere Spannung, 1,8 V probieren). `begin: -2` (Chip nicht gefunden): LORA_EN (PM1-GPIO2), Reset (IOE PYG10), NSS 41, BUSY 21 prüfen.
+- [ ] Log `sx1262: 869.618 MHz, BW 62.5 kHz, SF8 …` mit der TCXO-Spannung. Erwartet: TCXO 3,0 V, LDO-Regler, 140 mA Strombegrenzung, DIO2 als Antennenschalter, IOE PYG2 (`SX_ANT_SW`) high – so startet M5Stacks eigene Firmware das Modul (`M5PaperMono-UserDemo`, `main/hal/hal_lora.cpp`). Steht dort „trying without“, stimmt die TCXO-Spannung nicht. `begin: -2` (Chip nicht gefunden): LORA_EN (PM1-GPIO2), Reset (IOE PYG10), NSS 41, BUSY 21 prüfen.
 - [ ] Nachrichten → „Bekannt machen“: ein MeshCore-Gerät in der Nähe (Companion-App) sieht den Knoten „Mosscode-XXXX“.
 - [ ] Advert des anderen Geräts kommt an, Kontakt erscheint mit Hops.
 - [ ] Direktnachricht hin und zurück, Status „zugestellt“; öffentlicher Kanal in beide Richtungen.
@@ -214,15 +214,17 @@ Läuft statt MeshCore (Installieren im Store unter „Eingebaut“ tauscht die A
 
 ## Wenn etwas schiefgeht
 
+**Boot-Schutz (ab 0.38.1):** Stürzt microSD, Touch, LoRa oder NFC beim Start ab oder hängt länger als 15 s, startet das Gerät neu und lässt diesen Teil weg (Log: `… crashed or hung while starting: off until the device is switched off`). Aus- und wieder Einschalten versucht ihn erneut. Anzeige und Namensschild laufen so auch dann, wenn Funk oder NFC noch nicht gehen.
+
 - **Anzeige fehlerhaft, aber bedienbar** (verschobene Ausschnitte, Schlieren, Reste): Einstellungen → „Aktualisieren“ → „Ganz“ oder „Nur voll“. Ist die Anzeige gar nicht bedienbar: `partial_window = false` in `main/board_papermono.c` und neu flashen.
 - **Abstürze beim Start:** Nach 2 Abstürzen in 3 Starts startet Mosscode im abgesicherten Modus (keine Hintergrund-Apps). `tools/device.sh coredump` zeigt, wo es abstürzt.
-- **Mosscode startet gar nicht (Bootschleife):** Neu flashen geht trotzdem: `tools/device.sh flash` spricht den USB-Seriell/JTAG-Port des ESP32-S3 an, der in Hardware sitzt, und esptool setzt den Chip selbst in den Download-Modus. Klappt das nicht, den Download-Modus von Hand wählen: GPIO 0 beim Einschalten auf Masse (ob das PaperMono dafür eine Taste oder einen Testpunkt hat, im Schaltplan nachsehen; noch unbestätigt).
+- **Mosscode startet gar nicht (Bootschleife):** Neu flashen geht trotzdem: `tools/device.sh flash` spricht den USB-Seriell/JTAG-Port des ESP32-S3 an, der in Hardware sitzt, und esptool setzt den Chip selbst in den Download-Modus. Klappt das nicht (auch bei `tools/device.sh backup` mit der Werksfirmware möglich), den Download-Modus von Hand wählen: Ein-Taste halten, bis die rote LED blinkt (M5-Doku; GPIO 0 hängt am M5PM1).
 - **Zurück zur Werksfirmware:** die Sicherung zurückschreiben (`tools/device.sh restore DATEI`); ohne Sicherung über M5Burner (Link oben, Factory Reset).
 - **Zurück zu Launcher** (zum Vergleich, ob ein Fehler an der Hardware oder an Mosscode liegt): Launcher läuft auf dem PaperMono ab 2.9, Installation laut <https://github.com/bmorcelli/Launcher>.
 
 ## Plan B: Abgleich mit CrossPoint/FreeInk
 
-**Umgesetzt (01.12.2026, ungetestet):** Teil-Refresh weckt den Controller wie der Voll-Refresh (Soft-Reset `0x12`, RAM bleibt; `0x18`, `0x0C`, `0x01` neu, Funktion `wake`); 100 ms statt 10 ms nach EPD-Strom an; 500 µs Pause nach jedem I2C-Zugriff auf M5PM1 und M5IOE1; RX8130 `CONTROL1 |= 0x30` (CHGEN, INIEN); FT6336 `0x00 = 0x00`, `0xA4 = 0x00`. **Offen:** Grau-Reste im Teil-Refresh (Nr. 2, braucht Zustand des Glases im Treiber), Deep Sleep `0x03` statt `0x01`, IOE-Index 1 (LED oder Antennenschalter) und SD-Strom laut Schaltplan klären.
+**Umgesetzt (01.12.2026, ungetestet):** Teil-Refresh weckt den Controller wie der Voll-Refresh (Soft-Reset `0x12`, RAM bleibt; `0x18`, `0x0C`, `0x01` neu, Funktion `wake`); 100 ms statt 10 ms nach EPD-Strom an; 500 µs Pause nach jedem I2C-Zugriff auf M5PM1 und M5IOE1; RX8130 `CONTROL1 |= 0x30` (CHGEN, INIEN); FT6336 `0x00 = 0x00`, `0xA4 = 0x00`. **Offen:** Grau-Reste im Teil-Refresh (Nr. 2, braucht Zustand des Glases im Treiber), Deep Sleep `0x03` statt `0x01`. Laut Schaltplan V0.6.2 geklärt (05.12.2026): IOE-Index 1 (PYG2) ist `SX_ANT_SW`, SD-Strom ist PYG14 (`TF_EN`, Lastschalter AW35122 auf `TF_3V3_L3`); alle M5IOE1-Zuordnungen in `mc_board.h` stimmen.
 
 Verglichen mit [FreeInk](https://github.com/MarsTechHAN/freeink-sdk-mono) (FI, Stand `f5518c7`) und dem PaperMono-Fork von [CrossPoint](https://github.com/MarsTechHAN/crosspoint-reader-mono) (CP, Stand `87a191f`); beide laut Commits und Doku auf einem echten PaperMono abgestimmt. Beide stehen unter MIT: Übernehmen wir Code ins OS (GPL-3.0-or-later), gehört der Copyright-Hinweis (FI: „Copyright (c) 2026 FreeInk“, CP: „Copyright (c) 2025 Dave Allie“) samt MIT-Text mit in die Datei, wie bei den M5Stack-Teilen.
 
@@ -266,12 +268,12 @@ Dateien (Repo-Pfade): `Ssd1683Driver.cpp/.h` = FI `libs/display/FreeInkDisplay/s
 | Was | Mosscode | FreeInk/CP | Einschätzung |
 | --- | --- | --- | --- |
 | RTC RX8130 | Nur Flag lesen und Zeit setzen. | Setzt `CONTROL1` (0x1F) \|= `0x30` (CHGEN, INIEN: Laden und Umschalten auf Pufferung), Offset 0x30 = 0, `CONTROL0` = 0, Ereignis-Flags löschen; „passt zur Verdrahtung, wie M5Unified“ (`Rtc.cpp:107–123`). | **Wahrscheinlich Fehler:** ohne CHGEN/INIEN überlebt die Zeit das Ausschalten evtl. nicht (Schritt 6). Übernehmen. |
-| IOE-Pin Index 1 (PYG2) | `MC_IOE_LORA_ANT_SW`, blaue LED auf Index 8. | Blaue LED auf Index 1 („IO2“), grüne auf 7 (`PaperMonoBoard.cpp:21–27`). | **Widerspruch, Schaltplan prüfen.** Hat CP recht, leuchtet bei uns die blaue LED dauernd und der Antennenschalter wird nicht gesetzt. |
-| microSD-Strom | Nur wenn `TF_DET` (Index 0, aus der PinMap erschlossen) low meldet. | Schaltet SD-Strom (Index 13) immer ein, 20 ms, liest keine Kartenerkennung (`PaperMonoBoard.cpp:353–356`). Pull-ups an CMD/D0 zusätzlich per `gpio_pullup_en`, weil das Slot-Flag auf dem S3 oft nicht greift (`SdmmcBlockDevice.cpp:45–50`). | **Risiko:** stimmt `TF_DET` nicht, wird die Karte nie eingehängt. Ausweg: bei „keine Karte“ trotzdem einmal einschalten und versuchen. Pull-ups übernehmen. |
+| IOE-Pin Index 1 (PYG2) | `MC_IOE_LORA_ANT_SW`, blaue LED auf Index 8. | Blaue LED auf Index 1 („IO2“), grüne auf 7 (`PaperMonoBoard.cpp:21–27`). | **Geklärt (Schaltplan V0.6.2):** PYG2 = `PYB_LoRa_ANT_SW`, blaue LED = PYG9 (Index 8), grüne = PYG8 (Index 7). Mosscode stimmt, CP zählt anders. |
+| microSD-Strom | Nur wenn `TF_DET` (Index 0, aus der PinMap erschlossen) low meldet. | Schaltet SD-Strom (Index 13) immer ein, 20 ms, liest keine Kartenerkennung (`PaperMonoBoard.cpp:353–356`). Pull-ups an CMD/D0 zusätzlich per `gpio_pullup_en`, weil das Slot-Flag auf dem S3 oft nicht greift (`SdmmcBlockDevice.cpp:45–50`). | **Schaltplan V0.6.2:** `TF_DET` = PYG1 (Index 0), Kartenschalter gegen Masse, Erkennung über den internen Pull-up des M5IOE1 (Notiz im Schaltplan; setzt `mc_ioe_input(…, true, …)`) plus 1 MΩ; funktioniert also auch bei ausgeschaltetem SD-Strom. Pull-ups an CMD/D0 weiter übernehmen. |
 | Touch FT6336 | Chip-ID lesen, dann Punkte lesen. | Schreibt `0x00 = 0x00` (Arbeitsmodus) und `0xA4 = 0x00` (INT bleibt low, solange berührt) wie M5GFX (`InputManager.cpp:908–913`); 0x38, INT GPIO 4 low-aktiv. | **Einschätzung:** übernehmen; unser Wecken aus Light Sleep setzt auf einen INT-Pegel, nicht auf einen Puls. |
 | IOE-Adresse | Nur 0x4F. | 0x4F, sonst 0x6F („early bring-up units“) (`PaperMonoBoard.cpp:11–13`). | Optimierung: 0x6F als Ausweichadresse. |
-| PM1-Ein-Taste | Unberührt. | Setzt in `BTN_CFG_1` (0x49) Bit 0 (Neustart per Einzelklick aus), lässt den Download-Pfad an (`M5Pm1.h:186–197`). | **Einschätzung:** ohne das setzt ein kurzer Druck auf die Ein-Taste im Betrieb das Gerät zurück. Beim Bring-up testen. |
-| PM1 `PWR_CFG` (0x06) | Bits 0–2 an (Laden, DC-DC, LDO). | Löscht Bit 4 (rote Status-LED) beim Start (`PaperMonoBoard.cpp:187–189`), vor dem Abschalten Bit 3 und 4 (`:377–396`); nennt Bit 3 (BOOST_EN) den Aufwärtswandler des Frontlichts, setzt ihn auf dem PaperMono aber nirgends. | Unklar. Rote LED aus übernehmen; bleibt das Frontlicht dunkel, Bit 3 setzen. |
+| PM1-Ein-Taste | Unberührt. | Setzt in `BTN_CFG_1` (0x49) Bit 0 (Neustart per Einzelklick aus), lässt den Download-Pfad an (`M5Pm1.h:186–197`). | **Nicht übernehmen:** M5Stacks eigene Firmware schaltet Neustart per Einzelklick und Ausschalten per Doppelklick ausdrücklich ein (`M5PaperMono-UserDemo`, `hal_board.cpp`); Mosscode lässt die Register unberührt. |
+| PM1 `PWR_CFG` (0x06) | Bits 0–2 an (Laden, DC-DC, LDO). | Löscht Bit 4 (rote Status-LED) beim Start (`PaperMonoBoard.cpp:187–189`), vor dem Abschalten Bit 3 und 4 (`:377–396`); nennt Bit 3 (BOOST_EN) den Aufwärtswandler des Frontlichts, setzt ihn auf dem PaperMono aber nirgends. | Rote LED aus übernehmen. Bit 3 (BOOST) gehört laut M5Unified zum Mikrofon, nicht zum Frontlicht (M5GFX treibt das Frontlicht ohne BOOST). |
 | PM1 LDO-Haltung (0x07 Bit 5) | Beim Start an, vor dem Abschalten aus. | Nur für Wecken per Bewegungssensor; kostet Ruhestrom (`M5Pm1.h:315–319`). Das Gerät bleibt bei CP auch ohne sie an. | Harmlos, aber für „bleibt an“ offenbar nicht nötig. |
 | PM1 abschalten | Haltung aus, sofort `0x0C = 0xA1`. | 120 ms warten, dann `0xA1` (`M5Pm1.h:205–210`). | Kleine Pause übernehmen. |
 | PM1 Watchdog, I2C-Schlaf | 0x0A = 0, 0x09 = 0. | Gleich (`M5Pm1.h:116–128`). | Gleichwertig. |
@@ -279,20 +281,43 @@ Dateien (Repo-Pfade): `Ssd1683Driver.cpp/.h` = FI `libs/display/FreeInkDisplay/s
 | Tasten | GPIO 2/3, low-aktiv, Pull-up. | Gleich (`BoardConfig.h:805`). | Gleichwertig. |
 | Light Sleep | GPIO-Wecken auf 2, 3, 4. | Kein Gegenstück: CP schläft tief bzw. schaltet über den PM1 ab (Wecken per Taste oder PM1-GPIO 4). | Nichts zu übernehmen. |
 
+## Abgleich mit M5Stacks eigener Firmware (05.12.2026)
+
+Verglichen mit [M5PaperMono-UserDemo](https://github.com/m5stack/M5PaperMono-UserDemo) (MIT, läuft auf echter Hardware; die Treiber stecken in den dort gepinnten Bibliotheken M5GFX und M5Unified). Bestätigt: Pins, I2C-Adressen, alle M5IOE1-Zuordnungen, Ausrichtung (`flip_x = flip_y = false`, Bild aufrecht) und Touch ohne Tauschen oder Spiegeln, SD 4 Bit mit `TF_DET` über den IOE-Pull-up, Frontlicht, Akkuspannung, Tasten, Summer, Ausschalten.
+
+**Übernommen in 0.38.1 (ungetestet):**
+- LoRa: TCXO 3,0 V statt 1,6 V, LDO statt DC-DC, Strombegrenzung 140 mA (RadioLib setzt sonst 60 mA, zu wenig für 22 dBm), `SX_ANT_SW` high.
+- Start: 500 ms nach dem Einschalten warten, dann M5PM1 und M5IOE1 bis zu dreimal im Abstand von 150 ms ansprechen (vorher ein Versuch; ohne IOE gibt es weder Anzeige noch Touch).
+- M5PM1: Wecken über GPIO 0/4 aus und IRQ-Status löschen (die Werksfirmware lässt beim Ausschalten das Wecken per Bewegung an).
+- RX8130: `CONTROL0 = 0` (löscht STOP) und Offset `0x30 = 0`, wie M5Unified.
+- microSD: 300 ms nach `TF_EN` (vorher 20 ms). NFC: 50 ms nach `NFC_EN`, bis zu fünf Versuche, ob der Chip antwortet.
+- Lader-I2C (IOE PYG11) und Mikrofon (PYG12) beim Start auf low.
+- Ruhezustand: bis zu 1 s warten, bis der Finger weg ist (Touch-INT high), sonst weckt der noch liegende Finger sofort.
+- Boot-Schutz für microSD, Touch, LoRa und NFC (siehe „Wenn etwas schiefgeht“).
+
+**Offen, erst am Gerät entscheiden (Anzeige):**
+- Graustufen-Adressierung: M5GFX nutzt für alle Modi `0x11 = 0x01` (X vorwärts, Y rückwärts); wir im Voll-Refresh `0x02` (X rückwärts) mit `gray_flip_y = true`. Ist das Graustufenbild in 8-Pixel-Blöcken gespiegelt, auf die Adressierung des Schwarz-Weiß-Wegs (`0x03`) umstellen und `gray_flip_y = false`.
+- Booster-Softstart `0x0C`, letztes Byte: M5GFX `0x40`, wir (wie FreeInk/CrossPoint) `0x80`. Beide laufen auf Geräten.
+- SPI 40 MHz statt 20 MHz (bei M5 erprobt), Touch/RTC/NFC mit 400 kHz statt 100 kHz.
+- M5GFX schickt den Controller nie in den Deep Sleep, sondern schaltet nach 500 ms nur Analog und Takt ab (`0x22 = 0x03`, `0x20`); den Soft-Reset `0x12` vor jedem Refresh behalten (sonst vertauscht der Controller laut M5GFX auf jeder zweiten Seite hell- und dunkelgrau).
+- Ausweg für Grau und Schlieren: M5GFX nutzt auf dem PaperMono gar keine OTP-Waveforms, sondern vier eigene LUTs (MIT, `Panel_SSD1677.cpp`).
+
+**Sonst noch:** Es gibt eine Lite-Variante ohne LoRa und NFC; M5 erkennt sie daran, dass unter 0x50 kein NFC-Chip antwortet. Der Ladezustand ist über den IP2316 lesbar (IOE PYG11 high, 2 ms, I2C 0x75, Register `0xC7` Bit 7), die Annahme „lädt = am USB“ ist damit überholt (später umsetzen).
+
 ## Aus der Doku erschlossen, unbedingt prüfen
 
 | Was | Annahme | Quelle |
 | --- | --- | --- |
-| M5IOE1-Pins | Index = PYGn − 1 (EPD_PWR 2, EPD_RST 4 bestätigt durch M5-Beispiel) | M5-Beispiel, PinMap |
-| TP_RST, TP_PWR, TF_EN, TF_DET, LORA_RST, LORA_ANT_SW | aus der Spaltenreihenfolge der PinMap | PinMap (flach), Schaltplan prüfen |
+| M5IOE1-Pins | Index = PYGn − 1; alle Zuordnungen in `mc_board.h` stimmen mit dem Schaltplan V0.6.2 überein, PYG7 ist frei | Schaltplan V0.6.2 (geprüft 05.12.2026) |
+| TP_RST, TP_PWR, TF_EN, TF_DET, LORA_RST, LORA_ANT_SW | PYG6, PYG13, PYG14, PYG1, PYG10, PYG2 | Schaltplan V0.6.2 (geprüft) |
 | Gray-Modus-Spiegelung | RAM X läuft im Graumodus rückwärts | Kommentar im M5-Beispiel |
 | M5PM1 Schlafmodus | I2C-Schlaf abgeschaltet (Register 0x09) | M5PM1-Bibliothek |
 | IP2315 (Lader) | nicht dauerhaft am Bus lassen, PYG11 bleibt aus | M5Stack-Doku |
 | Wecken aus Light Sleep | FT6336-INT (GPIO 4) und Tasten (GPIO 2, 3) sind low-aktiv, Pull-ups intern; der Touch-Controller meldet im Ruhezustand eine Berührung per INT | Schaltplan, FT6336-Datenblatt (Modus „Monitor“) |
-| Ladezustand | Lader IP2315 nicht angebunden; „lädt“ heißt: am USB (PM1-Stromquelle 5VIN) mit eingeschaltetem Laden, auch bei vollem Akku | M5PM1-Bibliothek, Launcher |
+| Ladezustand | „lädt“ heißt bisher: am USB (PM1-Stromquelle 5VIN) mit eingeschaltetem Laden; genauer ginge es über den IP2316 (siehe Abgleich oben) | M5PM1-Bibliothek, Launcher, M5Unified |
 | Panel-Reset | 10 ms low, 10 ms high (Launcher: 8 ms/2 ms; GxEPD2 nennt 10 ms) | GxEPD2, Launcher |
 | Summer | passiver Piezo an GPIO 42, per PWM (LEDC) | Pinout |
-| SX1262 TCXO | 1,6 V an DIO3 wie bei MeshCore, sonst ohne TCXO | MeshCore-Standard, Schaltplan prüfen |
-| SX1262 Antennenpfad | DIO2 schaltet TX/RX, IOE PYG2 (LORA_ANT_SW) high | Annahme, Schaltplan prüfen |
+| SX1262 TCXO, Regler, Strom | 3,0 V an DIO3, LDO, 140 mA (ab OS 0.38.1; vorher 1,6 V, DC-DC, 60 mA) | M5Stack `M5PaperMono-UserDemo` `hal_lora.cpp` (MIT) |
+| SX1262 Antennenpfad | DIO2 schaltet TX/RX, IOE PYG2 (`SX_ANT_SW`) dauerhaft high | M5Stack `M5PaperMono-UserDemo` `hal_lora.cpp`, Schaltplan V0.6.2 |
 | SX1262 Strom | PM1-GPIO2 (LORA_EN) high schaltet das Modul ein | PinMap |
 | ST25R3916 | I2C 0x50, IRQ GPIO 6 steigende Flanke, Enable/Reset M5IOE1 PYG4 high, 3,3 V | M5-Doku PaperMono NFC, PinMap |

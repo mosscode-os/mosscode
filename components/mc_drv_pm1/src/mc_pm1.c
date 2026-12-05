@@ -19,6 +19,8 @@
 #define REG_GPIO_DRV   0x13 /* 1 = open drain */
 #define REG_GPIO_FUNC0 0x16 /* 2 bits per GPIO0..3: 00 GPIO, 11 special */
 #define REG_GPIO_FUNC1 0x17 /* GPIO4 */
+#define REG_WAKE_EN    0x18 /* [4:0] wake on GPIOn */
+#define REG_IRQ_GPIO   0x40 /* IRQ status, write 0 to clear: GPIO, system (0x41), button (0x42) */
 #define REG_VBAT_L     0x22
 #define REG_PWM0_L     0x30
 #define REG_PWM_FREQ_L 0x34
@@ -73,6 +75,7 @@ mc_err_t mc_pm1_init(mc_pm1_t *pm, i2c_master_bus_handle_t bus, uint8_t addr)
     uint8_t rev = 0;
     if (rd(pm, REG_SW_REV, &rev, 1) != MC_OK) {
         MC_LOGE(TAG, "no answer at 0x%02x", addr);
+        i2c_master_bus_rm_device(pm->dev); /* the board may try again */
         return MC_ERR_IO;
     }
     MC_LOGI(TAG, "M5PM1 firmware %u", rev);
@@ -85,6 +88,13 @@ mc_err_t mc_pm1_init(mc_pm1_t *pm, i2c_master_bus_handle_t bus, uint8_t addr)
     if (err == MC_OK) err = wr(pm, REG_WDT_CNT, 0);
     if (err == MC_OK) err = update(pm, REG_PWR_CFG, 0x07, 0x07);
     if (err == MC_OK) err = update(pm, REG_HOLD_CFG, 0x20, 0x20);
+    /* The PM1 keeps its registers on the battery: a previous firmware may
+     * have left waking on GPIO0/GPIO4 (motion) and pending IRQs. M5Stack's
+     * M5PaperMono-UserDemo clears both at every start. */
+    if (err == MC_OK) err = update(pm, REG_WAKE_EN, 0x11, 0x00);
+    for (uint8_t r = REG_IRQ_GPIO; err == MC_OK && r <= REG_IRQ_GPIO + 2; r++) {
+        err = wr(pm, r, 0);
+    }
     return err;
 }
 

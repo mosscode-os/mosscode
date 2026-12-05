@@ -66,6 +66,7 @@ mc_err_t mc_ioe_init(mc_ioe_t *ioe, i2c_master_bus_handle_t bus, uint8_t addr)
     uint8_t reg = REG_REV, rev = 0;
     if (i2c_master_transmit_receive(ioe->dev, &reg, 1, &rev, 1, TIMEOUT_MS) != ESP_OK) {
         MC_LOGE(TAG, "no answer at 0x%02x", addr);
+        i2c_master_bus_rm_device(ioe->dev); /* the board may try again */
         return MC_ERR_IO;
     }
     MC_LOGI(TAG, "M5IOE1 firmware %u", rev);

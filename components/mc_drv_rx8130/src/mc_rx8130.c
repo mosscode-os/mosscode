@@ -4,6 +4,7 @@
 #define REG_SEC   0x10 /* SEC MIN HOUR WEEK DAY MONTH YEAR, BCD; WEEK one-hot, bit 0 = Sunday */
 #define REG_FLAG  0x1D /* bit 1 VLF: voltage was too low, time invalid */
 #define REG_CTRL0 0x1E /* bit 6 STOP */
+#define REG_OFFSET 0x30 /* digital offset (clock trim) */
 #define REG_CTRL1 0x1F /* bit 5 INIEN (switch to the backup supply), bit 4 CHGEN (charge it) */
 #define CTRL1_BACKUP 0x30
 #define FLAG_VLF  0x02
@@ -55,6 +56,13 @@ mc_err_t mc_rx8130_init(mc_rx8130_t *r, i2c_master_bus_handle_t bus, uint8_t add
         if (wr(r, b, sizeof(b)) != MC_OK) {
             MC_LOGW(TAG, "backup supply not switched on");
         }
+    }
+    /* A previous firmware may have stopped the clock or trimmed it; M5Unified
+     * clears both at every start. No alarms or timers of the RTC are used. */
+    const uint8_t offset[2] = {REG_OFFSET, 0};
+    const uint8_t ctrl0[2] = {REG_CTRL0, 0};
+    if (wr(r, offset, sizeof(offset)) != MC_OK || wr(r, ctrl0, sizeof(ctrl0)) != MC_OK) {
+        MC_LOGW(TAG, "offset or control not cleared");
     }
     return MC_OK;
 }

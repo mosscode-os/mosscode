@@ -17,8 +17,10 @@ typedef struct {
     /** Hardware reset, e.g. through an IO expander (level false: in reset). Optional. */
     void (*reset)(void *ctx, bool level);
     void *ctx;
-    float tcxo_volts;    /* TCXO on DIO3; 0 for a crystal. Tried 0 too if the first fails. */
-    bool dio2_rf_switch; /* DIO2 drives the antenna switch */
+    float tcxo_volts;       /* TCXO on DIO3; 0 for a crystal. Tried 0 too if the first fails. */
+    bool dio2_rf_switch;    /* DIO2 drives the antenna switch */
+    bool regulator_ldo;     /* LDO instead of the DC-DC regulator (module without DC-DC inductor) */
+    float current_limit_ma; /* PA over-current limit; 0 keeps RadioLib's 60 mA, too low for 22 dBm */
 } mc_sx1262_config_t;
 
 typedef struct {

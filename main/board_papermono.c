@@ -7,6 +7,8 @@
 #include "board_papermono.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
+#include "esp_attr.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "driver/spi_master.h"
 #include "esp_sleep.h"
@@ -45,6 +47,71 @@ static const char *TAG = "board";
 static mc_ioe_t s_ioe;
 static mc_pm1_t s_pm1;
 static mc_rx8130_t s_rtc;
+
+/* ---- Boot guard ------------------------------------------------------------
+ * The drivers have not run on hardware yet. A part that crashes or hangs while
+ * it starts must not take the whole device (and the name badge) with it: the
+ * part being started is kept in RTC memory, a timer restarts a hung start, and
+ * after such a reset the part stays off. RTC memory survives resets but not
+ * switching off, so off and on again tries every part once more. */
+
+typedef enum { PART_NONE = 0, PART_SD, PART_TOUCH, PART_LORA, PART_NFC, PART_COUNT } part_t;
+
+static const char *const PART_NAME[PART_COUNT] = {"", "microSD", "touch", "LoRa", "NFC"};
+#define GUARD_MAGIC     0x4D435347u /* "MCSG" */
+#define GUARD_HANG_US   (15 * 1000 * 1000)
+
+static RTC_NOINIT_ATTR uint32_t s_guard_magic;
+static RTC_NOINIT_ATTR uint32_t s_guard_part; /* part being started, PART_NONE between starts */
+static RTC_NOINIT_ATTR uint32_t s_guard_off;  /* bit per part that is off */
+static esp_timer_handle_t s_guard_timer;
+
+static void guard_hung(void *arg)
+{
+    (void)arg;
+    esp_restart(); /* s_guard_part names the part; it stays off after the restart */
+}
+
+static void guard_init(void)
+{
+    if (esp_reset_reason() == ESP_RST_POWERON || s_guard_magic != GUARD_MAGIC) {
+        s_guard_magic = GUARD_MAGIC;
+        s_guard_off = 0;
+    } else if (s_guard_part > PART_NONE && s_guard_part < PART_COUNT) {
+        s_guard_off |= 1u << s_guard_part;
+    }
+    s_guard_part = PART_NONE;
+    for (int p = PART_NONE + 1; p < PART_COUNT; p++) {
+        if (s_guard_off & (1u << p)) {
+            MC_LOGE(TAG, "%s crashed or hung while starting: off until the device is switched off", PART_NAME[p]);
+        }
+    }
+    const esp_timer_create_args_t args = {.callback = guard_hung, .name = "guard"};
+    if (esp_timer_create(&args, &s_guard_timer) != ESP_OK) {
+        s_guard_timer = NULL;
+    }
+}
+
+/* False if the part is off; otherwise watches its start until guard_end(). */
+static bool guard_begin(part_t part)
+{
+    if (s_guard_off & (1u << part)) {
+        return false;
+    }
+    s_guard_part = part;
+    if (s_guard_timer) {
+        esp_timer_start_once(s_guard_timer, GUARD_HANG_US);
+    }
+    return true;
+}
+
+static void guard_end(void)
+{
+    if (s_guard_timer) {
+        esp_timer_stop(s_guard_timer);
+    }
+    s_guard_part = PART_NONE;
+}
 
 /* Keeps a time set by hand or by the network across power off. */
 static mc_err_t rtc_write(const mc_datetime_t *dt)
@@ -178,6 +245,11 @@ static bool power_sleep(void *ctx, uint32_t max_ms)
 {
     (void)ctx;
     static const int pins[] = {MC_BOARD_TOUCH_INT, MC_BOARD_KEY_A, MC_BOARD_KEY_B};
+    /* A finger still on the glass holds the touch INT low and would wake us
+     * at once (M5PaperMono-UserDemo waits for it to go high, too). */
+    for (int i = 0; i < 40 && gpio_get_level(MC_BOARD_TOUCH_INT) == 0; i++) {
+        vTaskDelay(pdMS_TO_TICKS(25));
+    }
     for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
         gpio_wakeup_enable(pins[i], GPIO_INTR_LOW_LEVEL);
     }
@@ -237,8 +309,12 @@ static const mc_sx1262_config_t s_lora_cfg = {
     .pin_busy = MC_BOARD_LORA_BUSY,
     .pin_dio1 = MC_BOARD_LORA_IRQ,
     .reset = lora_reset,
-    .tcxo_volts = 1.6f,
+    /* Stamp LoRa-1262 as in M5Stack's M5PaperMono-UserDemo (main/hal/hal_lora.cpp, MIT):
+     * TCXO 3.0 V, LDO regulator, DIO2 as RF switch, 140 mA current limit. */
+    .tcxo_volts = 3.0f,
     .dio2_rf_switch = true,
+    .regulator_ldo = true,
+    .current_limit_ma = 140.0f,
 };
 
 static mc_err_t lora_start(void *ctx, const mc_radio_config_t *c)
@@ -253,7 +329,12 @@ static mc_err_t lora_start(void *ctx, const mc_radio_config_t *c)
         .sync_word = c->sync_word ? c->sync_word : MC_RADIO_SYNC_PRIVATE,
         .preamble = c->preamble,
     };
-    return mc_sx1262_start(&s_lora_cfg, &l);
+    if (!guard_begin(PART_LORA)) {
+        return MC_ERR_NOT_SUPPORTED;
+    }
+    mc_err_t err = mc_sx1262_start(&s_lora_cfg, &l);
+    guard_end();
+    return err;
 }
 
 static int lora_recv(void *ctx, uint8_t *buf, int size, float *rssi, float *snr)
@@ -284,7 +365,7 @@ static bool lora_receiving(void *ctx)
 static void lora_init(void)
 {
     mc_pm1_output(&s_pm1, MC_PM1_LORA_EN, true);
-    mc_ioe_output(&s_ioe, MC_IOE_LORA_ANT_SW, true); /* level not yet checked */
+    mc_ioe_output(&s_ioe, MC_IOE_LORA_ANT_SW, true); /* high, as in M5Stack's M5PaperMono-UserDemo */
     mc_ioe_output(&s_ioe, MC_IOE_LORA_RST, true);
     vTaskDelay(pdMS_TO_TICKS(10));
     s_lora = (mc_radio_backend_t){
@@ -373,10 +454,22 @@ static void nfc_emulate_stop(void *ctx)
 /* Chip on through the IO expander, then the driver checks it. */
 static void nfc_init(void)
 {
+    if (!guard_begin(PART_NFC)) {
+        return;
+    }
     mc_ioe_output(&s_ioe, MC_IOE_NFC_EN, true);
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(50)); /* M5PaperMono-UserDemo: 50 ms, then up to 5 tries 20 ms apart */
     mc_st25r3916_config_t cfg = {.bus = mc_board_i2c_bus(), .addr = MC_BOARD_ADDR_NFC, .pin_irq = MC_BOARD_NFC_IRQ};
-    if (mc_st25r3916_init(&cfg) != MC_OK) {
+    bool answers = false;
+    for (int i = 0; i < 5 && !answers; i++) {
+        if (i > 0) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        answers = i2c_master_probe(cfg.bus, MC_BOARD_ADDR_NFC, 50) == ESP_OK;
+    }
+    mc_err_t err = answers ? mc_st25r3916_init(&cfg) : MC_ERR_NOT_FOUND; /* init only once: it cannot be undone */
+    guard_end();
+    if (err != MC_OK) {
         MC_LOGE(TAG, "no NFC");
         mc_ioe_output(&s_ioe, MC_IOE_NFC_EN, false);
         return;
@@ -465,7 +558,7 @@ static bool sd_present(void)
 static bool sd_mount(void)
 {
     mc_ioe_output(&s_ioe, MC_IOE_TF_PWR, true);
-    vTaskDelay(pdMS_TO_TICKS(20));
+    vTaskDelay(pdMS_TO_TICKS(300)); /* as M5Stack's M5PaperMono-UserDemo */
     return mc_fs_mount_sd() == MC_OK;
 }
 
@@ -498,6 +591,9 @@ static void sd_task(void *arg)
         }
         s_sd_in = now;
         if (now) {
+            if (s_guard_off & (1u << PART_SD)) {
+                continue; /* crashed at a start: the boot guard keeps it off */
+            }
             if (!sd_mount()) {
                 mc_ioe_output(&s_ioe, MC_IOE_TF_PWR, false);
                 continue; /* unreadable: stays out until it is put in again */
@@ -519,8 +615,28 @@ const mc_board_t *mc_board_papermono_init(void)
         return NULL;
     }
     i2c_master_bus_handle_t bus = mc_board_i2c_bus();
-    s_has_ioe = mc_ioe_init(&s_ioe, bus, MC_BOARD_ADDR_IOE) == MC_OK;
-    s_has_pm1 = mc_pm1_init(&s_pm1, bus, MC_BOARD_ADDR_PM1) == MC_OK;
+    /* M5PaperMono-UserDemo waits 500 ms after power-up for the IO expander
+     * and the power IC, then tries both up to 3 times, 150 ms apart. */
+    int64_t up_ms = esp_timer_get_time() / 1000;
+    if (up_ms < 500) {
+        vTaskDelay(pdMS_TO_TICKS(500 - up_ms));
+    }
+    for (int i = 0; i < 3 && !(s_has_ioe && s_has_pm1); i++) {
+        if (i > 0) {
+            vTaskDelay(pdMS_TO_TICKS(150));
+        }
+        if (!s_has_pm1) {
+            s_has_pm1 = mc_pm1_init(&s_pm1, bus, MC_BOARD_ADDR_PM1) == MC_OK;
+        }
+        if (!s_has_ioe) {
+            s_has_ioe = mc_ioe_init(&s_ioe, bus, MC_BOARD_ADDR_IOE) == MC_OK;
+        }
+    }
+    if (s_has_ioe) {
+        /* defined levels: charger off the I2C bus (M5Unified), microphone off (unused) */
+        mc_ioe_output(&s_ioe, MC_IOE_CHG_I2C, false);
+        mc_ioe_output(&s_ioe, MC_IOE_PDM_PWR, false);
+    }
 
     /* RTC: local time survives power off */
     if (mc_rx8130_init(&s_rtc, bus, MC_BOARD_ADDR_RTC) == MC_OK) {
@@ -537,9 +653,16 @@ const mc_board_t *mc_board_papermono_init(void)
     s_board.catalog_key_count = MC_CATALOG_KEY_COUNT;
 
     mc_fs_mount_flash(); /* internal, needs no IO expander */
+    guard_init();
     if (s_has_ioe) {
-        sd_init();
-        s_has_touch = touch_init();
+        if (guard_begin(PART_SD)) {
+            sd_init();
+            guard_end();
+        }
+        if (guard_begin(PART_TOUCH)) {
+            s_has_touch = touch_init();
+            guard_end();
+        }
         if (epd_init()) {
             s_panel = (mc_display_panel_t){.refresh = epd_refresh, .partial_gray = false};
             s_board.panel = &s_panel;

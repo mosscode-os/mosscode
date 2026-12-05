@@ -58,10 +58,10 @@ bool start_rx()
     return true;
 }
 
-int16_t begin(const mc_sx1262_lora_t *l, float tcxo)
+int16_t begin(const mc_sx1262_lora_t *l, float tcxo, bool ldo)
 {
     uint8_t sync = l->sync_word ? l->sync_word : RADIOLIB_SX126X_SYNC_WORD_PRIVATE;
-    return g_radio->begin(l->freq_mhz, l->bw_khz, l->sf, l->cr, sync, l->tx_dbm, l->preamble, tcxo, false);
+    return g_radio->begin(l->freq_mhz, l->bw_khz, l->sf, l->cr, sync, l->tx_dbm, l->preamble, tcxo, ldo);
 }
 
 } // namespace
@@ -82,15 +82,18 @@ extern "C" mc_err_t mc_sx1262_start(const mc_sx1262_config_t *cfg, const mc_sx12
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     float tcxo = cfg->tcxo_volts;
-    int16_t err = begin(lora, tcxo);
+    int16_t err = begin(lora, tcxo, cfg->regulator_ldo);
     if ((err == RADIOLIB_ERR_SPI_CMD_FAILED || err == RADIOLIB_ERR_SPI_CMD_INVALID) && tcxo > 0.0f) {
         MC_LOGW(TAG, "begin with TCXO %.1f V: %d, trying without", (double)tcxo, err);
         tcxo = 0.0f;
-        err = begin(lora, tcxo);
+        err = begin(lora, tcxo, cfg->regulator_ldo);
     }
     if (err != RADIOLIB_ERR_NONE) {
         MC_LOGE(TAG, "begin: %d", err);
         return MC_ERR_IO;
+    }
+    if (cfg->current_limit_ma > 0.0f && g_radio->setCurrentLimit(cfg->current_limit_ma) != RADIOLIB_ERR_NONE) {
+        MC_LOGW(TAG, "current limit %.0f mA not set", (double)cfg->current_limit_ma);
     }
     g_radio->setCRC(1);
     if (cfg->dio2_rf_switch) {
