@@ -7,6 +7,9 @@
  * (GPL-3.0-or-later, https://github.com/ZinggJM/GxEPD2) in the version for
  * the SSD1677 800 x 480 panel that the Launcher firmware uses on the
  * PaperMono (bmorcelli/DisplayDrivers, GxEPD2_426_SEEED_GDEQ0426T82).
+ * Optional look-up tables for the full refresh from M5GFX (LovyanGFX, FreeBSD
+ * license, see mc_ssd1677_lut.h); the gray mask for partial refreshes after
+ * FreeInk's model of the glass (MIT).
  */
 #include <string.h>
 
@@ -17,6 +20,7 @@
 #include "freertos/task.h"
 #include "mc_log.h"
 #include "mc_ssd1677.h"
+#include "mc_ssd1677_lut.h"
 
 /* Controller frame: 800 x 480, rows of 100 bytes, RAM X = OS y, RAM Y = OS x. */
 #define CTRL_W 800
@@ -37,6 +41,31 @@
 #define CMD_RAM_Y_COUNTER  0x4F
 
 #define BUSY_TIMEOUT_MS 15000
+
+/* Planes in cfg.work (MC_SSD1677_PLANE_BYTES each, controller layout of the
+ * black-and-white addressing unless noted). */
+#define P_MONO  0 /* the black-and-white picture being sent */
+#define P_GRAY1 1 /* gray planes of a full refresh (RAM 0x24, 0x26); P_GRAY1 is scratch otherwise */
+#define P_GRAY2 2
+#define P_SHOWN 3 /* what RAM 2 holds: the black-and-white picture on the glass */
+#define P_MASK  4 /* pixels a full refresh left gray on the glass (1 = gray) */
+
+static inline uint8_t *plane(const mc_ssd1677_t *d, int i)
+{
+    return d->cfg.work + (size_t)i * MC_SSD1677_PLANE_BYTES;
+}
+
+static inline uint8_t booster_end(const mc_ssd1677_t *d)
+{
+    return d->cfg.booster_m5 ? 0x40 : 0x80;
+}
+
+/* Gray planes in the black-and-white addressing: always with a look-up table
+ * (M5GFX addresses all modes alike), or when chosen. */
+static inline bool gray_mono_addr(const mc_ssd1677_t *d)
+{
+    return d->cfg.gray_mono_addr || d->cfg.wave != MC_SSD1677_WAVE_OTP;
+}
 
 static const char *TAG = "mc_ssd1677";
 
@@ -126,7 +155,7 @@ static inline void locate(const mc_ssd1677_t *d, int x, int y, bool gray, size_t
 {
     int ram_y = d->cfg.flip_x ? CTRL_H - 1 - x : x;
     int ram_x = d->cfg.flip_y ? CTRL_W - 1 - y : y;
-    if (gray && d->cfg.gray_flip_y) {
+    if (gray && d->cfg.gray_flip_y && !gray_mono_addr(d)) {
         ram_x = CTRL_W - 1 - ram_x;
     }
     *byte = (size_t)ram_y * ROW_BYTES + (size_t)(ram_x >> 3);
@@ -156,8 +185,8 @@ static void make_mono(mc_ssd1677_t *d, const uint8_t *fb)
 /* Two planes for the 4-gray waveform: white 00, light 10, dark 01, black 11. */
 static void make_gray(mc_ssd1677_t *d, const uint8_t *fb)
 {
-    uint8_t *p1 = d->cfg.work + MC_SSD1677_PLANE_BYTES;
-    uint8_t *p2 = p1 + MC_SSD1677_PLANE_BYTES;
+    uint8_t *p1 = plane(d, P_GRAY1);
+    uint8_t *p2 = plane(d, P_GRAY2);
     memset(p1, 0, 2 * MC_SSD1677_PLANE_BYTES);
     for (int y = 0; y < MC_SSD1677_H; y++) {
         for (int x = 0; x < MC_SSD1677_W; x++) {
@@ -167,6 +196,27 @@ static void make_gray(mc_ssd1677_t *d, const uint8_t *fb)
             locate(d, x, y, true, &b, &m);
             if (g == 0 || g == 2) p1[b] |= m; /* black, light */
             if (g == 0 || g == 1) p2[b] |= m; /* black, dark */
+        }
+    }
+}
+
+/* After a full refresh: which pixels are gray on the glass now. */
+static void make_mask(mc_ssd1677_t *d, const uint8_t *fb)
+{
+    uint8_t *mask = plane(d, P_MASK);
+    memset(mask, 0, MC_SSD1677_PLANE_BYTES);
+    if (!d->cfg.gray_mask) {
+        return;
+    }
+    for (int y = 0; y < MC_SSD1677_H; y++) {
+        for (int x = 0; x < MC_SSD1677_W; x++) {
+            unsigned g = gray_at(fb, x, y);
+            if (g == 1 || g == 2) {
+                size_t b;
+                uint8_t m;
+                locate(d, x, y, false, &b, &m);
+                mask[b] |= m;
+            }
         }
     }
 }
@@ -253,8 +303,8 @@ static mc_err_t wake(mc_ssd1677_t *d)
         return err;
     }
     REG(d, 0x18, 0x80);                         /* internal temperature sensor */
-    REG(d, 0x0C, 0xAE, 0xC7, 0xC3, 0xC0, 0x80); /* booster soft start */
-    REG(d, 0x01, 0xDF, 0x01, 0x02);             /* 480 gate lines */
+    REG(d, 0x0C, 0xAE, 0xC7, 0xC3, 0xC0, booster_end(d)); /* booster soft start */
+    REG(d, 0x01, 0xDF, 0x01, 0x02);                       /* 480 gate lines */
     return MC_OK;
 out:
     end(d);
@@ -290,32 +340,70 @@ static mc_err_t load_baseline(mc_ssd1677_t *d)
     }
     end(d);
     d->baseline = err == MC_OK;
+    if (d->baseline) {
+        memcpy(plane(d, P_SHOWN), plane(d, P_MONO), MC_SSD1677_PLANE_BYTES);
+    }
     return err == MC_OK ? deep_sleep(d) : err;
+}
+
+/* RAM window and counters for a gray plane; set before each plane, so both
+ * start at the first pixel. */
+static mc_err_t set_window_gray(mc_ssd1677_t *d)
+{
+    if (gray_mono_addr(d)) {
+        return set_window_full(d);
+    }
+    mc_err_t err = MC_OK;
+    REG(d, CMD_DATA_ENTRY, 0x02); /* X decreases, Y increases (gray mode of the OTP example) */
+    REG(d, CMD_RAM_X_RANGE, (CTRL_W - 1) & 0xFF, (CTRL_W - 1) >> 8, 0x00, 0x00);
+    REG(d, CMD_RAM_Y_RANGE, 0x00, 0x00, (CTRL_H - 1) & 0xFF, (CTRL_H - 1) >> 8);
+    REG(d, CMD_RAM_X_COUNTER, (CTRL_W - 1) & 0xFF, (CTRL_W - 1) >> 8);
+    REG(d, CMD_RAM_Y_COUNTER, 0x00, 0x00);
+out:
+    return err;
+}
+
+/* Loads a look-up table: 105 bytes waveform, then the voltages (M5GFX send_lut). */
+static mc_err_t send_lut(mc_ssd1677_t *d, const uint8_t lut[110])
+{
+    mc_err_t err = reg(d, 0x32, lut, 105);
+    if (err == MC_OK) err = reg(d, 0x03, &lut[105], 1); /* VGH */
+    if (err == MC_OK) err = reg(d, 0x04, &lut[106], 3); /* VSH1, VSH2, VSL */
+    if (err == MC_OK) err = reg(d, 0x2C, &lut[109], 1); /* VCOM */
+    return err;
 }
 
 mc_err_t mc_ssd1677_full(mc_ssd1677_t *d, const uint8_t *fb)
 {
     make_gray(d, fb);
     hardware_reset(d);
-    mc_err_t err = soft_reset(d);
+    mc_err_t err = soft_reset(d); /* also the even RAM face M5GFX relies on for mode 1 */
     if (err != MC_OK || (err = begin(d)) != MC_OK) {
         return err;
     }
-    REG(d, 0x0C, 0xAE, 0xC7, 0xC3, 0xC0, 0x80);
-    REG(d, 0x01, 0xDF, 0x01, 0x02);
-    REG(d, CMD_DATA_ENTRY, 0x02); /* X decreases, Y increases (gray mode) */
-    REG(d, CMD_RAM_X_RANGE, (CTRL_W - 1) & 0xFF, (CTRL_W - 1) >> 8, 0x00, 0x00);
-    REG(d, CMD_RAM_Y_RANGE, 0x00, 0x00, (CTRL_H - 1) & 0xFF, (CTRL_H - 1) >> 8);
-    REG(d, CMD_RAM_X_COUNTER, (CTRL_W - 1) & 0xFF, (CTRL_W - 1) >> 8);
-    REG(d, CMD_RAM_Y_COUNTER, 0x00, 0x00);
-    REG(d, 0x3C, 0x01);
     REG(d, 0x18, 0x80);
-    REG(d, 0x1A, 0x5A); /* gray mode temperature value */
-    if ((err = reg(d, CMD_WRITE_RAM_1, d->cfg.work + MC_SSD1677_PLANE_BYTES, MC_SSD1677_PLANE_BYTES)) != MC_OK ||
-        (err = reg(d, CMD_WRITE_RAM_2, d->cfg.work + 2 * MC_SSD1677_PLANE_BYTES, MC_SSD1677_PLANE_BYTES)) != MC_OK) {
+    REG(d, 0x0C, 0xAE, 0xC7, 0xC3, 0xC0, booster_end(d));
+    REG(d, 0x01, 0xDF, 0x01, 0x02);
+    REG(d, 0x3C, 0x01);
+    if (d->cfg.wave == MC_SSD1677_WAVE_OTP) {
+        REG(d, 0x1A, 0x5A); /* gray mode temperature value */
+    }
+    if ((err = set_window_gray(d)) != MC_OK ||
+        (err = reg(d, CMD_WRITE_RAM_1, plane(d, P_GRAY1), MC_SSD1677_PLANE_BYTES)) != MC_OK ||
+        (err = set_window_gray(d)) != MC_OK ||
+        (err = reg(d, CMD_WRITE_RAM_2, plane(d, P_GRAY2), MC_SSD1677_PLANE_BYTES)) != MC_OK) {
         goto out;
     }
-    REG(d, CMD_UPDATE_CTRL, 0xD7); /* built-in 4-gray waveform */
+    if (d->cfg.wave == MC_SSD1677_WAVE_OTP) {
+        REG(d, CMD_UPDATE_CTRL, 0xD7); /* built-in 4-gray waveform */
+    } else {
+        err = send_lut(d, d->cfg.wave == MC_SSD1677_WAVE_TEXT ? mc_ssd1677_lut_text : mc_ssd1677_lut_quality);
+        if (err != MC_OK) {
+            goto out;
+        }
+        REG(d, CMD_DISPLAY_UPDATE, 0x00);
+        REG(d, CMD_UPDATE_CTRL, 0xC7); /* mode 1 with the loaded table, analog on and off */
+    }
     err = cmd(d, CMD_MASTER_ACT);
 out:
     end(d);
@@ -324,6 +412,7 @@ out:
     }
     d->baseline = false; /* gray RAM content is no base for partials */
     if (err == MC_OK) {
+        make_mask(d, fb);
         make_mono(d, fb);
         err = load_baseline(d);
     }
@@ -363,12 +452,42 @@ out:
 }
 
 /* Writes the window of a plane into RAM 1 (current) or RAM 2 (previous). */
-static mc_err_t write_window(mc_ssd1677_t *d, uint8_t ram, int bx0, int bx1, int ry0, int ry1)
+static mc_err_t write_window(mc_ssd1677_t *d, uint8_t ram, const uint8_t *src, int bx0, int bx1, int ry0, int ry1)
 {
     mc_err_t err = set_window(d, bx0, bx1, ry0, ry1);
     if (err == MC_OK) err = cmd(d, ram);
-    if (err == MC_OK) err = send_window(d, d->cfg.work, bx0, bx1, ry0, ry1);
+    if (err == MC_OK) err = send_window(d, src, bx0, bx1, ry0, ry1);
     return err;
+}
+
+/* Gray on the glass inside the window: the OTP partial waveform only drives
+ * pixels whose RAM 1 and RAM 2 bits differ, so a gray pixel whose dot-pattern
+ * value already equals the target would stay gray. For those pixels RAM 2
+ * gets the opposite of the target (in P_GRAY1); true if there are any. */
+static bool make_drive_plane(mc_ssd1677_t *d, int bx0, int bx1, int ry0, int ry1)
+{
+    const uint8_t *mask = plane(d, P_MASK), *target = plane(d, P_MONO), *shown = plane(d, P_SHOWN);
+    uint8_t *out = plane(d, P_GRAY1);
+    bool any = false;
+    for (int y = ry0; y <= ry1; y++) {
+        for (int b = bx0; b <= bx1; b++) {
+            size_t i = (size_t)y * ROW_BYTES + (size_t)b;
+            out[i] = (uint8_t)((shown[i] & ~mask[i]) | (~target[i] & mask[i]));
+            any |= mask[i] != 0;
+        }
+    }
+    return any;
+}
+
+/* After a partial refresh the window shows the target: RAM 2 and P_SHOWN
+ * hold it, and nothing in it is gray any more. */
+static void window_done(mc_ssd1677_t *d, int bx0, int bx1, int ry0, int ry1)
+{
+    for (int y = ry0; y <= ry1; y++) {
+        size_t i = (size_t)y * ROW_BYTES + (size_t)bx0, n = (size_t)(bx1 - bx0 + 1);
+        memcpy(plane(d, P_SHOWN) + i, plane(d, P_MONO) + i, n);
+        memset(plane(d, P_MASK) + i, 0, n);
+    }
 }
 
 mc_err_t mc_ssd1677_partial(mc_ssd1677_t *d, const uint8_t *fb, int x, int y, int w, int h)
@@ -389,8 +508,12 @@ mc_err_t mc_ssd1677_partial(mc_ssd1677_t *d, const uint8_t *fb, int x, int y, in
         d->baseline = false;
         return err;
     }
-    REG(d, 0x3C, 0x80); /* border floats during partial refresh */
-    if ((err = write_window(d, CMD_WRITE_RAM_1, bx0, bx1, ry0, ry1)) != MC_OK) {
+    REG(d, 0x3C, 0x80); /* border: VCOM level during partial refresh */
+    if (d->cfg.gray_mask && make_drive_plane(d, bx0, bx1, ry0, ry1) &&
+        (err = write_window(d, CMD_WRITE_RAM_2, plane(d, P_GRAY1), bx0, bx1, ry0, ry1)) != MC_OK) {
+        goto out;
+    }
+    if ((err = write_window(d, CMD_WRITE_RAM_1, plane(d, P_MONO), bx0, bx1, ry0, ry1)) != MC_OK) {
         goto out;
     }
     REG(d, CMD_DISPLAY_UPDATE, 0x00);
@@ -405,13 +528,14 @@ out:
      * other: the window goes into RAM 2 too, or a pixel that changed now is
      * not driven back the next time (GxEPD2 "writeImageAgain"). */
     if (err == MC_OK && (err = begin(d)) == MC_OK) {
-        err = write_window(d, CMD_WRITE_RAM_2, bx0, bx1, ry0, ry1);
+        err = write_window(d, CMD_WRITE_RAM_2, plane(d, P_MONO), bx0, bx1, ry0, ry1);
         end(d);
     }
     if (err != MC_OK) {
         d->baseline = false; /* RAM 2 is unknown: the next refresh is a full one */
         return err;
     }
+    window_done(d, bx0, bx1, ry0, ry1);
     return deep_sleep(d);
 }
 
@@ -451,7 +575,7 @@ mc_err_t mc_ssd1677_init(mc_ssd1677_t *d, const mc_ssd1677_config_t *cfg)
     }
     spi_device_interface_config_t dev = {
         .mode = 0,
-        .clock_speed_hz = 20 * 1000 * 1000,
+        .clock_speed_hz = (cfg->spi_mhz > 0 ? cfg->spi_mhz : 20) * 1000 * 1000,
         .spics_io_num = -1, /* CS by hand: one frame spans many transactions */
         .flags = SPI_DEVICE_HALFDUPLEX,
         .queue_size = 1,
@@ -468,7 +592,8 @@ mc_err_t mc_ssd1677_init(mc_ssd1677_t *d, const mc_ssd1677_config_t *cfg)
     mc_err_t err = wait_ready(d);
     if (err == MC_OK) {
         /* White base without a visible refresh: the first update can be partial. */
-        memset(d->cfg.work, 0xFF, MC_SSD1677_PLANE_BYTES);
+        memset(plane(d, P_MONO), 0xFF, MC_SSD1677_PLANE_BYTES);
+        memset(plane(d, P_MASK), 0, MC_SSD1677_PLANE_BYTES);
         err = load_baseline(d);
     }
     MC_LOGI(TAG, "panel %s", err == MC_OK ? "ready" : mc_err_name(err));

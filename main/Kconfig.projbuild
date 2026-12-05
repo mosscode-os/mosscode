@@ -1,0 +1,53 @@
+menu "Mosscode panel (bring-up)"
+    # Variants of the e-paper driver to try on the real PaperMono (see
+    # docs/bringup.md, "Anzeige"). Change with `idf.py -B build-device menuconfig`,
+    # then `tools/device.sh run`. The defaults are what the OS ships with.
+
+    choice MC_EPD_WAVE
+        prompt "Waveform of the full (4-gray) refresh"
+        default MC_EPD_WAVE_OTP
+        help
+            OTP: the waveform stored in the panel, as in M5Stack's OTP example.
+            The two look-up tables come from M5GFX, which M5Stack's own
+            firmware uses on the PaperMono; they always use the black-and-white
+            RAM addressing.
+
+        config MC_EPD_WAVE_OTP
+            bool "Panel OTP"
+        config MC_EPD_WAVE_QUALITY
+            bool "M5GFX table \"quality\" (erases the old picture)"
+        config MC_EPD_WAVE_TEXT
+            bool "M5GFX table \"text\" (faster)"
+    endchoice
+
+    config MC_EPD_GRAY_MONO_ADDR
+        bool "Full refresh with the black-and-white RAM addressing (like M5GFX)"
+        default n
+        help
+            Off: the gray planes go in with X decreasing (data entry 0x02), as in
+            M5Stack's OTP example. On: as the black-and-white planes (0x03).
+            Try this if the gray picture is mirrored in blocks of 8 pixels.
+
+    config MC_EPD_BOOSTER_M5
+        bool "Booster soft start 0x40 (M5GFX) instead of 0x80"
+        default n
+
+    config MC_EPD_SPI_40MHZ
+        bool "SPI at 40 MHz (M5GFX) instead of 20 MHz"
+        default n
+
+    config MC_EPD_GRAY_MASK
+        bool "Partial refreshes drive pixels a full refresh left gray"
+        default y
+        help
+            Without it, a pixel that is gray on the glass after a full refresh
+            and whose dot-pattern value equals the new target is not driven by
+            the partial waveform and stays gray until the next full refresh.
+
+    config MC_EPD_PARTIAL_WINDOW
+        bool "Partial refreshes send only the changed rectangle"
+        default y
+        help
+            Off: every partial refresh sends the whole frame (fallback if
+            windows land shifted).
+endmenu

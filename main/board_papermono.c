@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "board_papermono.h"
+#include "sdkconfig.h"
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_attr.h"
@@ -32,6 +33,40 @@
 #include "mc_tasks.h"
 
 static const char *TAG = "board";
+
+/* E-paper bring-up variants from menuconfig (main/Kconfig.projbuild). */
+#if defined(CONFIG_MC_EPD_WAVE_QUALITY)
+#define EPD_WAVE MC_SSD1677_WAVE_QUALITY
+#elif defined(CONFIG_MC_EPD_WAVE_TEXT)
+#define EPD_WAVE MC_SSD1677_WAVE_TEXT
+#else
+#define EPD_WAVE MC_SSD1677_WAVE_OTP
+#endif
+#ifdef CONFIG_MC_EPD_GRAY_MONO_ADDR
+#define EPD_GRAY_MONO_ADDR true
+#else
+#define EPD_GRAY_MONO_ADDR false
+#endif
+#ifdef CONFIG_MC_EPD_BOOSTER_M5
+#define EPD_BOOSTER_M5 true
+#else
+#define EPD_BOOSTER_M5 false
+#endif
+#ifdef CONFIG_MC_EPD_GRAY_MASK
+#define EPD_GRAY_MASK true
+#else
+#define EPD_GRAY_MASK false
+#endif
+#ifdef CONFIG_MC_EPD_PARTIAL_WINDOW
+#define EPD_PARTIAL_WINDOW true
+#else
+#define EPD_PARTIAL_WINDOW false
+#endif
+#ifdef CONFIG_MC_EPD_SPI_40MHZ
+#define EPD_SPI_MHZ 40
+#else
+#define EPD_SPI_MHZ 20
+#endif
 
 #define FRONTLIGHT_PWM_HZ 5000 /* as M5GFX and the Launcher firmware drive it */
 #define TOUCH_POLL_MS 25
@@ -173,7 +208,13 @@ static bool epd_init(void)
         .work = work,
         .dma = dma,
         .gray_flip_y = true,
-        .partial_window = true, /* false: partial refreshes send the whole frame (bring-up fallback) */
+        /* bring-up variants, chosen in menuconfig ("Mosscode panel (bring-up)") */
+        .partial_window = EPD_PARTIAL_WINDOW,
+        .wave = EPD_WAVE,
+        .gray_mono_addr = EPD_GRAY_MONO_ADDR,
+        .booster_m5 = EPD_BOOSTER_M5,
+        .gray_mask = EPD_GRAY_MASK,
+        .spi_mhz = EPD_SPI_MHZ,
     };
     return mc_ssd1677_init(&s_epd, &cfg) == MC_OK;
 }
@@ -275,11 +316,59 @@ static int power_battery_mv(void *ctx)
 
 /* The PM1 has no charging flag; on USB with charging enabled it charges
  * (or the cell is full), as the Launcher firmware shows it too. */
+/* The charger IP2316 answers on I2C only while the IO expander connects it
+ * (PYG11); its register 0xC7 bit 7 means "charging" (M5Unified, measured by
+ * M5Stack: 0x82 charging, 0x45 full, 0x00 off). */
+#define IP2316_ADDR     0x75
+#define IP2316_CHG_STAT 0xC7
+
+static i2c_master_dev_handle_t s_chg_dev;
+static mc_mutex_t s_chg_lock;
+
+static void charger_init(void)
+{
+    i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = IP2316_ADDR, .scl_speed_hz = 100000};
+    mc_mutex_init(&s_chg_lock);
+    if (i2c_master_bus_add_device(mc_board_i2c_bus(), &cfg, &s_chg_dev) != ESP_OK) {
+        s_chg_dev = NULL;
+    }
+}
+
+static int charger_state(void)
+{
+    if (!s_chg_dev) {
+        return -1;
+    }
+    i2c_master_bus_handle_t bus = mc_board_i2c_bus();
+    int res = -1;
+    mc_mutex_lock(&s_chg_lock);
+    mc_ioe_output(&s_ioe, MC_IOE_CHG_I2C, true);
+    vTaskDelay(pdMS_TO_TICKS(2));
+    for (int i = 0; i < 8 && res < 0; i++) {
+        uint8_t reg = IP2316_CHG_STAT, v;
+        if (i2c_master_probe(bus, IP2316_ADDR, 20) == ESP_OK &&
+            i2c_master_transmit_receive(s_chg_dev, &reg, 1, &v, 1, 50) == ESP_OK) {
+            res = (v & 0x80) != 0;
+        }
+    }
+    mc_ioe_output(&s_ioe, MC_IOE_CHG_I2C, false);
+    mc_mutex_unlock(&s_chg_lock);
+    return res;
+}
+
 static int power_charging(void *ctx)
 {
     (void)ctx;
     bool usb = false;
-    return s_has_pm1 && mc_pm1_on_usb(&s_pm1, &usb) == MC_OK ? (int)usb : -1;
+    if (!s_has_pm1 || mc_pm1_on_usb(&s_pm1, &usb) != MC_OK) {
+        return -1;
+    }
+    if (!usb) {
+        return 0;
+    }
+    int c = s_has_ioe ? charger_state() : -1;
+    return c >= 0 ? c : 1; /* charger silent: on USB counts as charging, as before */
 }
 
 static void power_off(void *ctx)
@@ -636,6 +725,7 @@ const mc_board_t *mc_board_papermono_init(void)
         /* defined levels: charger off the I2C bus (M5Unified), microphone off (unused) */
         mc_ioe_output(&s_ioe, MC_IOE_CHG_I2C, false);
         mc_ioe_output(&s_ioe, MC_IOE_PDM_PWR, false);
+        charger_init();
     }
 
     /* RTC: local time survives power off */

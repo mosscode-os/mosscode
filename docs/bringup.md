@@ -66,11 +66,19 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 
 - [ ] Panel wird nach dem Start weiß, ohne Fehler „BUSY timeout“.
 - [ ] Startbildschirm erscheint. **Ausrichtung prüfen:** Statusleiste oben, Kacheln links oben. Sonst in `board_papermono.c` `flip_x`/`flip_y` setzen.
-- [ ] Voll-Refresh (Einstellungen → „Bildschirm neu aufbauen“) zeigt 4 Graustufen **in gleicher Lage** wie die Teilaktualisierung. Steht das Graubild auf dem Kopf oder gespiegelt: `gray_flip_y` umschalten.
+- [ ] Voll-Refresh (Einstellungen → „Bildschirm neu aufbauen“) zeigt 4 Graustufen **in gleicher Lage** wie die Teilaktualisierung. Steht das Graubild auf dem Kopf, gespiegelt oder in 8-Pixel-Blöcken gespiegelt: Variante „Full refresh with the black-and-white RAM addressing“ (siehe unten), sonst `gray_flip_y` umschalten.
 - [ ] Teilaktualisierung (z. B. Uhr mit Sekunden) flackert nicht; Grau erscheint dabei als Punktraster.
 - [ ] Teil-Refresh im Fenster: Sekunden der Uhr, ein Tipp in einer Liste. Ändert sich nur der richtige Ausschnitt und nichts daneben? Ein Schalter an und wieder aus: kehrt er vollständig zurück (RAM 2 wird nachgezogen)? Verschobene oder gespiegelte Ausschnitte: Fenster-Zuordnung in `ram_window` prüfen; zum Vergleich `partial_window = false` im Board.
 - [ ] Zeiten messen: Teil- und Voll-Refresh (Log-Zeitstempel). Ziel: Teil < 0,5 s, Voll < 3 s.
 - [ ] Gerätetest → „Schlieren (Teil-Refresh)“: Nach einem Voll-Refresh wechselt ein Schachbrett mit Teil-Refreshs, bis der nächste ohnehin voll wäre (`MC_DISPLAY_PARTIAL_LIMIT`, 10), dann wird das Feld weiß. Bleiben Schatten: Grenze in `mc_display.h` senken und erneut prüfen, bis das Feld sauber ist; den Wert hier notieren.
+- [ ] **Varianten des Treibers (ab 0.38.2)** in `idf.py -B build-device menuconfig` → „Mosscode panel (bring-up)“, danach `tools/device.sh run` (rund eine Minute je Versuch). Reihenfolge, wenn etwas nicht passt:
+  1. Graubild verschoben oder in Blöcken gespiegelt → „Full refresh with the black-and-white RAM addressing“ (wie M5GFX).
+  2. Graustufen schlecht (zu hell, zu dunkel, fleckig) oder Geisterbilder nach dem Voll-Refresh → Waveform „M5GFX table quality“, dann „text“ (Tabellen aus M5Stacks Firmware statt der OTP-Waveform; nutzen immer die Schwarz-Weiß-Adressierung).
+  3. Erster Init hängt („BUSY timeout“) oder Bild blass → „Booster soft start 0x40“.
+  4. Alles stabil → „SPI at 40 MHz“ (spart Zeit pro Refresh).
+  5. Graue Reste nach Teil-Refreshs: „Partial refreshes drive pixels a full refresh left gray“ ist ab Werk an (Plan B Nr. 2); zum Vergleich ausschalten. Test: Gerätetest mit grauer Fläche, dann Teil-Refresh nach Weiß.
+  6. Verschobene Ausschnitte → „Partial refreshes send only the changed rectangle“ aus (wie Refresh-Art „Ganz“).
+  Die gewählte Kombination hier notieren und als Standard in `main/Kconfig.projbuild` übernehmen.
 - [ ] Ausweichen ohne neu zu flashen: Einstellungen → „Aktualisieren“: **Ausschnitt** (Standard), **Ganz** (Teil-Refresh des ganzen Bildes, wie `partial_window = false`) oder **Nur voll** (jede Änderung blinkt; für das Namensschild reicht das). Die Wahl bleibt gespeichert (`os.display`/`mode`).
 
 ## 4. Touch (`mc_drv_ft6336`)
@@ -99,7 +107,7 @@ Sobald Anzeige und Touch grob gehen (Schritte 3 und 4), führt die App **Geräte
 ## 8. Ruhezustand und Akku (`mc_power`)
 
 - [ ] Statusleiste zeigt den Akku (Spannung vom M5PM1, Prozent aus der Li-Ion-Kurve); mit Netzteil-Messung vergleichen.
-- [ ] Am USB zeigt sie „lädt“ (PM1-Stromquelle 5VIN), am Akku nicht.
+- [ ] Am USB zeigt sie „lädt“, solange der IP2316 lädt (Log bzw. Gerätetest), bei vollem Akku nicht mehr; am Akku nie. Antwortet der IP2316 nicht, gilt „am USB = lädt“.
 - [ ] Einstellungen → „Ausschalten“, zweimal tippen: „Ausgeschaltet“ erscheint, am Akku geht das Gerät aus; die Ein-Taste startet es wieder. Am USB bleibt es an, die Einstellungen sagen das.
 - [ ] Einstellungen → „Jetzt in den Ruhezustand“: Ruhebildschirm erscheint (Voll-Refresh), Frontlicht geht aus.
 - [ ] Antippen weckt das Gerät, ebenso beide Tasten; der Tipp löst nichts auf der Seite darunter aus.
@@ -165,7 +173,7 @@ Im Simulator sehen sie gut aus; auf dem Panel zählen Lesbarkeit, Graustufen und
 - [ ] **Mehrzeiliges Textfeld** (`MC_UI_TEXTAREA`; NFC-Formular, Chat-Eingabe von MeshCore und Meshtastic): Tippen mit der Bildschirmtastatur, Umbruch, Wachsen bis fünf Zeilen, danach Scrollen im Feld. Das Wachsen des Feldes löst keinen Voll-Refresh aus und hinterlässt keine Schatten; 16-px-Schrift gut lesbar. Grenze 500 Zeichen wird eingehalten. Bestätigen löst das Ereignis aus, Zeilenumbrüche tippt die Tastatur nicht.
 - [ ] **Tab-Leiste** (`MC_UI_TABS`): Antippen wechselt den Inhalt, aktiver Reiter ist klar erkennbar (Kontrast auch ohne Farbe), Teil-Refresh betrifft nur Leiste und Inhalt. Tippfläche groß genug für den Finger.
 - [ ] **Bilder aus Dateien** (`MC_UI_IMAGE` mit einer `.mci`-Datei, 4 Graustufen): ein Bild aus Paket oder Datenordner laden; alle 4 Graustufen sind unterscheidbar, keine Streifen, richtige Lage (nicht gespiegelt). Teil-Refresh: Grau erscheint als Punktraster, nach einem Voll-Refresh sauber. Ladezeit eines großen Bildes messen.
-- [ ] Hellgraue Flächen (Symbolkreise, Auswahlleisten) im Teil-Refresh: Raster erträglich, keine Schlieren (siehe Plan B, Nr. 2).
+- [ ] Hellgraue Flächen (Symbolkreise, Auswahlleisten) im Teil-Refresh: Raster erträglich, keine Schlieren (siehe Plan B, Nr. 2; Maske ab 0.38.2).
 - [ ] Lesbarkeit der 16-px-Schrift und Länge der übersetzten Texte (Englisch, später FR/PL) prüfen.
 - [ ] **Scharfe Schrift (Test)**: Einstellungen → Anzeige → „Scharfe Schrift (Test)“ an und aus; Startbildschirm, Einstellungen und eine Chat-Seite vergleichen (Lesbarkeit der 16-px-Schrift, Punktraster an Kanten nach Teil-Refresh). Ergebnis als Standard festlegen.
 
@@ -216,7 +224,7 @@ Läuft statt MeshCore (Installieren im Store unter „Eingebaut“ tauscht die A
 
 **Boot-Schutz (ab 0.38.1):** Stürzt microSD, Touch, LoRa oder NFC beim Start ab oder hängt länger als 15 s, startet das Gerät neu und lässt diesen Teil weg (Log: `… crashed or hung while starting: off until the device is switched off`). Aus- und wieder Einschalten versucht ihn erneut. Anzeige und Namensschild laufen so auch dann, wenn Funk oder NFC noch nicht gehen.
 
-- **Anzeige fehlerhaft, aber bedienbar** (verschobene Ausschnitte, Schlieren, Reste): Einstellungen → „Aktualisieren“ → „Ganz“ oder „Nur voll“. Ist die Anzeige gar nicht bedienbar: `partial_window = false` in `main/board_papermono.c` und neu flashen.
+- **Anzeige fehlerhaft, aber bedienbar** (verschobene Ausschnitte, Schlieren, Reste): Einstellungen → „Aktualisieren“ → „Ganz“ oder „Nur voll“. Ist die Anzeige gar nicht bedienbar: Varianten in menuconfig „Mosscode panel (bring-up)“ (siehe Abschnitt 3) und neu flashen.
 - **Abstürze beim Start:** Nach 2 Abstürzen in 3 Starts startet Mosscode im abgesicherten Modus (keine Hintergrund-Apps). `tools/device.sh coredump` zeigt, wo es abstürzt.
 - **Mosscode startet gar nicht (Bootschleife):** Neu flashen geht trotzdem: `tools/device.sh flash` spricht den USB-Seriell/JTAG-Port des ESP32-S3 an, der in Hardware sitzt, und esptool setzt den Chip selbst in den Download-Modus. Klappt das nicht (auch bei `tools/device.sh backup` mit der Werksfirmware möglich), den Download-Modus von Hand wählen: Ein-Taste halten, bis die rote LED blinkt (M5-Doku; GPIO 0 hängt am M5PM1).
 - **Zurück zur Werksfirmware:** die Sicherung zurückschreiben (`tools/device.sh restore DATEI`); ohne Sicherung über M5Burner (Link oben, Factory Reset).
@@ -224,7 +232,7 @@ Läuft statt MeshCore (Installieren im Store unter „Eingebaut“ tauscht die A
 
 ## Plan B: Abgleich mit CrossPoint/FreeInk
 
-**Umgesetzt (01.12.2026, ungetestet):** Teil-Refresh weckt den Controller wie der Voll-Refresh (Soft-Reset `0x12`, RAM bleibt; `0x18`, `0x0C`, `0x01` neu, Funktion `wake`); 100 ms statt 10 ms nach EPD-Strom an; 500 µs Pause nach jedem I2C-Zugriff auf M5PM1 und M5IOE1; RX8130 `CONTROL1 |= 0x30` (CHGEN, INIEN); FT6336 `0x00 = 0x00`, `0xA4 = 0x00`. **Offen:** Grau-Reste im Teil-Refresh (Nr. 2, braucht Zustand des Glases im Treiber), Deep Sleep `0x03` statt `0x01`. Laut Schaltplan V0.6.2 geklärt (05.12.2026): IOE-Index 1 (PYG2) ist `SX_ANT_SW`, SD-Strom ist PYG14 (`TF_EN`, Lastschalter AW35122 auf `TF_3V3_L3`); alle M5IOE1-Zuordnungen in `mc_board.h` stimmen.
+**Umgesetzt (01.12.2026, ungetestet):** Teil-Refresh weckt den Controller wie der Voll-Refresh (Soft-Reset `0x12`, RAM bleibt; `0x18`, `0x0C`, `0x01` neu, Funktion `wake`); 100 ms statt 10 ms nach EPD-Strom an; 500 µs Pause nach jedem I2C-Zugriff auf M5PM1 und M5IOE1; RX8130 `CONTROL1 |= 0x30` (CHGEN, INIEN); FT6336 `0x00 = 0x00`, `0xA4 = 0x00`. **Offen:** Deep Sleep `0x03` statt `0x01`. Grau-Reste im Teil-Refresh (Nr. 2) ab 0.38.2 mit Maske „grau auf dem Glas“ umgesetzt, ungetestet. Laut Schaltplan V0.6.2 geklärt (05.12.2026): IOE-Index 1 (PYG2) ist `SX_ANT_SW`, SD-Strom ist PYG14 (`TF_EN`, Lastschalter AW35122 auf `TF_3V3_L3`); alle M5IOE1-Zuordnungen in `mc_board.h` stimmen.
 
 Verglichen mit [FreeInk](https://github.com/MarsTechHAN/freeink-sdk-mono) (FI, Stand `f5518c7`) und dem PaperMono-Fork von [CrossPoint](https://github.com/MarsTechHAN/crosspoint-reader-mono) (CP, Stand `87a191f`); beide laut Commits und Doku auf einem echten PaperMono abgestimmt. Beide stehen unter MIT: Übernehmen wir Code ins OS (GPL-3.0-or-later), gehört der Copyright-Hinweis (FI: „Copyright (c) 2026 FreeInk“, CP: „Copyright (c) 2025 Dave Allie“) samt MIT-Text mit in die Datei, wie bei den M5Stack-Teilen.
 
@@ -295,14 +303,14 @@ Verglichen mit [M5PaperMono-UserDemo](https://github.com/m5stack/M5PaperMono-Use
 - Ruhezustand: bis zu 1 s warten, bis der Finger weg ist (Touch-INT high), sonst weckt der noch liegende Finger sofort.
 - Boot-Schutz für microSD, Touch, LoRa und NFC (siehe „Wenn etwas schiefgeht“).
 
-**Offen, erst am Gerät entscheiden (Anzeige):**
+**Offen, erst am Gerät entscheiden (Anzeige); ab 0.38.2 als Varianten in menuconfig, siehe Abschnitt 3:**
 - Graustufen-Adressierung: M5GFX nutzt für alle Modi `0x11 = 0x01` (X vorwärts, Y rückwärts); wir im Voll-Refresh `0x02` (X rückwärts) mit `gray_flip_y = true`. Ist das Graustufenbild in 8-Pixel-Blöcken gespiegelt, auf die Adressierung des Schwarz-Weiß-Wegs (`0x03`) umstellen und `gray_flip_y = false`.
 - Booster-Softstart `0x0C`, letztes Byte: M5GFX `0x40`, wir (wie FreeInk/CrossPoint) `0x80`. Beide laufen auf Geräten.
 - SPI 40 MHz statt 20 MHz (bei M5 erprobt), Touch/RTC/NFC mit 400 kHz statt 100 kHz.
 - M5GFX schickt den Controller nie in den Deep Sleep, sondern schaltet nach 500 ms nur Analog und Takt ab (`0x22 = 0x03`, `0x20`); den Soft-Reset `0x12` vor jedem Refresh behalten (sonst vertauscht der Controller laut M5GFX auf jeder zweiten Seite hell- und dunkelgrau).
 - Ausweg für Grau und Schlieren: M5GFX nutzt auf dem PaperMono gar keine OTP-Waveforms, sondern vier eigene LUTs (MIT, `Panel_SSD1677.cpp`).
 
-**Sonst noch:** Es gibt eine Lite-Variante ohne LoRa und NFC; M5 erkennt sie daran, dass unter 0x50 kein NFC-Chip antwortet. Der Ladezustand ist über den IP2316 lesbar (IOE PYG11 high, 2 ms, I2C 0x75, Register `0xC7` Bit 7), die Annahme „lädt = am USB“ ist damit überholt (später umsetzen).
+**Sonst noch:** Es gibt eine Lite-Variante ohne LoRa und NFC; M5 erkennt sie daran, dass unter 0x50 kein NFC-Chip antwortet. Der Ladezustand kommt ab 0.38.2 aus dem IP2316 (IOE PYG11 high, 2 ms, I2C 0x75, Register `0xC7` Bit 7; antwortet er nicht, gilt wie bisher „am USB = lädt“).
 
 ## Aus der Doku erschlossen, unbedingt prüfen
 
@@ -314,7 +322,7 @@ Verglichen mit [M5PaperMono-UserDemo](https://github.com/m5stack/M5PaperMono-Use
 | M5PM1 Schlafmodus | I2C-Schlaf abgeschaltet (Register 0x09) | M5PM1-Bibliothek |
 | IP2315 (Lader) | nicht dauerhaft am Bus lassen, PYG11 bleibt aus | M5Stack-Doku |
 | Wecken aus Light Sleep | FT6336-INT (GPIO 4) und Tasten (GPIO 2, 3) sind low-aktiv, Pull-ups intern; der Touch-Controller meldet im Ruhezustand eine Berührung per INT | Schaltplan, FT6336-Datenblatt (Modus „Monitor“) |
-| Ladezustand | „lädt“ heißt bisher: am USB (PM1-Stromquelle 5VIN) mit eingeschaltetem Laden; genauer ginge es über den IP2316 (siehe Abgleich oben) | M5PM1-Bibliothek, Launcher, M5Unified |
+| Ladezustand | am USB: Register `0xC7` Bit 7 des IP2316 (0x75, über IOE PYG11 an den Bus); antwortet er nicht, „am USB = lädt“ | M5Unified |
 | Panel-Reset | 10 ms low, 10 ms high (Launcher: 8 ms/2 ms; GxEPD2 nennt 10 ms) | GxEPD2, Launcher |
 | Summer | passiver Piezo an GPIO 42, per PWM (LEDC) | Pinout |
 | SX1262 TCXO, Regler, Strom | 3,0 V an DIO3, LDO, 140 mA (ab OS 0.38.1; vorher 1,6 V, DC-DC, 60 mA) | M5Stack `M5PaperMono-UserDemo` `hal_lora.cpp` (MIT) |
